@@ -641,8 +641,21 @@ function chartSeries(telemetryDocument, kind) {
     ...gpuIds.map((id, index) => ({ label: gpuName(id), color: chartColors[index + 1] || chartColors.at(-1), values: samples.map((sample) => sample.gpus?.find((gpu) => gpu.id === id)?.utilizationPercent) })),
   ];
   if (kind === "memory") return [
-    { label: "System RAM", color: chartColors[0], values: samples.map((sample) => sample.memory?.utilizationPercent) },
-    ...gpuIds.map((id, index) => ({ label: `${gpuName(id)} VRAM`, color: chartColors[index + 1] || chartColors.at(-1), values: samples.map((sample) => sample.gpus?.find((gpu) => gpu.id === id)?.memoryPercent) })),
+    {
+      label: "System RAM",
+      color: chartColors[0],
+      values: samples.map((sample) => sample.memory?.utilizationPercent),
+      memoryValues: samples.map((sample) => ({ usedBytes: sample.memory?.usedBytes, totalBytes: sample.memory?.totalBytes })),
+    },
+    ...gpuIds.map((id, index) => ({
+      label: `${gpuName(id)} VRAM`,
+      color: chartColors[index + 1] || chartColors.at(-1),
+      values: samples.map((sample) => sample.gpus?.find((gpu) => gpu.id === id)?.memoryPercent),
+      memoryValues: samples.map((sample) => {
+        const gpu = sample.gpus?.find((candidate) => candidate.id === id);
+        return { usedBytes: gpu?.memoryUsedBytes, totalBytes: gpu?.memoryTotalBytes };
+      }),
+    })),
   ];
   return [
     { label: "CPU", color: chartColors[0], values: samples.map((sample) => sample.cpu?.temperatureC) },
@@ -748,7 +761,12 @@ function drawTelemetryChart(canvas, samples, series, { percentScale = false, hov
     if (tooltipValues.length) {
       const title = `${elapsedLabel(samples[hoverIndex].elapsedMs)} · ${stageLabels[samples[hoverIndex].stage] || capitalize(samples[hoverIndex].stage)}`;
       const valueSuffix = percentScale ? "%" : "°C";
-      const lines = tooltipValues.map((item) => `${item.label}: ${Math.round(item.value * 10) / 10}${valueSuffix}`);
+      const lines = tooltipValues.map((item) => {
+        const percent = `${Math.round(item.value * 10) / 10}${valueSuffix}`;
+        const memory = item.memoryValues?.[hoverIndex];
+        if (!memory || !Number.isFinite(memory.usedBytes) || !Number.isFinite(memory.totalBytes)) return `${item.label}: ${percent}`;
+        return `${item.label}: ${percent} · ${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`;
+      });
       context.font = "10px system-ui";
       const tooltipWidth = Math.max(130, ...[title, ...lines].map((line) => context.measureText(line).width + 28));
       const tooltipHeight = 25 + lines.length * 17;
