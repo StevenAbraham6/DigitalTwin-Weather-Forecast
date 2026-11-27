@@ -26,25 +26,8 @@ function chassisElement(tag, className, text) {
   return element;
 }
 
-function chassisMetrics(telemetry, compact) {
+function chassisMetrics(metrics) {
   const list = chassisElement("dl", "chassis-metrics");
-  const { cpu, memory, gpus = [] } = telemetry;
-  const ram = compact
-    ? formatPercent(memory?.utilizationPercent)
-    : `${formatBytes(memory?.usedBytes)} / ${formatBytes(memory?.totalBytes)}`;
-  const metrics = [["CPU", formatPercent(cpu?.utilizationPercent)], ["RAM", ram]];
-  if ((!compact || !gpus.length) && Number.isFinite(cpu?.temperatureC)) {
-    metrics.push(["CPU temp", formatTemperature(cpu.temperatureC)]);
-  }
-  for (const [index, gpu] of (compact ? gpus.slice(0, 1) : gpus).entries()) {
-    const gpuLabel = !compact && gpus.length > 1 ? `GPU ${index + 1}` : "GPU";
-    metrics.push([gpuLabel, formatPercent(gpu.utilizationPercent)]);
-    metrics.push([gpus.length > 1 && !compact ? `VRAM ${index + 1}` : "VRAM", compact
-      ? formatPercent(gpu.memoryPercent)
-      : `${formatBytes(gpu.memoryUsedBytes)} / ${formatBytes(gpu.memoryTotalBytes)}`]);
-    if (!compact && Number.isFinite(gpu.temperatureC)) metrics.push([`${gpuLabel} temp`, formatTemperature(gpu.temperatureC)]);
-    if (!compact && Number.isFinite(gpu.powerWatts)) metrics.push([`${gpuLabel} power`, `${Math.round(gpu.powerWatts)} W`]);
-  }
   for (const [label, value] of metrics) {
     const reading = chassisElement("div");
     reading.append(chassisElement("dt", "", label), chassisElement("dd", "", value));
@@ -53,9 +36,70 @@ function chassisMetrics(telemetry, compact) {
   return list;
 }
 
+function chassisSummary({ cpu, memory, gpus = [] }) {
+  const readings = [
+    ["CPU", formatPercent(cpu?.utilizationPercent)],
+    ["RAM", formatPercent(memory?.utilizationPercent)],
+  ];
+  const gpu = gpus[0];
+  if (gpu) {
+    readings.push(["GPU", formatPercent(gpu.utilizationPercent)], ["VRAM", formatPercent(gpu.memoryPercent)]);
+  } else if (Number.isFinite(cpu?.temperatureC)) {
+    readings.push(["CPU temp", formatTemperature(cpu.temperatureC)]);
+  }
+  return chassisMetrics(readings);
+}
+
 function telemetryUnavailable(node) {
   if (node.connected) return "Waiting for hardware telemetry.";
   return node.lastSeen ? `Last heartbeat ${formatDate(node.lastSeen)}` : "No recent heartbeat.";
+}
+
+function chassisDetails(node, { run, telemetry, status, slot }) {
+  const content = document.createDocumentFragment();
+  const header = chassisElement("div", "chassis-details-header");
+  header.append(chassisElement("strong", "", node.name), chassisElement("span", "chassis-details-status", status));
+  const subtitle = chassisElement("div", "chassis-details-subtitle");
+  subtitle.append(chassisElement("span", "", node.serverModel), chassisElement("span", "", `Slot ${slot}`));
+  content.append(header, subtitle);
+
+  const hardware = [telemetry?.cpu?.model, ...(node.configLabels || [])].filter(Boolean);
+  if (hardware.length) content.append(chassisElement("p", "chassis-details-hardware", hardware.join(" · ")));
+
+  if (run?.name) {
+    const job = chassisElement("div", "chassis-details-job");
+    job.append(chassisElement("span", "", "Run"), chassisElement("strong", "", run.name));
+    content.append(job);
+  }
+
+  if (!telemetry) {
+    content.append(chassisElement("p", "chassis-telemetry-unavailable", telemetryUnavailable(node)));
+    return content;
+  }
+
+  const { cpu, memory, gpus = [] } = telemetry;
+  const system = [
+    ["CPU usage", formatPercent(cpu?.utilizationPercent)],
+    ["System memory", `${formatBytes(memory?.usedBytes)} / ${formatBytes(memory?.totalBytes)}`],
+  ];
+  if (Number.isFinite(cpu?.temperatureC)) system.push(["CPU temperature", formatTemperature(cpu.temperatureC)]);
+  content.append(chassisMetrics(system));
+
+  for (const [index, gpu] of gpus.entries()) {
+    const group = chassisElement("div", "chassis-details-gpu");
+    const readings = [
+      ["GPU usage", formatPercent(gpu.utilizationPercent)],
+      ["Video memory", `${formatBytes(gpu.memoryUsedBytes)} / ${formatBytes(gpu.memoryTotalBytes)}`],
+    ];
+    if (Number.isFinite(gpu.temperatureC)) readings.push(["GPU temperature", formatTemperature(gpu.temperatureC)]);
+    if (Number.isFinite(gpu.powerWatts)) readings.push(["GPU power", `${Math.round(gpu.powerWatts)} W`]);
+    group.append(chassisElement("strong", "", gpu.name || `GPU ${index + 1}`), chassisMetrics(readings));
+    content.append(group);
+  }
+  if (telemetry.sampledAt) {
+    content.append(chassisElement("p", "chassis-details-sampled", `Sampled ${new Date(telemetry.sampledAt).toLocaleTimeString()}`));
+  }
+  return content;
 }
 
 class ChassisView {
@@ -65,7 +109,6 @@ class ChassisView {
       left: root.querySelector(".chassis-callouts.left"),
       right: root.querySelector(".chassis-callouts.right"),
     };
-    this.unassigned = root.querySelector("#chassis-unassigned");
     this.selectNode = selectNode;
     this.startRun = startRun;
     this.stopRun = stopRun;
@@ -75,19 +118,11 @@ class ChassisView {
 
   render(nodes, activeRuns, selectedNodeId) {
     const placements = new Map();
-    const unassigned = [];
     for (const node of nodes) {
       const slots = chassisLayout.occupiedSlots(node.serverModel, node.slot);
-      if (!slots.length || slots.some(({ number }) => placements.has(number))) {
-        unassigned.push(node.name);
-        continue;
-      }
+      if (!slots.length || slots.some(({ number }) => placements.has(number))) continue;
       for (const { number } of slots) placements.set(number, { node, slots });
     }
-    this.unassigned.hidden = !unassigned.length;
-    this.unassigned.textContent = unassigned.length
-      ? `Assign a chassis slot during node setup for ${unassigned.join(", ")}.`
-      : "";
 
     const retained = new Set();
     for (const slot of [...chassisLayout.slots].reverse()) {
@@ -196,19 +231,14 @@ class ChassisView {
     }
 
     const telemetry = node.connected ? node.telemetry : null;
-    const model = [node.serverModel, telemetry?.cpu?.model, ...(node.configLabels || [])].filter(Boolean).join(" · ");
-    details.replaceChildren(chassisElement("strong", "", `${node.name} · ${status}${connection}`), chassisElement("p", "", model));
-    if (run?.name) details.append(chassisElement("p", "", run.name));
-    details.append(telemetry ? chassisMetrics(telemetry, false) : chassisElement("p", "", telemetryUnavailable(node)));
-    if (telemetry?.sampledAt) {
-      details.append(chassisElement("p", "", `Sampled ${new Date(telemetry.sampledAt).toLocaleTimeString()}`));
-    }
+    details.replaceChildren(chassisDetails(node, { run, telemetry, status: status + connection, slot: label }));
 
     callout.hidden = state !== "running";
     if (!callout.hidden) {
       const title = chassisElement("div", "chassis-callout-title");
       title.append(chassisElement("strong", "", node.name), chassisElement("small", "", `Slot ${label}`));
-      callout.replaceChildren(title, telemetry ? chassisMetrics(telemetry, true) : chassisElement("p", "", telemetryUnavailable(node)));
+      callout.replaceChildren(title, telemetry ? chassisSummary(telemetry)
+        : chassisElement("p", "chassis-telemetry-unavailable", telemetryUnavailable(node)));
     }
   }
 }

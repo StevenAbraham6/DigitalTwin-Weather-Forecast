@@ -88,6 +88,8 @@ let selectedActiveRunId = null;
 let selectedDialogRun = null;
 let telemetryChartState = null;
 const pendingRunActions = new Set();
+const messageTimers = new WeakMap();
+const messageDurationMs = 5000;
 const chassis = new ChassisView(elements.chassis, {
   selectNode: (id) => {
     if (!latestState.nodes.some((node) => node.id === id && node.connected)) return;
@@ -152,8 +154,14 @@ function formatEnergy(wattHours) {
 }
 
 function setMessage(element, message, error = false) {
+  clearTimeout(messageTimers.get(element));
   element.textContent = message;
   element.classList.toggle("error", error);
+  messageTimers.set(element, setTimeout(() => {
+    element.textContent = "";
+    element.classList.remove("error");
+    messageTimers.delete(element);
+  }, messageDurationMs));
 }
 
 function renderInferenceSteps(container, list, run, { live = false } = {}) {

@@ -22,10 +22,9 @@
   border-bottom: 1px solid var(--line);
 }
 
-.chassis-label, .chassis-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 14px; }
-.chassis-label strong { font-size: .9rem; font-weight: 650; }
-.chassis-label span { color: var(--muted); font-size: .73rem; }
+.chassis-label { font-size: .9rem; font-weight: 650; }
 .chassis-legend { margin: 0; padding: 0; color: var(--muted); list-style: none; font-size: .72rem; }
+.chassis-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 14px; }
 .chassis-legend li { display: inline-flex; align-items: center; gap: 6px; }
 .chassis-legend li::before {
   width: 7px;
@@ -196,21 +195,58 @@
   top: calc(100% + 7px);
   left: 0;
   display: none;
-  width: min(286px, calc(100vw - 40px));
-  padding: 11px 13px;
+  width: min(286px, calc(100vw - 96px));
+  padding: 12px 14px;
   border: 1px solid #35514a;
-  border-radius: 9px;
-  background: #0c1d1a;
+  border-radius: 12px;
+  background: #0d201c;
   color: var(--text);
   box-shadow: 0 10px 25px #0009;
+  font-size: .72rem;
   pointer-events: none;
 }
 
 .chassis-bay.right .chassis-details { right: 0; left: auto; }
 .chassis-bay[data-bottom="true"] .chassis-details { top: auto; bottom: calc(100% + 7px); }
-.chassis-bay:hover .chassis-details, .chassis-node-select:focus ~ .chassis-details { display: block; }
-.chassis-details strong { font-size: .8rem; }
-.chassis-details p { margin: 4px 0; color: var(--muted); font-size: .69rem; line-height: 1.4; overflow-wrap: anywhere; }
+.chassis-node-select:hover ~ .chassis-details, .chassis-node-select:focus ~ .chassis-details { display: block; }
+.chassis-details-header, .chassis-details-subtitle, .chassis-details-job {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chassis-details-header { align-items: center; }
+.chassis-details-header strong { font-size: .94rem; line-height: 1.2; overflow-wrap: anywhere; }
+.chassis-details-status {
+  flex: none;
+  padding: 3px 7px;
+  border: 1px solid color-mix(in srgb, var(--node-accent) 32%, transparent);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--node-accent) 9%, transparent);
+  color: var(--node-accent);
+  font-size: .65rem;
+}
+.chassis-details-subtitle { margin-top: 4px; color: var(--muted); }
+.chassis-details-hardware { margin: 6px 0 0; color: var(--muted); font-size: .68rem; line-height: 1.4; overflow-wrap: anywhere; }
+.chassis-details-job { margin-top: 9px; padding: 6px 8px; border-radius: 6px; background: #152c26; color: var(--muted); }
+.chassis-details-job strong { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.chassis-details > .chassis-metrics, .chassis-details-gpu { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--line); }
+.chassis-details .chassis-metrics { display: grid; gap: 5px; }
+.chassis-details .chassis-metrics div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.chassis-details .chassis-metrics dd { flex: none; text-align: right; }
+.chassis-details-gpu > strong { display: block; margin-bottom: 5px; }
+.chassis-details-sampled {
+  margin: 9px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .63rem;
+}
 
 .chassis-callouts {
   display: grid;
@@ -224,10 +260,10 @@
   position: relative;
   grid-area: var(--slot-row) / 1 / span var(--slot-height) / 2;
   min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid #66f0b643;
+  padding: 5px 8px;
+  border: 1px solid #66f0b64d;
   border-radius: 8px;
-  background: #0a1c18;
+  background: linear-gradient(180deg, #122b24, #0b1d19);
 }
 
 .chassis-callout::after {
@@ -242,32 +278,50 @@
 .chassis-callouts.left .chassis-callout::after { left: 100%; }
 .chassis-callouts.right .chassis-callout::after { right: 100%; }
 .chassis-callout-title { display: flex; align-items: baseline; justify-content: space-between; gap: 5px; }
-.chassis-callout-title strong { overflow: hidden; color: var(--text); font-size: .72rem; text-overflow: ellipsis; white-space: nowrap; }
-.chassis-callout-title small { flex: none; color: var(--green); font-size: .64rem; }
+.chassis-callout-title strong { overflow: hidden; color: var(--text); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
+.chassis-callout-title small { flex: none; color: var(--muted); font-size: .64rem; }
 .chassis-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 9px;
-  margin: 4px 0 0;
-  font-size: .68rem;
+  margin: 0;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 
-.chassis-metrics div { display: inline-flex; gap: 4px; }
 .chassis-metrics dt { color: var(--muted); }
 .chassis-metrics dd { margin: 0; font-weight: 650; }
-.chassis-callout .chassis-metrics { display: grid; grid-template-columns: 1fr 1fr; column-gap: 6px; }
-.chassis-callout .chassis-metrics div { white-space: nowrap; }
-.chassis-details .chassis-metrics { margin-block: 7px; row-gap: 4px; }
-.chassis-callout p { margin: 4px 0 0; color: var(--muted); font-size: .68rem; }
-.chassis-note { margin: 15px 0 0; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
-.chassis-registration { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--amber); }
+.chassis-callout .chassis-metrics {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.chassis-callout .chassis-metrics div {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.chassis-callout .chassis-metrics div + div { border-left: 1px solid var(--line); }
+.chassis-callout .chassis-metrics dt { font-size: .58rem; }
+.chassis-callout .chassis-metrics dd { font-size: .84rem; line-height: 1.05; }
+.chassis-telemetry-unavailable { margin: 6px 0 0; color: var(--muted); font-size: .7rem; line-height: 1.4; }
+.chassis-registration {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 15px 0 0;
+  color: var(--amber);
+  font-size: .78rem;
+  overflow-wrap: anywhere;
+}
 #chassis-message { margin: 10px 0 0; }
 #chassis-message:empty { display: none; }
 #admin-load-error { margin: 0 0 14px; }
 
-@media (max-width: 1100px) {
+@media (max-width: 1150px) {
   .chassis-stage { grid-template-columns: repeat(auto-fit, minmax(min(100%, 166px), 1fr)); gap: 8px; }
   .chassis-frame { grid-row: 1; grid-column: 1 / -1; width: min(100%, 860px); justify-self: center; }
   .chassis-callouts { display: contents; }

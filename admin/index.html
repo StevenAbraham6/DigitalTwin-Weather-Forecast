@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#071210" />
   <title>Weather Digital Twin Admin Panel</title>
-  <link rel="stylesheet" href="/admin/admin.css?v=12" />
-  <link rel="stylesheet" href="/admin/chassis.css" />
+  <link rel="stylesheet" href="/admin/admin.css?v=13" />
+  <link rel="stylesheet" href="/admin/chassis.css?v=2" />
 </head>
 <body>
   <div class="aurora" aria-hidden="true"></div>
@@ -33,9 +33,8 @@
         <label for="node-name">Node name<input id="node-name" type="text" maxlength="60" autocomplete="off" /></label>
         <label for="server-model">Server model<select id="server-model"><option>XE130c M8</option><option>XE150c M8</option></select></label>
         <label for="node-slot">Chassis slot
-          <select id="node-slot" aria-describedby="node-slot-help" required></select>
+          <select id="node-slot" required></select>
         </label>
-        <small id="node-slot-help" class="slot-help">Front view · Slots 1–3 are on the right, slots 4–5 on the left.</small>
         <fieldset class="config-picker"><legend>Compute configuration</legend>
           <label><input type="checkbox" name="node-config" value="cpu_12c" /> CPU 12c</label>
           <label><input type="checkbox" name="node-config" value="cpu_20c" /> CPU 20c</label>
@@ -50,9 +49,9 @@
 
     <div id="admin-dashboard" hidden>
 
-    <section id="chassis" class="chassis-panel" aria-label="Cisco Unified Edge XE9305 chassis">
+    <section id="chassis" class="chassis-panel" aria-label="Cisco Unified Edge">
       <div class="chassis-toolbar">
-        <div class="chassis-label"><strong>Cisco Unified Edge XE9305</strong><span>Front view</span></div>
+        <strong class="chassis-label">Cisco Unified Edge</strong>
         <ul class="chassis-legend" aria-label="Node states">
           <li data-state="idle">Idle</li>
           <li data-state="queued">Queued</li>
@@ -68,8 +67,7 @@
         </div>
         <div class="chassis-callouts right"></div>
       </div>
-      <p id="chassis-unassigned" class="chassis-note" hidden></p>
-      <div id="chassis-registration" class="chassis-note chassis-registration" hidden>
+      <div id="chassis-registration" class="chassis-registration" hidden>
         <span id="chassis-registration-message" role="status"></span>
         <button id="edit-chassis-slot" class="quiet-button" type="button">Change slot</button>
       </div>
@@ -249,7 +247,7 @@
   </dialog>
 
   <script src="/admin/chassis-layout.js"></script>
-  <script src="/admin/chassis.js"></script>
-  <script src="/admin/admin.js?v=15"></script>
+  <script src="/admin/chassis.js?v=2"></script>
+  <script src="/admin/admin.js?v=16"></script>
 </body>
 </html>
