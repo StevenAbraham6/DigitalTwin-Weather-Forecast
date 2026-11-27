@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#071210" />
   <title>Weather Digital Twin Admin Panel</title>
-  <link rel="stylesheet" href="/admin/admin.css?v=13" />
-  <link rel="stylesheet" href="/admin/chassis.css?v=2" />
+  <link rel="stylesheet" href="/admin/admin.css?v=14" />
+  <link rel="stylesheet" href="/admin/chassis.css?v=4" />
 </head>
 <body>
   <div class="aurora" aria-hidden="true"></div>
   <main class="shell">
     <header class="topbar">
+      <a id="display-link" class="back-link" href="/" aria-label="Back to globe" title="Back to globe" hidden>←</a>
       <h1>Weather Digital Twin Admin Panel</h1>
-      <a id="display-link" class="back-link" href="/" hidden>← Digital Twin Earth</a>
     </header>
     <p id="admin-load-error" class="form-message error" role="status" hidden></p>
 
@@ -52,12 +52,6 @@
     <section id="chassis" class="chassis-panel" aria-label="Cisco Unified Edge">
       <div class="chassis-toolbar">
         <strong class="chassis-label">Cisco Unified Edge</strong>
-        <ul class="chassis-legend" aria-label="Node states">
-          <li data-state="idle">Idle</li>
-          <li data-state="queued">Queued</li>
-          <li data-state="running">Running</li>
-          <li data-state="offline">Offline</li>
-        </ul>
       </div>
       <div class="chassis-stage">
         <div class="chassis-callouts left"></div>
@@ -247,7 +241,7 @@
   </dialog>
 
   <script src="/admin/chassis-layout.js"></script>
-  <script src="/admin/chassis.js?v=2"></script>
+  <script src="/admin/chassis.js?v=4"></script>
   <script src="/admin/admin.js?v=16"></script>
 </body>
 </html>
