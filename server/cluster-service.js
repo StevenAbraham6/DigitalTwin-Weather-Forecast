@@ -2,8 +2,8 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { TelemetryService } = require("./telemetry-service.js");
+const { models: NODE_MODELS, slots: CHASSIS_SLOTS, occupiedSlots } = require("../admin/chassis-layout.js");
 
-const NODE_MODELS = ["XE130c M8", "XE150c M8"];
 const NODE_CONFIGS = ["cpu_12c", "cpu_20c", "cpu_32c", "gpu_amd", "gpu_l4"];
 const CONFIG_LABELS = {
   cpu_12c: "CPU 12c",
@@ -12,7 +12,7 @@ const CONFIG_LABELS = {
   gpu_amd: "GPU AMD Radeon AI PRO R9700",
   gpu_l4: "GPU Nvidia L4",
 };
-const MAX_SLAVES = 3;
+const MAX_SLAVES = CHASSIS_SLOTS.length - 1;
 const ONLINE_WINDOW_MS = 20_000;
 
 function readJson(filePath, fallback) {
@@ -83,13 +83,19 @@ function validateProfile(input, existingId) {
   if (!NODE_MODELS.includes(serverModel)) throw new Error("Choose a supported server model.");
   const config = [...new Set(Array.isArray(input?.config) ? input.config : [])];
   if (!config.length || config.some((item) => !NODE_CONFIGS.includes(item))) throw new Error("Choose at least one supported compute configuration.");
+  const masterUrl = role === "slave" ? normalizeMasterUrl(input.masterUrl) : null;
+  const slot = input.slot ?? null;
+  if (slot !== null && !occupiedSlots(serverModel, slot).length) {
+    throw new Error("Choose a chassis slot that fits this server model.");
+  }
   return {
     id: existingId || crypto.randomUUID(),
     role,
     name,
     serverModel,
+    slot,
     config,
-    masterUrl: role === "slave" ? normalizeMasterUrl(input.masterUrl) : null,
+    masterUrl,
   };
 }
 
@@ -106,6 +112,7 @@ function publicNode(profile, extra = {}) {
     role: profile.role,
     name: profile.name,
     serverModel: profile.serverModel,
+    slot: profile.slot ?? null,
     config: profile.config,
     configLabels: profile.config.map((item) => CONFIG_LABELS[item]),
     ...extra,
@@ -123,7 +130,11 @@ async function requestJson(url, options = {}) {
   const text = await response.text();
   let body = {};
   try { body = text ? JSON.parse(text) : {}; } catch { body = { error: text || `Request failed (${response.status})` }; }
-  if (!response.ok) throw new Error(body.error || `Request failed (${response.status})`);
+  if (!response.ok) {
+    const error = new Error(body.error || `Request failed (${response.status})`);
+    error.code = body.code;
+    throw error;
+  }
   return body;
 }
 
@@ -141,6 +152,7 @@ class ClusterService {
     this.savedProfile = readJson(this.profilePath, { id: crypto.randomUUID(), role: "master", name: "Master", serverModel: "XE130c M8", config: ["cpu_12c"] });
     this.profile = null;
     this.masterToken = null;
+    this.chassisRegistrationError = null;
     this.registry = new Map(Object.entries(readJson(this.registryPath, {})));
     for (const entry of this.registry.values()) entry.lastSeen = null;
     this.registrationTimer = null;
@@ -172,11 +184,14 @@ class ClusterService {
 
   configure(input) {
     const profile = validateProfile(input, this.savedProfile.id);
+    if (profile.slot === null) throw new Error("Choose a chassis slot for this node.");
+    if (profile.role === "master") this.validateChassisPlacement(profile);
+    writeJson(this.profilePath, profile);
     this.savedProfile = profile;
     this.profile = profile;
     this.telemetry.setGpuConfigs(profile.config);
-    writeJson(this.profilePath, profile);
     this.masterToken = null;
+    this.chassisRegistrationError = null;
     if (this.registrationTimer) clearInterval(this.registrationTimer);
     if (this.isSlave()) {
       for (const run of this.adminService.state?.runs || []) {
@@ -187,6 +202,20 @@ class ClusterService {
       this.registrationTimer.unref();
     }
     return profile;
+  }
+
+  validateChassisPlacement(profile) {
+    const requested = occupiedSlots(profile.serverModel, profile.slot);
+    const installed = [this.profile, ...Array.from(this.registry.values(), (entry) => entry.profile)];
+    for (const other of installed) {
+      if (!other || other.id === profile.id) continue;
+      const shared = occupiedSlots(other.serverModel, other.slot).find((slot) => requested.includes(slot));
+      if (shared) {
+        const error = new Error(`Chassis slot ${shared.number} is assigned to ${other.name}.`);
+        error.code = "SLOT_OCCUPIED";
+        throw error;
+      }
+    }
   }
 
   localNode(status) {
@@ -244,6 +273,7 @@ class ClusterService {
       nodes,
       currentRun,
       activeRuns,
+      chassisRegistrationError: this.chassisRegistrationError,
       pipeline: { ...status.pipeline, active: nodes.some((node) => node.active) },
     };
   }
@@ -376,21 +406,27 @@ class ClusterService {
 
   async registerWithMaster() {
     if (!this.isSlave()) return;
+    const profile = this.profile;
     try {
       const status = await this.adminService.status();
-      const result = await requestJson(`${this.profile.masterUrl}/api/cluster/register`, {
+      if (profile !== this.profile) return;
+      const result = await requestJson(`${profile.masterUrl}/api/cluster/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          profile: this.profile,
+          profile,
           baseUrl: this.publicUrl(),
           pipeline: { ready: status.pipeline.ready, active: status.pipeline.active, reusableBaseData: status.pipeline.reusableBaseData },
           telemetry: this.telemetry.latest,
         }),
       });
+      if (profile !== this.profile) return;
       this.masterToken = result.token;
+      this.chassisRegistrationError = null;
       await this.flushPendingTelemetry();
     } catch (error) {
+      if (profile !== this.profile) return;
+      if (error.code === "SLOT_OCCUPIED") this.chassisRegistrationError = error.message;
       console.warn(`Master registration failed: ${error.message}`);
     }
   }
@@ -579,12 +615,17 @@ class ClusterService {
         const body = await collectJson(request);
         const profile = validateProfile({ ...body.profile, role: "slave", masterUrl: this.publicUrl() }, body.profile?.id);
         let entry = this.registry.get(profile.id);
-        if (!entry && this.registry.size >= MAX_SLAVES) throw new Error("This master already has the maximum of three slave nodes.");
+        // Heartbeats from older nodes omit the slot. Keep their saved placement, if present.
+        if (profile.slot === null && entry?.profile.slot != null && profile.serverModel === entry.profile.serverModel) {
+          profile.slot = entry.profile.slot;
+        }
+        this.validateChassisPlacement(profile);
+        if (!entry && this.registry.size >= MAX_SLAVES) throw new Error("This chassis already has the maximum of four slave nodes.");
         entry = { ...entry, profile, baseUrl: normalizeMasterUrl(body.baseUrl), pipeline: body.pipeline || {}, telemetry: body.telemetry || null, lastSeen: new Date().toISOString(), token: entry?.token || crypto.randomBytes(32).toString("base64url") };
         this.registry.set(profile.id, entry);
         this.saveRegistry();
         sendJson(response, 200, { token: entry.token, master: publicNode(this.profile) });
-      } catch (error) { sendJson(response, 400, { error: error.message }); }
+      } catch (error) { sendJson(response, 400, { error: error.message, code: error.code }); }
       return true;
     }
     const runUpdate = /^\/api\/cluster\/runs\/([^/]+)$/.exec(pathname);

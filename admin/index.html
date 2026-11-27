@@ -4,20 +4,18 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#071210" />
-  <title>Pipeline Control — Digital Twin Earth</title>
-  <link rel="stylesheet" href="/admin/admin.css?v=11" />
+  <title>Weather Digital Twin Admin Panel</title>
+  <link rel="stylesheet" href="/admin/admin.css?v=12" />
+  <link rel="stylesheet" href="/admin/chassis.css" />
 </head>
 <body>
   <div class="aurora" aria-hidden="true"></div>
   <main class="shell">
     <header class="topbar">
-      <div>
-        <a id="display-link" class="back-link" href="/">← Digital Twin Earth</a>
-        <h1>Pipeline control</h1>
-        <p class="lede">Operate and observe the ERA5T → Google GraphCast Small forecast pipeline.</p>
-      </div>
-      <div id="pipeline-status" class="status-pill"><span></span> Checking pipeline</div>
+      <h1>Weather Digital Twin Admin Panel</h1>
+      <a id="display-link" class="back-link" href="/" hidden>← Digital Twin Earth</a>
     </header>
+    <p id="admin-load-error" class="form-message error" role="status" hidden></p>
 
     <section id="node-setup" class="panel setup-panel" hidden>
       <div class="panel-heading">
@@ -34,6 +32,10 @@
       <div class="setup-fields">
         <label for="node-name">Node name<input id="node-name" type="text" maxlength="60" autocomplete="off" /></label>
         <label for="server-model">Server model<select id="server-model"><option>XE130c M8</option><option>XE150c M8</option></select></label>
+        <label for="node-slot">Chassis slot
+          <select id="node-slot" aria-describedby="node-slot-help" required></select>
+        </label>
+        <small id="node-slot-help" class="slot-help">Front view · Slots 1–3 are on the right, slots 4–5 on the left.</small>
         <fieldset class="config-picker"><legend>Compute configuration</legend>
           <label><input type="checkbox" name="node-config" value="cpu_12c" /> CPU 12c</label>
           <label><input type="checkbox" name="node-config" value="cpu_20c" /> CPU 20c</label>
@@ -48,15 +50,30 @@
 
     <div id="admin-dashboard" hidden>
 
-    <section class="node-overview" aria-labelledby="node-overview-title">
-      <div class="node-overview-heading">
-        <div>
-          <span class="eyebrow">Live environment</span>
-          <h2 id="node-overview-title">Connected compute</h2>
-        </div>
-        <small>Hardware statistics update from each node heartbeat</small>
+    <section id="chassis" class="chassis-panel" aria-label="Cisco Unified Edge XE9305 chassis">
+      <div class="chassis-toolbar">
+        <div class="chassis-label"><strong>Cisco Unified Edge XE9305</strong><span>Front view</span></div>
+        <ul class="chassis-legend" aria-label="Node states">
+          <li data-state="idle">Idle</li>
+          <li data-state="queued">Queued</li>
+          <li data-state="running">Running</li>
+          <li data-state="offline">Offline</li>
+        </ul>
       </div>
-      <div id="node-telemetry-grid" class="node-telemetry-grid"></div>
+      <div class="chassis-stage">
+        <div class="chassis-callouts left"></div>
+        <div class="chassis-frame">
+          <div class="chassis-slots" role="group" aria-label="Front compute slots"></div>
+          <div class="chassis-fixed" role="img" aria-label="Power supplies and edge chassis management controllers"></div>
+        </div>
+        <div class="chassis-callouts right"></div>
+      </div>
+      <p id="chassis-unassigned" class="chassis-note" hidden></p>
+      <div id="chassis-registration" class="chassis-note chassis-registration" hidden>
+        <span id="chassis-registration-message" role="status"></span>
+        <button id="edit-chassis-slot" class="quiet-button" type="button">Change slot</button>
+      </div>
+      <p id="chassis-message" class="form-message" role="status"></p>
     </section>
 
     <section class="panel execution-panel">
@@ -231,6 +248,8 @@
     <pre id="dialog-log" class="log-view"></pre>
   </dialog>
 
-  <script src="/admin/admin.js?v=14"></script>
+  <script src="/admin/chassis-layout.js"></script>
+  <script src="/admin/chassis.js"></script>
+  <script src="/admin/admin.js?v=15"></script>
 </body>
 </html>

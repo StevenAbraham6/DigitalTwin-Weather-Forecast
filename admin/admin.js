@@ -4,13 +4,18 @@ const elements = {
   displayLink: document.querySelector("#display-link"),
   nodeName: document.querySelector("#node-name"),
   serverModel: document.querySelector("#server-model"),
+  nodeSlot: document.querySelector("#node-slot"),
   masterUrlField: document.querySelector("#master-url-field"),
   masterUrl: document.querySelector("#master-url"),
   saveNode: document.querySelector("#save-node"),
   setupMessage: document.querySelector("#setup-message"),
-  nodeTelemetryGrid: document.querySelector("#node-telemetry-grid"),
+  chassis: document.querySelector("#chassis"),
+  chassisMessage: document.querySelector("#chassis-message"),
+  chassisRegistration: document.querySelector("#chassis-registration"),
+  chassisRegistrationMessage: document.querySelector("#chassis-registration-message"),
+  editChassisSlot: document.querySelector("#edit-chassis-slot"),
   executionNode: document.querySelector("#execution-node"),
-  pipelineStatus: document.querySelector("#pipeline-status"),
+  loadError: document.querySelector("#admin-load-error"),
   runNow: document.querySelector("#run-now"),
   queueRun: document.querySelector("#queue-run"),
   runName: document.querySelector("#run-name"),
@@ -75,11 +80,25 @@ const inferenceSteps = [
 ];
 let latestState = null;
 let pollTimer = null;
+let refreshSequence = 0;
+let editingChassisSlot = false;
 let scheduleHydrated = false;
 let nodeOptionsSignature = "";
 let selectedActiveRunId = null;
 let selectedDialogRun = null;
 let telemetryChartState = null;
+const pendingRunActions = new Set();
+const chassis = new ChassisView(elements.chassis, {
+  selectNode: (id) => {
+    if (!latestState.nodes.some((node) => node.id === id && node.connected)) return;
+    elements.executionNode.value = id;
+    updateComputeOptions();
+    render(latestState);
+  },
+  startRun: (run, button) => startQueuedRun(run, button, elements.chassisMessage),
+  stopRun: (run, button) => stopRun(run, button, elements.chassisMessage),
+  pending: (id) => pendingRunActions.has(id),
+});
 
 const configLabels = {
   cpu_12c: "CPU 12c",
@@ -186,9 +205,13 @@ async function api(path, options = {}) {
 }
 
 async function refresh() {
+  const sequence = ++refreshSequence;
   try {
-    latestState = await api("/api/admin/status");
-    if (!latestState.configured) {
+    const state = await api("/api/admin/status");
+    if (sequence !== refreshSequence) return;
+    latestState = state;
+    elements.loadError.hidden = true;
+    if (!state.configured || editingChassisSlot) {
       renderSetup(latestState.savedProfile);
       scheduleNextPoll(10000);
       return;
@@ -198,8 +221,9 @@ async function refresh() {
     render(latestState);
     scheduleNextPoll(latestState.pipeline.active ? 2500 : 10000);
   } catch (error) {
-    elements.pipelineStatus.className = "status-pill error";
-    elements.pipelineStatus.lastChild.textContent = ` ${error.message}`;
+    if (sequence !== refreshSequence) return;
+    elements.loadError.textContent = `Could not load the admin panel. ${error.message}`;
+    elements.loadError.hidden = false;
     scheduleNextPoll(15000);
   }
 }
@@ -209,20 +233,27 @@ function scheduleNextPoll(delay) {
   pollTimer = setTimeout(refresh, delay);
 }
 
-function renderSetup(profile = {}) {
+function renderSetup(profile = {}, reset = false) {
   elements.setup.hidden = false;
   elements.dashboard.hidden = true;
   elements.displayLink.hidden = true;
-  if (!elements.nodeName.value) {
+  if (reset || !elements.nodeSlot.options.length) {
     const role = profile.role === "slave" ? "slave" : "master";
     document.querySelector(`input[name="node-role"][value="${role}"]`).checked = true;
     elements.nodeName.value = profile.name || (role === "master" ? "Master" : "Slave");
     elements.serverModel.value = profile.serverModel || "XE130c M8";
+    updateSlotOptions(profile.slot);
     elements.masterUrl.value = profile.masterUrl || "";
     const selected = new Set(profile.config || ["cpu_12c"]);
     document.querySelectorAll('input[name="node-config"]').forEach((input) => { input.checked = selected.has(input.value); });
   }
   updateRoleFields();
+}
+
+function updateSlotOptions(selected = Number(elements.nodeSlot.value)) {
+  const { options, value } = slotOptions(elements.serverModel.value, selected);
+  elements.nodeSlot.replaceChildren(...options);
+  elements.nodeSlot.value = value;
 }
 
 function updateRoleFields() {
@@ -265,147 +296,16 @@ function updateComputeOptions() {
 
 function formatPercent(value) { return Number.isFinite(value) ? `${Math.round(value)}%` : "—"; }
 function formatTemperature(value) { return Number.isFinite(value) ? `${Math.round(value)}°C` : "—"; }
-function formatPower(value) { return Number.isFinite(value) ? `${Math.round(value)} W` : "—"; }
-function configuredCoreCount(configs = []) {
-  const match = configs.map((config) => /^cpu_(\d+)c$/.exec(config)).find(Boolean);
-  return match ? Number(match[1]) : null;
-}
-
-function liveStat(label, value, fillPercent, className = "") {
-  const stat = document.createElement("div");
-  stat.className = `live-stat ${className}`;
-  const heading = document.createElement("div");
-  heading.className = "live-stat-heading";
-  const name = document.createElement("span");
-  name.textContent = label;
-  const reading = document.createElement("strong");
-  reading.textContent = value;
-  heading.append(name, reading);
-  const bar = document.createElement("div");
-  bar.className = "live-stat-bar";
-  const fill = document.createElement("span");
-  fill.style.width = `${Number.isFinite(fillPercent) ? Math.max(0, Math.min(100, fillPercent)) : 0}%`;
-  bar.append(fill);
-  stat.append(heading, bar);
-  return stat;
-}
-
-function renderNodeTelemetry(nodes) {
-  elements.nodeTelemetryGrid.replaceChildren(...nodes.map((node) => {
-    const telemetry = node.telemetry;
-    const card = document.createElement("article");
-    const selectable = node.self || node.connected;
-    card.className = `node-card ${node.active ? "busy" : ""} ${node.connected ? "" : "offline"} ${selectable ? "selectable" : ""} ${node.id === elements.executionNode.value ? "selected" : ""}`;
-    if (selectable) {
-      card.tabIndex = 0;
-      card.setAttribute("role", "button");
-      card.setAttribute("aria-label", `Select ${node.name} for execution`);
-      const select = () => {
-        elements.executionNode.value = node.id;
-        updateComputeOptions();
-        if (latestState) render(latestState);
-      };
-      card.addEventListener("click", select);
-      card.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") select(); });
-    }
-
-    const header = document.createElement("div");
-    header.className = "node-card-header";
-    const title = document.createElement("div");
-    title.className = "node-card-title";
-    const role = document.createElement("span");
-    role.className = "node-role";
-    role.textContent = `${capitalize(node.role)}${node.self ? " · this server" : ""}`;
-    const heading = document.createElement("h3");
-    heading.textContent = node.name;
-    const detail = document.createElement("p");
-    detail.textContent = [
-      node.serverModel,
-      telemetry?.cpu?.model,
-      Number.isFinite(configuredCoreCount(node.config)) ? `${configuredCoreCount(node.config)} cores` : null,
-    ].filter(Boolean).join(" · ");
-    const configs = document.createElement("div");
-    configs.className = "node-configs";
-    configs.replaceChildren(...node.config.map((config) => {
-      const chip = document.createElement("span");
-      chip.className = "node-config-chip";
-      chip.textContent = configLabels[config] || config;
-      return chip;
-    }));
-    title.append(role, heading, detail, configs);
-    const state = document.createElement("span");
-    state.className = "node-state";
-    state.textContent = !node.connected ? "Offline" : node.active ? "Pipeline running" : "Online";
-    header.append(title, state);
-
-    const grid = document.createElement("div");
-    grid.className = "node-live-grid";
-    if (!node.connected || !telemetry) {
-      const unavailable = document.createElement("div");
-      unavailable.className = "telemetry-unavailable";
-      unavailable.textContent = node.connected ? "Waiting for the first hardware sample…" : `Last heartbeat ${formatDate(node.lastSeen)}`;
-      grid.append(unavailable);
-    } else {
-      grid.append(
-        liveStat("CPU", formatPercent(telemetry.cpu?.utilizationPercent), telemetry.cpu?.utilizationPercent),
-        liveStat(
-          "System RAM",
-          `${formatBytes(telemetry.memory?.usedBytes)} / ${formatBytes(telemetry.memory?.totalBytes)}`,
-          telemetry.memory?.utilizationPercent,
-        ),
-      );
-      if (Number.isFinite(telemetry.cpu?.temperatureC)) {
-        grid.append(liveStat("CPU temperature", formatTemperature(telemetry.cpu.temperatureC), telemetry.cpu.temperatureC, "temperature"));
-      }
-      for (const gpu of telemetry.gpus || []) {
-        const block = document.createElement("section");
-        block.className = "gpu-live-block";
-        const gpuTitle = document.createElement("div");
-        gpuTitle.className = "gpu-live-title";
-        const gpuName = document.createElement("strong");
-        gpuName.textContent = gpu.name;
-        const vendor = document.createElement("small");
-        vendor.textContent = String(gpu.vendor || "GPU").toUpperCase();
-        gpuTitle.append(gpuName, vendor);
-        block.append(
-          gpuTitle,
-          liveStat("GPU", formatPercent(gpu.utilizationPercent), gpu.utilizationPercent),
-          liveStat("VRAM", `${formatBytes(gpu.memoryUsedBytes)} / ${formatBytes(gpu.memoryTotalBytes)}`, gpu.memoryPercent),
-          liveStat("Temperature", formatTemperature(gpu.temperatureC), gpu.temperatureC, "temperature"),
-          liveStat("Power", formatPower(gpu.powerWatts), Number.isFinite(gpu.powerWatts) && gpu.powerLimitWatts ? gpu.powerWatts / gpu.powerLimitWatts * 100 : 0),
-        );
-        grid.append(block);
-      }
-      if (!(telemetry.gpus || []).length && node.config.some((config) => config.startsWith("gpu_"))) {
-        const unavailable = document.createElement("div");
-        unavailable.className = "telemetry-unavailable";
-        unavailable.textContent = "GPU telemetry tool or driver is not available.";
-        grid.append(unavailable);
-      }
-      const sampled = document.createElement("small");
-      sampled.className = "node-sampled-at";
-      sampled.textContent = `Sampled ${new Date(telemetry.sampledAt).toLocaleTimeString()}`;
-      grid.append(sampled);
-    }
-    card.append(header, grid);
-    return card;
-  }));
-}
 
 function render(state) {
-  const { pipeline, schedule, runs, currentRun } = state;
+  const { schedule, runs, currentRun } = state;
   const activeRuns = state.activeRuns || (currentRun ? [currentRun] : []);
-  const connectedNodes = state.nodes.filter((node) => node.self || node.connected);
-  const activeNodeCount = connectedNodes.filter((node) => node.active).length;
   updateNodeOptions(state.nodes, schedule);
   const selectedNode = getSelectedNode();
   const selectedActive = Boolean(selectedNode?.active);
-  elements.pipelineStatus.className = `status-pill ${pipeline.active ? "running" : selectedNode?.pipelineReady ? "ready" : "error"}`;
-  elements.pipelineStatus.lastChild.textContent = pipeline.active
-    ? ` ${activeNodeCount} of ${connectedNodes.length} nodes busy`
-    : selectedNode?.pipelineReady ? " Pipeline ready" : " Setup required";
   elements.displayLink.hidden = state.node.role !== "master";
-  renderNodeTelemetry(state.nodes);
+  elements.chassisRegistration.hidden = !state.chassisRegistrationError;
+  elements.chassisRegistrationMessage.textContent = state.chassisRegistrationError || "";
   elements.runMode.querySelector('option[value="inference"]').disabled = !selectedNode?.reusableBaseData;
   if (selectedNode?.reusableBaseData) {
     elements.reusableData.textContent = `Reusable base data on ${selectedNode.name}: ERA5T ${formatDate(selectedNode.reusableBaseData.initializationTime)}`;
@@ -432,6 +332,7 @@ function render(state) {
     scheduleHydrated = true;
   }
   updateRunAvailability();
+  chassis.render(state.nodes, activeRuns, elements.executionNode.value);
   renderActive(activeRuns.filter((run) => run.status === "running"));
   if (!elements.history.contains(document.activeElement)) renderHistory(runs);
 }
@@ -457,7 +358,7 @@ function renderActive(runs) {
     return button;
   }));
   const run = runs.find((candidate) => candidate.id === selectedActiveRunId) || runs[0];
-  elements.stopRun.disabled = Boolean(run.cancelRequestedAt);
+  elements.stopRun.disabled = Boolean(run.cancelRequestedAt) || pendingRunActions.has(run.id);
   elements.stopRun.textContent = run.cancelRequestedAt ? "Stopping…" : "Stop run";
   elements.stopRun.title = `Stop ${run.name || "this pipeline execution"} on ${run.nodeName || "the local node"}`;
   const stageIndex = Math.max(0, stages.indexOf(run.stage));
@@ -944,7 +845,7 @@ async function queueRun() {
         name: elements.runName.value,
       }),
     });
-    setMessage(elements.runMessage, "Execution queued. Start or cancel it from execution history.");
+    setMessage(elements.runMessage, "Execution queued. Start it from the chassis or execution history.");
     await refresh();
     selectNextAvailableNode(queuedNodeId);
   } catch (error) {
@@ -966,17 +867,8 @@ function selectNextAvailableNode(previousNodeId) {
   render(latestState);
 }
 
-async function startQueuedRun(run, button) {
-  button.disabled = true;
-  setMessage(elements.runMessage, `Starting “${run.name}”…`);
-  try {
-    await api(`/api/admin/runs/${encodeURIComponent(run.id)}/start`, { method: "POST", body: "{}" });
-    setMessage(elements.runMessage, `“${run.name}” started.`);
-    await refresh();
-  } catch (error) {
-    setMessage(elements.runMessage, error.message, true);
-    button.disabled = false;
-  }
+async function startQueuedRun(run, button, message = elements.runMessage) {
+  await submitRunAction(run, button, message, "start", `Starting “${run.name}”…`, `“${run.name}” started.`);
 }
 
 async function cancelQueuedRun(run, button) {
@@ -992,26 +884,40 @@ async function cancelQueuedRun(run, button) {
   }
 }
 
-async function stopRun() {
-  const run = latestState?.activeRuns?.find((candidate) => candidate.id === selectedActiveRunId);
-  if (!run || run.cancelRequestedAt) return;
+async function stopRun(run, button, message) {
+  if (!run || run.cancelRequestedAt || pendingRunActions.has(run.id)) return;
   if (!window.confirm(`Stop “${run.name || "Pipeline run"}” on ${run.nodeName || "this node"}?`)) return;
-  elements.stopRun.disabled = true;
-  elements.stopRun.textContent = "Stopping…";
-  setMessage(elements.stopMessage, "Sending stop request…");
+  if (button === elements.stopRun) button.textContent = "Stopping…";
+  const success = button === elements.stopRun
+    ? "Stop requested. The node will be available after the process exits."
+    : `Stop request sent for “${run.name || "Pipeline run"}”.`;
+  await submitRunAction(run, button, message, "cancel", "Sending stop request…",
+    success);
+}
+
+async function submitRunAction(run, button, message, action, progress, success) {
+  if (pendingRunActions.has(run.id)) return;
+  pendingRunActions.add(run.id);
+  button.disabled = true;
+  setMessage(message, progress);
   try {
-    await api(`/api/admin/runs/${encodeURIComponent(run.id)}/cancel`, { method: "POST", body: "{}" });
-    setMessage(elements.stopMessage, "Stop requested. The node will be available after the process exits.");
-    await refresh();
+    await api(`/api/admin/runs/${encodeURIComponent(run.id)}/${action}`, { method: "POST", body: "{}" });
+    setMessage(message, success);
   } catch (error) {
-    setMessage(elements.stopMessage, error.message, true);
-    if (latestState) render(latestState);
+    setMessage(message, error.message, true);
+    button.disabled = false;
+  } finally {
+    pendingRunActions.delete(run.id);
   }
+  await refresh();
 }
 
 elements.runNow.addEventListener("click", startRun);
 elements.queueRun.addEventListener("click", queueRun);
-elements.stopRun.addEventListener("click", stopRun);
+elements.stopRun.addEventListener("click", () => {
+  const run = latestState?.activeRuns?.find((candidate) => candidate.id === selectedActiveRunId);
+  stopRun(run, elements.stopRun, elements.stopMessage);
+});
 
 elements.saveSchedule.addEventListener("click", async () => {
   elements.saveSchedule.disabled = true;
@@ -1068,7 +974,15 @@ elements.executionNode.addEventListener("change", () => {
   if (latestState) render(latestState);
 });
 document.querySelectorAll('input[name="node-role"]').forEach((input) => input.addEventListener("change", updateRoleFields));
+elements.serverModel.addEventListener("change", () => updateSlotOptions());
+elements.editChassisSlot.addEventListener("click", () => {
+  editingChassisSlot = true;
+  setMessage(elements.setupMessage, latestState.chassisRegistrationError, true);
+  renderSetup(latestState.savedProfile, true);
+  elements.nodeSlot.focus();
+});
 elements.saveNode.addEventListener("click", async () => {
+  if (!elements.nodeSlot.reportValidity()) return;
   elements.saveNode.disabled = true;
   setMessage(elements.setupMessage, "Starting node services…");
   try {
@@ -1078,10 +992,12 @@ elements.saveNode.addEventListener("click", async () => {
         role: document.querySelector('input[name="node-role"]:checked')?.value,
         name: elements.nodeName.value,
         serverModel: elements.serverModel.value,
+        slot: Number(elements.nodeSlot.value),
         config: [...document.querySelectorAll('input[name="node-config"]:checked')].map((input) => input.value),
         masterUrl: elements.masterUrl.value,
       }),
     });
+    editingChassisSlot = false;
     setMessage(elements.setupMessage, "Node configured.");
     await refresh();
   } catch (error) {

@@ -10,6 +10,7 @@ const {
   normalizeMasterUrl,
   validateProfile,
 } = require("../server/cluster-service.js");
+const { occupiedSlots } = require("../admin/chassis-layout.js");
 
 class FakeAdminService {
   constructor() {
@@ -83,6 +84,8 @@ async function main() {
   assert.equal(computeDeviceFor("cpu_32c"), "cpu");
   assert.equal(computeDeviceFor("gpu_l4"), "gpu_l4");
   assert.throws(() => validateProfile({ role: "slave", name: "Edge", serverModel: "XE130c M8", config: ["cpu_12c"] }), /Master server/);
+  assert.deepEqual([1, 2, 3, 4, 5].map((slot) => occupiedSlots("XE150c M8", slot).map(({ number }) => number)),
+    [[1, 2], [2, 3], [], [4, 5], []]);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "digital-twin-cluster-test-"));
   try {
@@ -92,8 +95,14 @@ async function main() {
     const master = new ClusterService({ projectRoot: root, publishRoot, adminService: admin, publicUrl: () => "http://127.0.0.1:8080" });
     try {
       assert.equal(master.isConfigured(), false, "saved profiles must still require confirmation for each process start");
-      master.configure({ role: "master", name: "Primary", serverModel: "XE150c M8", config: ["cpu_20c", "gpu_l4"] });
-      const slaveProfile = { id: "slave-1", role: "slave", name: "Edge 1", serverModel: "XE130c M8", config: ["cpu_12c", "gpu_amd"], masterUrl: "http://127.0.0.1:8080" };
+      const masterSetup = { role: "master", name: "Primary", serverModel: "XE150c M8", config: ["cpu_20c", "gpu_l4"] };
+      assert.equal((await call(master, "PUT", "/api/node/config", masterSetup)).status, 400, "new node setup requires a slot");
+      assert.equal((await call(master, "PUT", "/api/node/config", { ...masterSetup, slot: 5 })).status, 400);
+      const configured = await call(master, "PUT", "/api/node/config", { ...masterSetup, slot: 4 });
+      assert.equal(configured.status, 200);
+      assert.equal(configured.body.profile.slot, 4);
+      assert.equal(JSON.parse(fs.readFileSync(master.profilePath, "utf8")).slot, 4);
+      const slaveProfile = { id: "slave-1", role: "slave", name: "Edge 1", serverModel: "XE130c M8", slot: 1, config: ["cpu_12c", "gpu_amd"], masterUrl: "http://127.0.0.1:8080" };
       const heartbeatTelemetry = {
         sampledAt: new Date().toISOString(),
         cpu: { model: "AMD EPYC", logicalCores: 24, utilizationPercent: 42, temperatureC: 58 },
@@ -103,10 +112,30 @@ async function main() {
       const registered = await call(master, "POST", "/api/cluster/register", { profile: slaveProfile, baseUrl: "http://127.0.0.1:8081", pipeline: { ready: true }, telemetry: heartbeatTelemetry });
       assert.equal(registered.status, 200);
       assert.ok(registered.body.token);
+      const collision = await call(master, "POST", "/api/cluster/register", {
+        profile: { ...slaveProfile, slot: 5 },
+        baseUrl: "http://127.0.0.1:8081",
+      });
+      assert.equal(collision.status, 400);
+      assert.equal(collision.body.code, "SLOT_OCCUPIED");
+      assert.match(collision.body.error, /slot 5 is assigned to Primary/);
+      assert.equal((await call(master, "PUT", "/api/node/config", { ...masterSetup, slot: 1 })).status, 400);
       const nodes = await master.status();
       assert.deepEqual(nodes.nodes.map((node) => node.name), ["Primary", "Edge 1"]);
+      assert.deepEqual(nodes.nodes.map((node) => node.slot), [4, 1]);
       assert.equal(nodes.nodes[1].telemetry.cpu.utilizationPercent, 42);
       assert.deepEqual(master.validateCompute(nodes.nodes[1], "gpu_amd"), { computeConfig: "gpu_amd", computeDevice: "gpu_amd" });
+      const moved = await call(master, "POST", "/api/cluster/register", {
+        profile: { ...slaveProfile, slot: 2 },
+        baseUrl: "http://127.0.0.1:8081",
+      });
+      assert.equal(moved.body.token, registered.body.token);
+      const legacyHeartbeat = await call(master, "POST", "/api/cluster/register", {
+        profile: { ...slaveProfile, slot: undefined },
+        baseUrl: "http://127.0.0.1:8081",
+      });
+      assert.equal(legacyHeartbeat.status, 200);
+      assert.equal((await master.status()).nodes[1].slot, 2, "a legacy heartbeat preserves an existing assignment");
 
       const originalFetch = global.fetch;
       let dispatched;
