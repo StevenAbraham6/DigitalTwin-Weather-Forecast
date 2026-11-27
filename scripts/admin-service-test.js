@@ -241,9 +241,9 @@ async function main() {
       assert.equal(canceledQueue.body.run.status, "canceled");
       assert.equal(service.activeProcess, null);
       service.state.runs.find((run) => run.id === "remote-queue").status = "canceled";
-      const activeStartedAt = new Date().toISOString();
+      const activeStartedAt = new Date(Date.now() + 60_000).toISOString();
       service.state.runs.unshift(
-        { id: "active-1", name: "Active one", mode: "full", computeDevice: "cpu", trigger: "manual", status: "running", startedAt: activeStartedAt, logs: [] },
+        { id: "active-1", name: "Active one", mode: "full", computeDevice: "cpu", trigger: "manual", status: "running", startedAt: activeStartedAt, inferenceDurationMs: 18_898, logs: [] },
         { id: "active-2", name: "Active two", mode: "full", computeDevice: "cpu", trigger: "manual", status: "queued", startedAt: activeStartedAt, logs: [] },
       );
       const multiRunStatus = await service.status();
@@ -251,13 +251,20 @@ async function main() {
       assert.equal(multiRunStatus.currentRun.id, "active-1");
       const signals = [];
       service.activeRunId = "active-1";
+      service.activeRunStartedAt = performance.now() - 21_231;
       service.activeProcess = { kill(signal) { signals.push(signal); return true; } };
+      assert.ok(service.runningElapsedMs("active-1") >= 21_231, "elapsed time follows the stopwatch even if wall-clock timestamps disagree");
+      assert.equal(service.runningElapsedMs("active-2"), null);
       const canceled = await adminRequest(service, "POST", "/api/admin/runs/active-1/cancel", {});
       assert.equal(canceled.status, 202);
       assert.ok(canceled.body.run.cancelRequestedAt);
       assert.deepEqual(signals, ["SIGTERM"]);
-      service._finishRun(service.state.runs.find((run) => run.id === "active-1"), null, null);
-      assert.equal(service.state.runs.find((run) => run.id === "active-1").status, "canceled");
+      const stopped = service.state.runs.find((run) => run.id === "active-1");
+      service._finishRun(stopped, null, null);
+      assert.equal(stopped.status, "canceled");
+      assert.ok(stopped.durationMs >= 21_231);
+      assert.equal(stopped.inferenceDurationMs, 18_898);
+      assert.equal(service.runningElapsedMs("active-1"), null);
       const repeatedCancel = await adminRequest(service, "POST", "/api/admin/runs/active-1/cancel", {});
       assert.equal(repeatedCancel.status, 409);
     } finally {

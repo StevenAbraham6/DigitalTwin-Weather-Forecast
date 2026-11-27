@@ -18,6 +18,9 @@ class FakeAdminService {
     this.callbacks = {};
   }
   setCallbacks(callbacks) { this.callbacks = callbacks; }
+  runningElapsedMs(runId) {
+    return this.runs.some((run) => run.id === runId && run.status === "running") ? 700 : null;
+  }
   async status() {
     const localActive = this.runs.some((run) => run.id === "local" && ["queued", "running"].includes(run.status));
     return {
@@ -171,6 +174,7 @@ async function main() {
         const concurrentStatus = await master.status();
         assert.equal(concurrentStatus.activeRuns.length, 2);
         assert.deepEqual(concurrentStatus.nodes.map((node) => node.active), [true, true]);
+        assert.equal(concurrentStatus.activeRuns.find((run) => run.id === "local").elapsedMs, 700);
 
         const localStop = await call(master, "POST", "/api/admin/runs/local/cancel", {});
         assert.equal(localStop.status, 202);
@@ -208,14 +212,31 @@ async function main() {
       const startedQueue = await call(master, "POST", `/api/admin/runs/${queuedLocal.body.run.id}/start`, {});
       assert.equal(startedQueue.status, 202);
       assert.equal(startedQueue.body.run.status, "running");
+      assert.equal(startedQueue.body.run.elapsedMs, 700);
+      assert.equal(admin.runs.find((run) => run.id === startedQueue.body.run.id).elapsedMs, undefined);
       startedQueue.body.run.status = "complete";
       admin.runs.find((run) => run.id === startedQueue.body.run.id).status = "complete";
 
       const updated = await call(master, "PUT", "/api/cluster/runs/run-1", {
-        run: { id: "run-1", nodeId: "slave-1", name: "Remote forecast", status: "running", logs: [{ at: new Date().toISOString(), source: "stdout", message: "Inference" }] },
+        run: { id: "run-1", nodeId: "slave-1", name: "Remote forecast", status: "running", startedAt: new Date(Date.now() + 60_000).toISOString(), logs: [{ at: new Date().toISOString(), source: "stdout", message: "Inference" }] },
+        timing: { runId: "run-1", elapsedMs: 21_231 },
       }, { authorization: `Bearer ${registered.body.token}` });
       assert.equal(updated.status, 200);
       assert.equal(admin.runs[0].nodeName, "Edge 1");
+      const remoteClock = async () => (await master.status()).activeRuns.find((run) => run.id === "run-1");
+      assert.ok((await remoteClock()).elapsedMs >= 21_231);
+      const heartbeat = await call(master, "POST", "/api/cluster/register", {
+        profile: { ...slaveProfile, slot: 2 },
+        baseUrl: "http://127.0.0.1:8081",
+        pipeline: { ready: true, active: true },
+        timing: { runId: "run-1", elapsedMs: 25_000 },
+      });
+      assert.equal(heartbeat.status, 200);
+      master.recordRunTiming("slave-1", { runId: "run-1", elapsedMs: 22_000 });
+      assert.ok((await remoteClock()).elapsedMs >= 25_000, "an older sample must not move the clock backwards");
+      master.remoteRunTimings.get("slave-1").receivedAt -= 60_000;
+      assert.equal((await remoteClock()).elapsedStale, true);
+      assert.equal((await remoteClock()).elapsedMs, 45_000, "stale clock samples stop ticking");
 
       const telemetryDocument = {
         schemaVersion: 1,

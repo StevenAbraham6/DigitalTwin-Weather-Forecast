@@ -165,17 +165,18 @@
 .chassis-node-state::before { width: 5px; height: 5px; flex: none; border-radius: 50%; background: currentColor; content: ""; }
 .chassis-node-elapsed {
   grid-area: 1 / 2;
-  min-width: 4ch;
-  padding: 4px 8px;
-  border-radius: 5px;
-  background: #071613ed;
+  margin-inline: 4px;
   color: var(--text);
-  box-shadow: 0 1px 6px #0005;
-  font: 700 clamp(.8rem, 1.3vw, 1rem)/1.1 ui-monospace, SFMono-Regular, monospace;
+  font: 800 clamp(.85rem, 1.5vw, 1.15rem)/1.1 ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;
+  -webkit-text-stroke: 3px #081411;
+  paint-order: stroke fill;
   text-align: center;
+  text-shadow: 0 1px 3px #020806;
   white-space: nowrap;
 }
+
+.chassis-node-elapsed[data-stale] { color: var(--amber); }
 
 .chassis-action {
   position: absolute;
@@ -356,7 +357,7 @@
   }
   .chassis-node-state { font-size: .58rem; gap: 3px; }
   .chassis-node-state::before { width: 4px; height: 4px; }
-  .chassis-node-elapsed { padding: 2px 4px; font-size: .69rem; }
+  .chassis-node-elapsed { font-size: .72rem; -webkit-text-stroke-width: 2px; }
   .chassis-action { right: 3px; width: 26px; height: 26px; font-size: .72rem; }
   .chassis-bay.double-height .chassis-slot-number { display: block; }
   .chassis-bay.double-height .chassis-inline-number { display: none; }

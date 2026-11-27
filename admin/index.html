@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#071210" />
   <title>Weather Digital Twin Admin Panel</title>
-  <link rel="stylesheet" href="/admin/admin.css?v=14" />
-  <link rel="stylesheet" href="/admin/chassis.css?v=4" />
+  <link rel="stylesheet" href="/admin/admin.css?v=15" />
+  <link rel="stylesheet" href="/admin/chassis.css?v=5" />
 </head>
 <body>
   <div class="aurora" aria-hidden="true"></div>
@@ -152,7 +152,10 @@
           <h2 id="active-title">Pipeline running</h2>
         </div>
         <div class="live-run-actions">
-          <strong id="active-elapsed" class="elapsed">00:00</strong>
+          <div class="active-clock">
+            <strong id="active-elapsed" class="elapsed" role="timer" title="Total elapsed run time">0s</strong>
+            <small id="active-elapsed-stale" hidden>Timing stale</small>
+          </div>
           <button id="stop-run" class="danger-button" type="button">Stop run</button>
         </div>
       </div>
@@ -241,7 +244,7 @@
   </dialog>
 
   <script src="/admin/chassis-layout.js"></script>
-  <script src="/admin/chassis.js?v=4"></script>
-  <script src="/admin/admin.js?v=16"></script>
+  <script src="/admin/chassis.js?v=5"></script>
+  <script src="/admin/admin.js?v=17"></script>
 </body>
 </html>

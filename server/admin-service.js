@@ -272,6 +272,7 @@ class AdminService {
     }
     this.activeProcess = null;
     this.activeRunId = null;
+    this.activeRunStartedAt = null;
     this.cancelTimer = null;
     this.onRunUpdated = onRunUpdated;
     this.onScheduleRun = onScheduleRun;
@@ -334,6 +335,11 @@ class AdminService {
     else this.state.runs[existingIndex] = copy;
     this._save();
     return copy;
+  }
+
+  runningElapsedMs(runId) {
+    if (runId !== this.activeRunId || this.activeRunStartedAt === null) return null;
+    return Math.floor(performance.now() - this.activeRunStartedAt);
   }
 
   async status() {
@@ -618,6 +624,7 @@ class AdminService {
       error.code = "NO_BASE_DATA";
       throw error;
     }
+    const monotonicStart = performance.now();
     const startedAt = new Date().toISOString();
     run.startedAt = startedAt;
     run.logs.push({ at: startedAt, source: "stdout", message: "Queued execution started by an administrator." });
@@ -650,6 +657,7 @@ class AdminService {
     });
     this.activeProcess = child;
     this.activeRunId = run.id;
+    this.activeRunStartedAt = monotonicStart;
     run.status = "running";
     this._save();
     this._notifyRunUpdated(run);
@@ -793,10 +801,12 @@ class AdminService {
     if (["complete", "failed", "canceled"].includes(run.status)) return;
     if (this.cancelTimer) clearTimeout(this.cancelTimer);
     this.cancelTimer = null;
+    const elapsedMs = this.runningElapsedMs(run.id);
     this.activeProcess = null;
     this.activeRunId = null;
+    this.activeRunStartedAt = null;
     run.endedAt = new Date().toISOString();
-    run.durationMs = durationMs(run.startedAt, run.endedAt);
+    run.durationMs = elapsedMs ?? durationMs(run.startedAt, run.endedAt);
     if (run.cancelRequestedAt) {
       run.stage = "canceled";
       run.status = "canceled";

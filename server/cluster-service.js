@@ -157,6 +157,7 @@ class ClusterService {
     for (const entry of this.registry.values()) entry.lastSeen = null;
     this.registrationTimer = null;
     this.reportTimers = new Map();
+    this.remoteRunTimings = new Map();
     this.pendingTelemetryUploads = new Map();
     this.flushingTelemetry = false;
     adminService.setCallbacks({
@@ -263,7 +264,9 @@ class ClusterService {
     const status = await this.adminService.status();
     if (!this.profile) return { ...status, configured: false, savedProfile: this.savedProfile, node: null, nodes: [] };
     const nodes = this.nodes(status);
-    const activeRuns = status.runs.filter((run) => run.status === "running" || run.status === "queued");
+    const activeRuns = status.runs
+      .filter((run) => run.status === "running" || run.status === "queued")
+      .map((run) => this.runWithElapsed(run));
     const currentRun = activeRuns[0] || null;
     return {
       ...status,
@@ -276,6 +279,43 @@ class ClusterService {
       chassisRegistrationError: this.chassisRegistrationError,
       pipeline: { ...status.pipeline, active: nodes.some((node) => node.active) },
     };
+  }
+
+  runWithElapsed(run) {
+    if (run.status !== "running") return run;
+    if (!run.nodeId || run.nodeId === this.profile.id) {
+      return { ...run, elapsedMs: this.adminService.runningElapsedMs(run.id) };
+    }
+    const timing = this.remoteRunTimings.get(run.nodeId);
+    if (timing?.runId !== run.id) return { ...run, elapsedMs: null };
+    const sampleAge = performance.now() - timing.receivedAt;
+    return {
+      ...run,
+      elapsedMs: Math.floor(timing.elapsedMs + Math.min(sampleAge, ONLINE_WINDOW_MS)),
+      elapsedStale: sampleAge >= ONLINE_WINDOW_MS,
+    };
+  }
+
+  adminRunResponse(run) {
+    return { run: this.runWithElapsed(run), serverTime: new Date().toISOString() };
+  }
+
+  localRunTiming(run) {
+    if (run?.status !== "running") return null;
+    const elapsedMs = this.adminService.runningElapsedMs(run.id);
+    return elapsedMs === null ? null : { runId: run.id, elapsedMs };
+  }
+
+  recordRunTiming(nodeId, timing) {
+    if (typeof timing?.runId !== "string" || !Number.isFinite(timing.elapsedMs) || timing.elapsedMs < 0) return;
+    const previous = this.remoteRunTimings.get(nodeId);
+    if (previous?.runId === timing.runId && previous.elapsedMs >= timing.elapsedMs) return;
+    this.remoteRunTimings.set(nodeId, { runId: timing.runId, elapsedMs: timing.elapsedMs, receivedAt: performance.now() });
+  }
+
+  recordRemoteRun(nodeId, { run, timing }) {
+    if (run.status === "running" && timing?.runId === run.id) this.recordRunTiming(nodeId, timing);
+    return this.adminService.upsertExternalRun(run);
   }
 
   findNode(nodeId, status) {
@@ -329,7 +369,7 @@ class ClusterService {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${entry.token}` },
       body: JSON.stringify({ trigger: "master", options: runOptions, queueOnly }),
     });
-    return this.adminService.upsertExternalRun(result.run);
+    return this.recordRemoteRun(nodeId, result);
   }
 
   async startQueuedRun(runId) {
@@ -353,7 +393,7 @@ class ClusterService {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${entry.token}` },
       body: "{}",
     });
-    return this.adminService.upsertExternalRun(result.run);
+    return this.recordRemoteRun(nodeId, result);
   }
 
   async cancelRun(runId) {
@@ -382,7 +422,7 @@ class ClusterService {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${entry.token}` },
       body: "{}",
     });
-    return this.adminService.upsertExternalRun(result.run);
+    return this.recordRemoteRun(nodeId, result);
   }
 
   authorized(request, token) {
@@ -418,6 +458,7 @@ class ClusterService {
           baseUrl: this.publicUrl(),
           pipeline: { ready: status.pipeline.ready, active: status.pipeline.active, reusableBaseData: status.pipeline.reusableBaseData },
           telemetry: this.telemetry.latest,
+          timing: this.localRunTiming(status.currentRun),
         }),
       });
       if (profile !== this.profile) return;
@@ -460,7 +501,7 @@ class ClusterService {
     await requestJson(`${this.profile.masterUrl}/api/cluster/runs/${encodeURIComponent(run.id)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.masterToken}` },
-      body: JSON.stringify({ run: { ...run, ...this.nodeMetadata(this.profile) } }),
+      body: JSON.stringify({ run: { ...run, ...this.nodeMetadata(this.profile) }, timing: this.localRunTiming(run) }),
     });
     if (finished && this.pendingTelemetryUploads.has(run.id)) {
       try {
@@ -585,7 +626,12 @@ class ClusterService {
       return true;
     }
     if (pathname === "/api/admin/runs" && request.method === "POST") {
-      try { sameOrigin(request); const body = await collectJson(request); sendJson(response, 202, { run: await (body.queueOnly ? this.queueRun("manual", body) : this.startRun("manual", body)) }); }
+      try {
+        sameOrigin(request);
+        const body = await collectJson(request);
+        const run = await (body.queueOnly ? this.queueRun("manual", body) : this.startRun("manual", body));
+        sendJson(response, 202, this.adminRunResponse(run));
+      }
       catch (error) { sendJson(response, error.code === "RUN_ACTIVE" || /active|running|base data/i.test(error.message) ? 409 : 400, { error: error.message }); }
       return true;
     }
@@ -593,7 +639,8 @@ class ClusterService {
     if (adminStart && request.method === "POST") {
       try {
         sameOrigin(request);
-        sendJson(response, 202, { run: await this.startQueuedRun(decodeURIComponent(adminStart[1])) });
+        const run = await this.startQueuedRun(decodeURIComponent(adminStart[1]));
+        sendJson(response, 202, this.adminRunResponse(run));
       } catch (error) {
         sendJson(response, error.code === "RUN_NOT_FOUND" ? 404 : 409, { error: error.message });
       }
@@ -624,6 +671,7 @@ class ClusterService {
         entry = { ...entry, profile, baseUrl: normalizeMasterUrl(body.baseUrl), pipeline: body.pipeline || {}, telemetry: body.telemetry || null, lastSeen: new Date().toISOString(), token: entry?.token || crypto.randomBytes(32).toString("base64url") };
         this.registry.set(profile.id, entry);
         this.saveRegistry();
+        this.recordRunTiming(profile.id, body.timing);
         sendJson(response, 200, { token: entry.token, master: publicNode(this.profile) });
       } catch (error) { sendJson(response, 400, { error: error.message, code: error.code }); }
       return true;
@@ -638,7 +686,7 @@ class ClusterService {
         entry.lastSeen = new Date().toISOString();
         entry.pipeline = { ...entry.pipeline, active: ["queued", "running"].includes(body.run.status) };
         const run = { ...body.run, ...this.nodeMetadata(entry.profile), logs: Array.isArray(body.run.logs) ? body.run.logs.slice(-500) : [] };
-        this.adminService.upsertExternalRun(run);
+        this.recordRemoteRun(nodeId, { run, timing: body.timing });
         sendJson(response, 200, { accepted: true });
       } catch (error) { sendJson(response, 401, { error: error.message }); }
       return true;
@@ -647,7 +695,8 @@ class ClusterService {
     if (remoteCancel && request.method === "POST") {
       try {
         if (!this.isSlave() || !this.authorized(request, this.masterToken)) throw new Error("Unauthorized master cancellation.");
-        sendJson(response, 202, { run: this.adminService.cancelRun(decodeURIComponent(remoteCancel[1])) });
+        const run = this.adminService.cancelRun(decodeURIComponent(remoteCancel[1]));
+        sendJson(response, 202, { run, timing: this.localRunTiming(run) });
       } catch (error) {
         sendJson(response, /Unauthorized/.test(error.message) ? 401 : error.code === "RUN_NOT_FOUND" ? 404 : 409, { error: error.message });
       }
@@ -657,7 +706,8 @@ class ClusterService {
     if (remoteStart && request.method === "POST") {
       try {
         if (!this.isSlave() || !this.authorized(request, this.masterToken)) throw new Error("Unauthorized master start.");
-        sendJson(response, 202, { run: this.adminService.startQueuedRun(decodeURIComponent(remoteStart[1])) });
+        const run = this.adminService.startQueuedRun(decodeURIComponent(remoteStart[1]));
+        sendJson(response, 202, { run, timing: this.localRunTiming(run) });
       } catch (error) {
         sendJson(response, /Unauthorized/.test(error.message) ? 401 : error.code === "RUN_NOT_FOUND" ? 404 : 409, { error: error.message });
       }
@@ -667,9 +717,10 @@ class ClusterService {
       try {
         if (!this.isSlave() || !this.authorized(request, this.masterToken)) throw new Error("Unauthorized master trigger.");
         const body = await collectJson(request);
-        sendJson(response, 202, { run: await (body.queueOnly
+        const run = await (body.queueOnly
           ? this.queueRun("master", { ...body.options, nodeId: this.profile.id })
-          : this.startRun("master", { ...body.options, nodeId: this.profile.id })) });
+          : this.startRun("master", { ...body.options, nodeId: this.profile.id }));
+        sendJson(response, 202, { run, timing: this.localRunTiming(run) });
       } catch (error) { sendJson(response, error.code === "RUN_ACTIVE" ? 409 : 400, { error: error.message }); }
       return true;
     }

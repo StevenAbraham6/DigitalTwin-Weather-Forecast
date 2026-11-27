@@ -33,6 +33,7 @@ const elements = {
   activeRunTabs: document.querySelector("#active-run-tabs"),
   activeTitle: document.querySelector("#active-title"),
   activeElapsed: document.querySelector("#active-elapsed"),
+  activeElapsedStale: document.querySelector("#active-elapsed-stale"),
   stopRun: document.querySelector("#stop-run"),
   stopMessage: document.querySelector("#stop-message"),
   progressBar: document.querySelector("#progress-bar"),
@@ -85,6 +86,8 @@ let editingChassisSlot = false;
 let scheduleHydrated = false;
 let nodeOptionsSignature = "";
 let selectedActiveRunId = null;
+let runClockInterval = null;
+const runClocks = new Map();
 let selectedDialogRun = null;
 let telemetryChartState = null;
 const pendingRunActions = new Set();
@@ -128,6 +131,74 @@ function formatDuration(milliseconds) {
   const seconds = totalSeconds % 60;
   if (hours) return `${hours}h ${minutes}m`;
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+}
+
+function formatRunElapsed(milliseconds) {
+  if (!Number.isFinite(milliseconds)) return "—";
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, "0");
+  const remainder = String(seconds % 60).padStart(2, "0");
+  const hours = Math.floor(seconds / 3600);
+  return `${hours ? `${hours}:` : ""}${minutes}:${remainder}`;
+}
+
+function activeRunsFor(state) {
+  return state.activeRuns || (state.currentRun ? [state.currentRun] : []);
+}
+
+function elapsedAt(clock, now) {
+  return clock.elapsedMs + (clock.stale ? 0 : now - clock.sampledAt);
+}
+
+function sampleRunClock(run, node, serverTime) {
+  const now = performance.now();
+  const previous = runClocks.get(run.id);
+  const measured = Number.isFinite(run.elapsedMs);
+  const stale = run.elapsedStale || node?.connected === false;
+  const received = measured ? run.elapsedMs : Date.parse(serverTime) - Date.parse(run.startedAt);
+  // Keep an execution-node sample if a later response only supplies timestamps.
+  if (!measured && (previous?.measured || stale || !Number.isFinite(received))) {
+    if (previous && stale) {
+      runClocks.set(run.id, { ...previous, elapsedMs: elapsedAt(previous, now), sampledAt: now, stale: true });
+    }
+    return;
+  }
+  const prior = previous && previous.measured === measured ? elapsedAt(previous, now) : 0;
+  runClocks.set(run.id, { elapsedMs: Math.max(0, received, prior), sampledAt: now, stale, measured });
+}
+
+function syncRunClocks(state) {
+  const running = new Set();
+  for (const run of activeRunsFor(state)) {
+    if (run.status !== "running") continue;
+    running.add(run.id);
+    const node = state.nodes.find((node) => run.nodeId ? node.id === run.nodeId : node.self);
+    sampleRunClock(run, node, state.serverTime);
+  }
+  for (const id of runClocks.keys()) {
+    if (!running.has(id)) runClocks.delete(id);
+  }
+}
+
+function renderRunClocks() {
+  const now = performance.now();
+  const reading = (id) => {
+    const clock = runClocks.get(id);
+    return { text: clock ? formatRunElapsed(elapsedAt(clock, now)) : "—", stale: clock?.stale === true };
+  };
+  chassis.updateElapsedTimers(reading);
+  const active = reading(selectedActiveRunId);
+  if (elements.activeElapsed.textContent !== active.text) elements.activeElapsed.textContent = active.text;
+  elements.activeElapsedStale.hidden = !active.stale;
+
+  const ticking = [...runClocks.values()].some((clock) => !clock.stale);
+  if (ticking && runClockInterval === null) {
+    runClockInterval = setInterval(renderRunClocks, 1000);
+  } else if (!ticking && runClockInterval !== null) {
+    clearInterval(runClockInterval);
+    runClockInterval = null;
+  }
 }
 
 function formatInferenceDuration(milliseconds) {
@@ -226,10 +297,17 @@ async function refresh() {
     }
     elements.setup.hidden = true;
     elements.dashboard.hidden = false;
+    syncRunClocks(state);
     render(latestState);
     scheduleNextPoll(latestState.pipeline.active ? 2500 : 10000);
   } catch (error) {
     if (sequence !== refreshSequence) return;
+    const now = performance.now();
+    for (const clock of runClocks.values()) {
+      clock.elapsedMs = elapsedAt(clock, now);
+      clock.stale = true;
+    }
+    renderRunClocks();
     elements.loadError.textContent = `Could not load the admin panel. ${error.message}`;
     elements.loadError.hidden = false;
     scheduleNextPoll(15000);
@@ -242,6 +320,8 @@ function scheduleNextPoll(delay) {
 }
 
 function renderSetup(profile = {}, reset = false) {
+  runClocks.clear();
+  renderRunClocks();
   elements.setup.hidden = false;
   elements.dashboard.hidden = true;
   elements.displayLink.hidden = true;
@@ -306,8 +386,8 @@ function formatPercent(value) { return Number.isFinite(value) ? `${Math.round(va
 function formatTemperature(value) { return Number.isFinite(value) ? `${Math.round(value)}°C` : "—"; }
 
 function render(state) {
-  const { schedule, runs, currentRun } = state;
-  const activeRuns = state.activeRuns || (currentRun ? [currentRun] : []);
+  const { schedule, runs } = state;
+  const activeRuns = activeRunsFor(state);
   updateNodeOptions(state.nodes, schedule);
   const selectedNode = getSelectedNode();
   const selectedActive = Boolean(selectedNode?.active);
@@ -349,6 +429,7 @@ function renderActive(runs) {
   elements.activeRun.hidden = runs.length === 0;
   if (!runs.length) {
     selectedActiveRunId = null;
+    renderRunClocks();
     return;
   }
   if (!runs.some((run) => run.id === selectedActiveRunId)) selectedActiveRunId = runs[0].id;
@@ -372,7 +453,7 @@ function renderActive(runs) {
   const stageIndex = Math.max(0, stages.indexOf(run.stage));
   const liveStage = run.cancelRequestedAt ? "Stopping pipeline" : stageLabels[run.stage] || "Starting pipeline";
   elements.activeTitle.textContent = `${run.name || "Pipeline run"} · ${run.nodeName || "Local node"} · ${computeLabel(run.computeConfig || run.computeDevice)} · ${liveStage}…`;
-  elements.activeElapsed.textContent = formatDuration(Math.max(0, Date.now() - new Date(run.startedAt).getTime()));
+  renderRunClocks();
   elements.progressBar.style.width = `${Math.max(4, (stageIndex / stages.length) * 100 + 8)}%`;
   elements.stageList.replaceChildren(...stages.map((stage, index) => {
     const node = document.createElement("div");
@@ -437,7 +518,7 @@ function renderHistory(runs) {
     row.append(actions);
     const values = [
       { text: run.status, className: `run-status ${run.status}` },
-      { text: formatDuration(run.durationMs) },
+      { text: formatRunElapsed(run.durationMs) },
       { text: run.mode === "inference" ? "Reused" : formatDuration(run.downloadDurationMs) },
       { text: formatDuration(run.inferenceDurationMs) },
       { text: run.snapshotCount == null ? "—" : run.snapshotCount.toLocaleString() },
@@ -491,7 +572,7 @@ function showRun(run) {
     ["Model", run.modelName || "GraphCast Small"],
     ["Compute used", computeLabel(run.computeConfig || run.computeDevice)],
     ["Start date & time", formatDate(run.startedAt)],
-    ["Total time", formatDuration(run.durationMs)],
+    ["Total time", formatRunElapsed(run.durationMs)],
     ["Download & preparation", run.mode === "inference" ? "Reused" : "Not reused"],
     ["Inference time", formatDuration(run.inferenceDurationMs)],
     ["Publish time", formatDuration(run.publishDurationMs)],
@@ -810,6 +891,22 @@ function computeLabel(value) {
   return "CPU only";
 }
 
+function showStartedRun({ run, serverTime }) {
+  if (run?.status !== "running" || !latestState?.configured || editingChassisSlot) return;
+  const previous = latestState.runs.find((candidate) => candidate.id === run.id);
+  if (previous && !["queued", "running"].includes(previous.status)) return;
+  const node = latestState.nodes.find((node) => run.nodeId ? node.id === run.nodeId : node.self);
+  sampleRunClock(run, node, serverTime);
+  const running = previous?.status === "running" ? previous : run;
+  latestState.activeRuns = [running, ...activeRunsFor(latestState).filter((item) => item.id !== run.id)];
+  latestState.runs = [running, ...latestState.runs.filter((item) => item.id !== run.id)];
+  if (node) {
+    node.active = true;
+    node.activeRunId = run.id;
+  }
+  render(latestState);
+}
+
 async function startRun() {
   const mode = elements.runMode.value;
   const launchedNodeId = elements.executionNode.value;
@@ -817,7 +914,7 @@ async function startRun() {
   const label = mode === "inference" ? "inference" : "full pipeline";
   setMessage(elements.runMessage, `Starting ${label} on ${computeLabel(elements.computeDevice.value)}…`);
   try {
-    await api("/api/admin/runs", {
+    const result = await api("/api/admin/runs", {
       method: "POST",
       body: JSON.stringify({
         nodeId: elements.executionNode.value,
@@ -828,6 +925,7 @@ async function startRun() {
       }),
     });
     setMessage(elements.runMessage, `${mode === "inference" ? "Inference" : "Full pipeline"} started. Live timings will appear below.`);
+    showStartedRun(result);
     await refresh();
     selectNextAvailableNode(launchedNodeId);
   } catch (error) {
@@ -908,8 +1006,9 @@ async function submitRunAction(run, button, message, action, progress, success) 
   pendingRunActions.add(run.id);
   button.disabled = true;
   setMessage(message, progress);
+  let result;
   try {
-    await api(`/api/admin/runs/${encodeURIComponent(run.id)}/${action}`, { method: "POST", body: "{}" });
+    result = await api(`/api/admin/runs/${encodeURIComponent(run.id)}/${action}`, { method: "POST", body: "{}" });
     setMessage(message, success);
   } catch (error) {
     setMessage(message, error.message, true);
@@ -917,6 +1016,7 @@ async function submitRunAction(run, button, message, action, progress, success) 
   } finally {
     pendingRunActions.delete(run.id);
   }
+  if (action === "start" && result) showStartedRun(result);
   await refresh();
 }
 

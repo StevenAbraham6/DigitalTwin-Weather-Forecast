@@ -98,6 +98,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .danger-button:hover { background: rgba(255,126,126,.15); }
 .live-run-message { min-height: 0; margin: 8px 0 -8px !important; }
 .elapsed { color: var(--green); font-variant-numeric: tabular-nums; font-size: 1.3rem; }
+.active-clock { display: grid; text-align: right; }
+.active-clock small { color: var(--amber); font-size: .68rem; }
 .progress-track { height: 5px; border-radius: 4px; background: rgba(255,255,255,.07); margin: 24px 0 15px; overflow: hidden; }
 .progress-track span { display: block; width: 4%; height: 100%; background: linear-gradient(90deg, var(--green-strong), var(--blue)); transition: width .35s ease; }
 .stage-list { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }

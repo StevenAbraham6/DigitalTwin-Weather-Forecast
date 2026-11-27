@@ -26,15 +26,6 @@ function chassisElement(tag, className, text) {
   return element;
 }
 
-function formatChassisElapsed(milliseconds) {
-  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, "0");
-  const remainder = String(seconds % 60).padStart(2, "0");
-  const hours = Math.floor(seconds / 3600);
-  return `${hours ? `${hours}:` : ""}${minutes}:${remainder}`;
-}
-
 function chassisMetrics(metrics) {
   const list = chassisElement("dl", "chassis-metrics");
   for (const [label, value] of metrics) {
@@ -123,7 +114,6 @@ class ChassisView {
     this.stopRun = stopRun;
     this.pending = pending;
     this.bays = new Map();
-    this.elapsedInterval = null;
   }
 
   render(nodes, activeRuns, selectedNodeId) {
@@ -161,24 +151,16 @@ class ChassisView {
       bay.callout?.remove();
       this.bays.delete(key);
     }
-    this.updateElapsedTimers();
   }
 
-  updateElapsedTimers() {
-    const now = Date.now();
-    let ticking = false;
+  updateElapsedTimers(reading) {
     for (const bay of this.bays.values()) {
-      if (!Number.isFinite(bay.startedAt)) continue;
-      ticking = true;
-      const value = formatChassisElapsed(now - bay.startedAt);
-      if (bay.elapsedValue.textContent !== value) bay.elapsedValue.textContent = value;
-    }
-
-    if (ticking && this.elapsedInterval === null) {
-      this.elapsedInterval = setInterval(() => this.updateElapsedTimers(), 1000);
-    } else if (!ticking && this.elapsedInterval !== null) {
-      clearInterval(this.elapsedInterval);
-      this.elapsedInterval = null;
+      if (!bay.runningId) continue;
+      const { text, stale } = reading(bay.runningId);
+      if (bay.elapsedValue.textContent !== text) bay.elapsedValue.textContent = text;
+      bay.elapsed.toggleAttribute("data-stale", stale);
+      const description = stale ? "Stale elapsed run time " : "Elapsed run time ";
+      if (bay.elapsedDescription.textContent !== description) bay.elapsedDescription.textContent = description;
     }
   }
 
@@ -219,8 +201,9 @@ class ChassisView {
     const elapsed = chassisElement("span", "chassis-node-elapsed");
     elapsed.id = `chassis-elapsed-${lower.number}`;
     elapsed.setAttribute("role", "timer");
+    const elapsedDescription = chassisElement("span", "sr-only", "Elapsed run time ");
     const elapsedValue = chassisElement("span");
-    elapsed.append(chassisElement("span", "sr-only", "Elapsed run time "), elapsedValue);
+    elapsed.append(elapsedDescription, elapsedValue);
     caption.append(inlineNumber, name, stateLabel);
     select.append(caption, elapsed);
 
@@ -234,11 +217,11 @@ class ChassisView {
     const callout = chassisElement("div", "chassis-callout");
     callout.style.setProperty("--slot-row", row);
     callout.style.setProperty("--slot-height", slots.length);
-    return { face, callout, select, name, stateLabel, elapsed, elapsedValue, details, action, label };
+    return { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label };
   }
 
   updateBay(bay, node, run, selected) {
-    const { face, callout, select, name, stateLabel, elapsed, elapsedValue, details, action, label } = bay;
+    const { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label } = bay;
     const state = run?.status || (node.active ? "running" : node.connected ? "idle" : "offline");
     const queued = run?.status === "queued";
     const running = run?.status === "running";
@@ -253,10 +236,13 @@ class ChassisView {
     select.setAttribute("aria-label", `${node.name}, slot ${label}, ${status}${connection}${node.connected ? ". Select for execution." : ""}`);
     select.setAttribute("aria-disabled", String(!node.connected));
 
-    bay.startedAt = running ? Date.parse(run.startedAt) : NaN;
+    bay.runningId = running ? run.id : null;
     elapsed.hidden = !queued && !running;
-    if (queued) elapsedValue.textContent = "0s";
-    else if (running && !Number.isFinite(bay.startedAt)) elapsedValue.textContent = "—";
+    if (queued) {
+      elapsedValue.textContent = "0s";
+      elapsedDescription.textContent = "Elapsed run time ";
+      elapsed.removeAttribute("data-stale");
+    }
     select.setAttribute("aria-describedby", elapsed.hidden ? details.id : `${details.id} ${elapsed.id}`);
 
     action.hidden = !run;
