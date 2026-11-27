@@ -4,16 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#071210" />
-  <title>Weather Digital Twin Admin Panel</title>
-  <link rel="stylesheet" href="/admin/admin.css?v=17" />
-  <link rel="stylesheet" href="/admin/chassis.css?v=5" />
+  <title>Weather Twin Admin</title>
+  <link rel="stylesheet" href="/admin/admin.css?v=18" />
+  <link rel="stylesheet" href="/admin/chassis.css?v=6" />
 </head>
 <body>
   <div class="aurora" aria-hidden="true"></div>
   <main class="shell">
     <header class="topbar">
       <a id="display-link" class="back-link" href="/" aria-label="Back to globe" title="Back to globe" hidden>←</a>
-      <h1>Weather Digital Twin Admin Panel</h1>
+      <h1>Weather Twin Admin</h1>
     </header>
     <p id="admin-load-error" class="form-message error" role="status" hidden></p>
 
@@ -178,6 +178,8 @@
 
     <div class="new-execution-control">
       <button id="new-execution" class="new-execution-button" type="button" aria-label="New Execution" title="New Execution">+</button>
+      <span class="new-execution-label">New Execution</span>
+      <p id="execution-status" class="form-message execution-status" role="status"></p>
     </div>
 
     </div>
@@ -260,6 +262,6 @@
 
   <script src="/admin/chassis-layout.js"></script>
   <script src="/admin/chassis.js?v=5"></script>
-  <script src="/admin/admin.js?v=19"></script>
+  <script src="/admin/admin.js?v=20"></script>
 </body>
 </html>

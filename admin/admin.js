@@ -27,6 +27,7 @@ const elements = {
   forecastSteps: document.querySelector("#forecast-steps"),
   reusableData: document.querySelector("#reusable-data"),
   runMessage: document.querySelector("#run-message"),
+  executionStatus: document.querySelector("#execution-status"),
   scheduleEnabled: document.querySelector("#schedule-enabled"),
   runsPerPeriod: document.querySelector("#runs-per-period"),
   schedulePeriod: document.querySelector("#schedule-period"),
@@ -96,6 +97,7 @@ let pollTimer = null;
 let refreshSequence = 0;
 let editingChassisSlot = false;
 let scheduleHydrated = false;
+let submittingExecution = false;
 const historyPageSize = 10;
 let historyPage = 0;
 let nodeOptionsSignature = "";
@@ -933,7 +935,9 @@ function showStartedRun({ run, serverTime }) {
 async function startRun() {
   const mode = elements.runMode.value;
   const launchedNodeId = elements.executionNode.value;
-  elements.runNow.disabled = true;
+  if (submittingExecution) return;
+  submittingExecution = true;
+  updateRunAvailability();
   const label = mode === "inference" ? "inference" : "full pipeline";
   setMessage(elements.runMessage, `Starting ${label} on ${computeLabel(elements.computeDevice.value)}…`);
   try {
@@ -947,20 +951,26 @@ async function startRun() {
         name: elements.runName.value,
       }),
     });
-    setMessage(elements.runMessage, `${mode === "inference" ? "Inference" : "Full pipeline"} started. Live timings will appear below.`);
+    elements.executionDialog.close();
+    setMessage(elements.executionStatus, `${mode === "inference" ? "Inference" : "Full pipeline"} started.`);
     showStartedRun(result);
     await refresh();
     selectNextAvailableNode(launchedNodeId);
   } catch (error) {
     setMessage(elements.runMessage, error.message, true);
     if (latestState) render(latestState);
+  } finally {
+    submittingExecution = false;
+    updateRunAvailability();
   }
 }
 
 async function queueRun() {
   const mode = elements.runMode.value;
   const queuedNodeId = elements.executionNode.value;
-  elements.queueRun.disabled = true;
+  if (submittingExecution) return;
+  submittingExecution = true;
+  updateRunAvailability();
   setMessage(elements.runMessage, "Adding execution to the queue…");
   try {
     await api("/api/admin/runs", {
@@ -974,12 +984,16 @@ async function queueRun() {
         name: elements.runName.value,
       }),
     });
-    setMessage(elements.runMessage, "Execution queued. Start it from the chassis or execution history.");
+    elements.executionDialog.close();
+    setMessage(elements.executionStatus, "Execution queued. Start it from the chassis or History.");
     await refresh();
     selectNextAvailableNode(queuedNodeId);
   } catch (error) {
     setMessage(elements.runMessage, error.message, true);
     if (latestState) render(latestState);
+  } finally {
+    submittingExecution = false;
+    updateRunAvailability();
   }
 }
 
@@ -1085,7 +1099,7 @@ function updateRunAvailability() {
   const inferenceUnavailable = elements.runMode.value === "inference" && !node?.reusableBaseData;
   const connectedNodes = latestState.nodes.filter((candidate) => candidate.self || candidate.connected);
   const freeNodes = connectedNodes.filter((candidate) => !candidate.active && candidate.pipelineReady);
-  elements.runNow.disabled = !node || node.active || !node.pipelineReady || inferenceUnavailable;
+  elements.runNow.disabled = submittingExecution || !node || node.active || !node.pipelineReady || inferenceUnavailable;
   elements.queueRun.disabled = elements.runNow.disabled;
   elements.runNow.title = inferenceUnavailable
     ? "Run the full pipeline first to download base data."
@@ -1125,7 +1139,10 @@ elements.historyNext.addEventListener("click", () => {
   if (latestState && (historyPage + 1) * historyPageSize < latestState.runs.length) { historyPage++; renderHistory(latestState.runs); }
 });
 
-elements.newExecution.addEventListener("click", () => elements.executionDialog.showModal());
+elements.newExecution.addEventListener("click", () => {
+  setMessage(elements.runMessage, "");
+  elements.executionDialog.showModal();
+});
 elements.closeExecutionDialog.addEventListener("click", () => elements.executionDialog.close());
 elements.executionDialog.addEventListener("click", (event) => {
   const bounds = elements.executionDialog.getBoundingClientRect();

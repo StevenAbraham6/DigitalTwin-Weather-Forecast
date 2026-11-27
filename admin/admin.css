@@ -62,7 +62,10 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .button-icon { font-size: .75rem; }
 .secondary-button, .quiet-button { border: 1px solid var(--line); background: rgba(102, 240, 182, .06); color: var(--text); padding: 10px 14px; }
 .quiet-button { color: var(--muted); background: transparent; padding: 7px 11px; }
-.new-execution-control { display: flex; justify-content: center; margin: 20px 0; }
+.new-execution-control { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 20px 0; }
+.new-execution-label { color: var(--text); font-size: .8rem; font-weight: 700; }
+.execution-status { margin: 0 !important; text-align: center; }
+.execution-status:empty { display: none; }
 .new-execution-button { width: 54px; height: 54px; display: grid; place-items: center; padding: 0 0 3px; border: 0; border-radius: 50%; color: #03100c; background: var(--green); box-shadow: 0 12px 28px rgba(31, 207, 138, .16); font-size: 2rem; line-height: 1; }
 .new-execution-button:hover { background: #80f9c8; }
 .new-execution-button:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; }
