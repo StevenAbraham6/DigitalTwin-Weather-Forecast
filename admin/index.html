@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#071210" />
   <title>Weather Digital Twin Admin Panel</title>
-  <link rel="stylesheet" href="/admin/admin.css?v=15" />
+  <link rel="stylesheet" href="/admin/admin.css?v=17" />
   <link rel="stylesheet" href="/admin/chassis.css?v=5" />
 </head>
 <body>
@@ -49,6 +49,12 @@
 
     <div id="admin-dashboard" hidden>
 
+    <div class="dashboard-tabs" role="tablist" aria-label="Dashboard views">
+      <button id="live-tab" class="dashboard-tab" type="button" role="tab" aria-selected="true" aria-controls="live-view">Live</button>
+      <button id="history-tab" class="dashboard-tab" type="button" role="tab" aria-selected="false" aria-controls="history-view" tabindex="-1">History</button>
+    </div>
+
+    <div id="live-view" role="tabpanel" aria-labelledby="live-tab">
     <section id="chassis" class="chassis-panel" aria-label="Cisco Unified Edge">
       <div class="chassis-toolbar">
         <strong class="chassis-label">Cisco Unified Edge</strong>
@@ -68,13 +74,11 @@
       <p id="chassis-message" class="form-message" role="status"></p>
     </section>
 
-    <section class="panel execution-panel">
+    <dialog id="execution-dialog" class="panel execution-dialog" aria-labelledby="execution-dialog-title">
       <div class="execution-settings">
-        <div class="panel-heading">
-          <div>
-            <span class="eyebrow">Pipeline execution</span>
-            <h2>Execution settings</h2>
-          </div>
+        <div class="dialog-heading">
+          <h2 id="execution-dialog-title">New Execution</h2>
+          <button id="close-execution-dialog" class="quiet-button" type="button">Close</button>
         </div>
         <div class="execution-fields">
           <label for="execution-node">Execution node
@@ -142,7 +146,7 @@
         <p id="schedule-message" class="form-message" role="status"></p>
       </div>
       <p class="hint schedule-hint">The schedule uses these same execution settings and adds a timestamp to each run name.</p>
-    </section>
+    </dialog>
 
     <section id="active-run" class="panel active-panel" hidden>
       <div id="active-run-tabs" class="active-run-tabs" role="group" aria-label="Running executions"></div>
@@ -172,12 +176,15 @@
       <pre id="live-log" class="log-view" aria-label="Live pipeline log"></pre>
     </section>
 
-    <section class="panel history-panel">
+    <div class="new-execution-control">
+      <button id="new-execution" class="new-execution-button" type="button" aria-label="New Execution" title="New Execution">+</button>
+    </div>
+
+    </div>
+
+    <section id="history-view" class="panel history-panel" role="tabpanel" aria-labelledby="history-tab" hidden>
       <div class="panel-heading">
-        <div>
-          <span class="eyebrow">Audit trail</span>
-          <h2>Execution history</h2>
-        </div>
+        <h2>History</h2>
         <button id="refresh" class="quiet-button" type="button">Refresh</button>
       </div>
       <div class="table-wrap">
@@ -201,6 +208,14 @@
         </table>
         <div id="empty-history" class="empty-state">No pipeline executions have been recorded by this server yet.</div>
       </div>
+      <nav id="history-pagination" class="history-pagination" aria-label="History pages" hidden>
+        <span id="history-page-summary" aria-live="polite"></span>
+        <div class="history-page-actions">
+          <button id="history-previous" class="quiet-button" type="button">Previous</button>
+          <span id="history-page-number"></span>
+          <button id="history-next" class="quiet-button" type="button">Next</button>
+        </div>
+      </nav>
     </section>
     </div>
   </main>
@@ -245,6 +260,6 @@
 
   <script src="/admin/chassis-layout.js"></script>
   <script src="/admin/chassis.js?v=5"></script>
-  <script src="/admin/admin.js?v=17"></script>
+  <script src="/admin/admin.js?v=19"></script>
 </body>
 </html>

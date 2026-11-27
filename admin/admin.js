@@ -14,6 +14,9 @@ const elements = {
   chassisRegistration: document.querySelector("#chassis-registration"),
   chassisRegistrationMessage: document.querySelector("#chassis-registration-message"),
   editChassisSlot: document.querySelector("#edit-chassis-slot"),
+  executionDialog: document.querySelector("#execution-dialog"),
+  newExecution: document.querySelector("#new-execution"),
+  closeExecutionDialog: document.querySelector("#close-execution-dialog"),
   executionNode: document.querySelector("#execution-node"),
   loadError: document.querySelector("#admin-load-error"),
   runNow: document.querySelector("#run-now"),
@@ -41,7 +44,16 @@ const elements = {
   liveInferenceSteps: document.querySelector("#live-inference-steps"),
   liveInferenceStepList: document.querySelector("#live-inference-step-list"),
   liveLog: document.querySelector("#live-log"),
+  liveTab: document.querySelector("#live-tab"),
+  historyTab: document.querySelector("#history-tab"),
+  liveView: document.querySelector("#live-view"),
+  historyView: document.querySelector("#history-view"),
   history: document.querySelector("#run-history"),
+  historyPagination: document.querySelector("#history-pagination"),
+  historyPageSummary: document.querySelector("#history-page-summary"),
+  historyPageNumber: document.querySelector("#history-page-number"),
+  historyPrevious: document.querySelector("#history-previous"),
+  historyNext: document.querySelector("#history-next"),
   emptyHistory: document.querySelector("#empty-history"),
   refresh: document.querySelector("#refresh"),
   logDialog: document.querySelector("#log-dialog"),
@@ -84,6 +96,8 @@ let pollTimer = null;
 let refreshSequence = 0;
 let editingChassisSlot = false;
 let scheduleHydrated = false;
+const historyPageSize = 10;
+let historyPage = 0;
 let nodeOptionsSignature = "";
 let selectedActiveRunId = null;
 let runClockInterval = null;
@@ -468,7 +482,11 @@ function renderActive(runs) {
 }
 
 function renderHistory(runs) {
-  elements.history.replaceChildren(...runs.map((run) => {
+  const pageCount = Math.max(1, Math.ceil(runs.length / historyPageSize));
+  historyPage = Math.min(historyPage, pageCount - 1);
+  const start = historyPage * historyPageSize;
+  const pageRuns = runs.slice(start, start + historyPageSize);
+  elements.history.replaceChildren(...pageRuns.map((run) => {
     const row = document.createElement("tr");
     const nameCell = document.createElement("td");
     const nameInput = document.createElement("input");
@@ -536,6 +554,11 @@ function renderHistory(runs) {
     return row;
   }));
   elements.emptyHistory.hidden = runs.length > 0;
+  elements.historyPagination.hidden = runs.length === 0;
+  elements.historyPageSummary.textContent = `${start + 1}–${start + pageRuns.length} of ${runs.length} executions`;
+  elements.historyPageNumber.textContent = `Page ${historyPage + 1} of ${pageCount}`;
+  elements.historyPrevious.disabled = historyPage === 0;
+  elements.historyNext.disabled = historyPage >= pageCount - 1;
 }
 
 async function saveRunName(run, input) {
@@ -1076,6 +1099,40 @@ function updateRunAvailability() {
     : "Reserve this node and add the execution to history without starting it.";
 }
 
+function selectDashboardTab(tab, focus = false) {
+  const isLive = tab === elements.liveTab;
+  for (const [button, selected] of [[elements.liveTab, isLive], [elements.historyTab, !isLive]]) {
+    button.setAttribute("aria-selected", String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  }
+  elements.liveView.hidden = !isLive;
+  elements.historyView.hidden = isLive;
+  if (focus) tab.focus();
+}
+for (const tab of [elements.liveTab, elements.historyTab]) {
+  tab.addEventListener("click", () => selectDashboardTab(tab));
+  tab.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? elements.liveTab : event.key === "End" ? elements.historyTab : tab === elements.liveTab ? elements.historyTab : elements.liveTab;
+    selectDashboardTab(next, true);
+  });
+}
+elements.historyPrevious.addEventListener("click", () => {
+  if (historyPage > 0 && latestState) { historyPage--; renderHistory(latestState.runs); }
+});
+elements.historyNext.addEventListener("click", () => {
+  if (latestState && (historyPage + 1) * historyPageSize < latestState.runs.length) { historyPage++; renderHistory(latestState.runs); }
+});
+
+elements.newExecution.addEventListener("click", () => elements.executionDialog.showModal());
+elements.closeExecutionDialog.addEventListener("click", () => elements.executionDialog.close());
+elements.executionDialog.addEventListener("click", (event) => {
+  const bounds = elements.executionDialog.getBoundingClientRect();
+  if (event.target === elements.executionDialog && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) {
+    elements.executionDialog.close();
+  }
+});
 elements.runMode.addEventListener("change", updateRunAvailability);
 elements.executionNode.addEventListener("change", () => {
   updateComputeOptions();
