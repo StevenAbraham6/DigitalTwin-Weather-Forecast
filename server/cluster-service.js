@@ -4,13 +4,14 @@ const path = require("node:path");
 const { TelemetryService } = require("./telemetry-service.js");
 const { models: NODE_MODELS, slots: CHASSIS_SLOTS, occupiedSlots } = require("../admin/chassis-layout.js");
 
-const NODE_CONFIGS = ["cpu_12c", "cpu_20c", "cpu_32c", "gpu_amd", "gpu_l4"];
+const NODE_CONFIGS = ["cpu_12c", "cpu_20c", "cpu_32c", "gpu_amd", "gpu_l4", "gpu_rtx_pro_4000"];
 const CONFIG_LABELS = {
   cpu_12c: "CPU 12c",
   cpu_20c: "CPU 20c",
   cpu_32c: "CPU 32c",
   gpu_amd: "GPU AMD Radeon AI PRO R9700",
   gpu_l4: "GPU Nvidia L4",
+  gpu_rtx_pro_4000: "GPU NVIDIA RTX PRO 4000 Blackwell",
 };
 const MAX_SLAVES = CHASSIS_SLOTS.length - 1;
 const ONLINE_WINDOW_MS = 20_000;
@@ -102,6 +103,7 @@ function validateProfile(input, existingId) {
 function computeDeviceFor(config) {
   if (config === "gpu_amd") return "gpu_amd";
   if (config === "gpu_l4") return "gpu_l4";
+  if (config === "gpu_rtx_pro_4000") return "gpu_rtx_pro_4000";
   if (String(config).startsWith("cpu_")) return "cpu";
   throw new Error("The selected compute option is not available on this node.");
 }

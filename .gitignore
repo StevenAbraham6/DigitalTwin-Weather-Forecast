@@ -8,6 +8,8 @@ node_modules/
 config.local.js
 config.js
 pipeline/.venv/
+pipeline/.venv-amd/
+pipeline/.venv-rtx-pro-4000/
 pipeline/admin-data/
 pipeline/output/
 pipeline/.pytest_cache/

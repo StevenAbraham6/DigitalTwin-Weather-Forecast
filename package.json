@@ -12,6 +12,7 @@
     "test:cluster": "node scripts/cluster-service-test.js",
     "test:telemetry": "node scripts/telemetry-service-test.js",
     "pipeline:setup": "python3.11 -m venv pipeline/.venv && pipeline/.venv/bin/python -m pip install --upgrade pip && pipeline/.venv/bin/python -m pip install -e 'pipeline[graphcast,cpu,era5,dev]'",
+    "pipeline:setup:rtx-pro-4000": "python3.11 -m venv pipeline/.venv-rtx-pro-4000 && pipeline/.venv-rtx-pro-4000/bin/python -m pip install --upgrade pip && pipeline/.venv-rtx-pro-4000/bin/python -m pip install -e 'pipeline[graphcast,rtx-pro-4000,era5,dev]'",
     "pipeline:setup:amd": "python3.12 -m venv pipeline/.venv-amd && pipeline/.venv-amd/bin/python -m pip install --upgrade pip && pipeline/.venv-amd/bin/python -m pip install -e 'pipeline[graphcast,era5,dev]' && pipeline/.venv-amd/bin/python pipeline/scripts/setup_amd_jax.py",
     "setup:energy-access": "node scripts/setup-energy-access.js",
     "pipeline:test": "pipeline/.venv/bin/python -m pytest pipeline/tests",

@@ -18,6 +18,33 @@ UPSTREAM_REPOSITORY = "https://github.com/google-deepmind/weathernext.git"
 UPSTREAM_REVISION = "08cf73625c9d12bd9aaa038868bcb2fe488f2a22"
 
 
+def select_nvidia_device(compute_device: str, environment: dict[str, str]) -> None:
+    """Restrict CUDA to the first matching GPU within any existing visibility mask."""
+    patterns = {"gpu_l4": r"\bL4\b", "gpu_rtx_pro_4000": r"\bRTX\s+PRO\s+4000\b"}
+    if compute_device not in patterns:
+        return
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=index,uuid,name", "--format=csv,noheader,nounits"],
+            check=True, capture_output=True, text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise RuntimeError(f"Cannot identify the requested NVIDIA GPU using nvidia-smi: {error}") from error
+    mask = environment.get("CUDA_VISIBLE_DEVICES")
+    allowed = None if mask is None else {value.strip() for value in mask.split(",")}
+    for line in result.stdout.splitlines():
+        fields = [field.strip() for field in line.split(",", 2)]
+        if len(fields) != 3:
+            continue
+        index, uuid, name = fields
+        if (re.search(patterns[compute_device], name, re.IGNORECASE)
+                and (allowed is None or index in allowed or any(uuid.startswith(value) for value in allowed if value))):
+            environment["CUDA_VISIBLE_DEVICES"] = uuid
+            print(f"Selected NVIDIA GPU: {name} ({uuid})", flush=True)
+            return
+    raise RuntimeError(f"Requested {compute_device} GPU was not found in the visible NVIDIA devices.")
+
+
 def emit(payload: dict[str, object]) -> None:
     print(EVENT_PREFIX + json.dumps(payload, separators=(",", ":")), flush=True)
 
@@ -73,7 +100,7 @@ def main() -> None:
     parser.add_argument("--mode", choices=("full", "inference"), default="full")
     parser.add_argument(
         "--compute-device",
-        choices=("cpu", "gpu_l4", "gpu_amd"),
+        choices=("cpu", "gpu_l4", "gpu_amd", "gpu_rtx_pro_4000"),
         default="cpu",
     )
     parser.add_argument("--execution-id", required=True)
@@ -145,9 +172,11 @@ def main() -> None:
     native = prepared.parent / f"forecast-{args.steps}-intervals.nc"
     inference_runner = Path(__file__).with_name("run_era5t_graphcast_small_smoke.py")
     inference_environment = os.environ.copy()
+    select_nvidia_device(args.compute_device, inference_environment)
     jax_platform = {
         "cpu": "cpu",
         "gpu_l4": "cuda",
+        "gpu_rtx_pro_4000": "cuda",
         "gpu_amd": "rocm",
     }[args.compute_device]
     inference_environment["JAX_PLATFORMS"] = jax_platform

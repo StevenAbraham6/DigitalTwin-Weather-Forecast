@@ -76,9 +76,12 @@ pipeline/.venv/bin/python pipeline/scripts/run_admin_pipeline.py \
   --publish-dir pipeline/output/era5t-graphcast-small/published
 ```
 
-`--compute-device` accepts `cpu`, `gpu_l4` (NVIDIA CUDA), or `gpu_amd`
+`--compute-device` accepts `cpu`, `gpu_l4`, `gpu_rtx_pro_4000` (NVIDIA CUDA), or `gpu_amd`
 (AMD Radeon AI PRO R9700 via ROCm). Install `pipeline[gpu]` for the pinned L4
-CUDA backend. After installing a compatible ROCm 7 runtime, run
+CUDA backend. For RTX PRO 4000 Blackwell, run `npm run pipeline:setup:rtx-pro-4000`
+and use `pipeline/.venv-rtx-pro-4000/bin/python` for manual runs. The selected
+NVIDIA model is matched via `nvidia-smi` and limited to one visible device.
+After installing a compatible ROCm 7 runtime, run
 `npm run pipeline:setup:amd` to install the matched AMD JAX stack.
 The setup preflight requires `/dev/kfd` and a loadable `libamdhip64.so.7`; an
 AMD display-driver-only installation is not enough.

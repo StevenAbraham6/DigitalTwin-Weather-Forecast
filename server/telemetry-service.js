@@ -73,6 +73,16 @@ function parseNvidiaEnergyCsv(stdout) {
   });
 }
 
+function selectedNvidiaGpu(gpus, computeDevice) {
+  const pattern = computeDevice === "gpu_l4" ? /\bL4\b/i
+    : computeDevice === "gpu_rtx_pro_4000" ? /\bRTX\s+PRO\s+4000\b/i : null;
+  if (!pattern) return null;
+  const mask = process.env.CUDA_VISIBLE_DEVICES;
+  const allowed = mask === undefined ? null : mask.split(",").map((item) => item.trim()).filter(Boolean);
+  return gpus.find((gpu, index) => pattern.test(gpu.name)
+    && (!allowed || allowed.some((value) => value === String(index) || gpu.id?.startsWith(value)))) || null;
+}
+
 function flattenObject(value, prefix = "", result = {}) {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     if ("value" in value && Object.keys(value).some((key) => /unit/i.test(key))) result[prefix] = value.value;
@@ -304,7 +314,7 @@ class TelemetryService {
 
   setGpuConfigs(configs = []) {
     this.gpuCollectors = new Set([
-      ...(configs.includes("gpu_l4") ? ["nvidia"] : []),
+      ...(configs.some((config) => ["gpu_l4", "gpu_rtx_pro_4000"].includes(config)) ? ["nvidia"] : []),
       ...(configs.includes("gpu_amd") ? ["amd"] : []),
     ]);
     if (this.sampling) {
@@ -411,13 +421,15 @@ class TelemetryService {
     let cpu = [];
     try { cpu = this.cpuEnergyReader(); } catch { /* unsupported CPU counter */ }
     const computeDevice = run?.computeDevice || run?.computeConfig;
-    const collectNvidia = computeDevice === "gpu_l4" || (!computeDevice && this.gpuCollectors.has("nvidia"));
+    const collectNvidia = ["gpu_l4", "gpu_rtx_pro_4000"].includes(computeDevice) || (!computeDevice && this.gpuCollectors.has("nvidia"));
     const collectAmd = computeDevice === "gpu_amd" || (!computeDevice && this.gpuCollectors.has("amd"));
     const [nvidia, amd] = await Promise.all([
       collectNvidia ? this.collectNvidiaEnergy() : [],
       collectAmd ? this.collectAmdEnergy() : [],
     ]);
-    return { capturedAt: new Date().toISOString(), cpu, gpus: [...nvidia, ...amd] };
+    const selected = collectNvidia && computeDevice ? selectedNvidiaGpu(await this.collectNvidia(), computeDevice) : null;
+    const nvidiaEnergy = computeDevice ? nvidia.filter((gpu) => selected && gpu.id === selected.id) : nvidia;
+    return { capturedAt: new Date().toISOString(), cpu, gpus: [...nvidiaEnergy, ...amd] };
   }
 
   recordSnapshot(snapshot, energySnapshot = null) {
@@ -426,13 +438,16 @@ class TelemetryService {
     const gpuExpected = this.activeRun.computeDevice !== "cpu";
     const intervalEnergy = energySnapshot ? energyDelta(this.energyPrevious, energySnapshot, gpuExpected) : null;
     if (energySnapshot) this.energyPrevious = energySnapshot;
+    const selected = selectedNvidiaGpu(snapshot.gpus.filter((gpu) => gpu.vendor === "nvidia"), this.activeRun.computeDevice);
+    const recordedGpus = ["gpu_l4", "gpu_rtx_pro_4000"].includes(this.activeRun.computeDevice)
+      ? snapshot.gpus.filter((gpu) => selected && gpu.id === selected.id) : snapshot.gpus;
     this.samples.push({
       elapsedMs: Math.max(0, new Date(snapshot.sampledAt).getTime() - started),
       sampledAt: snapshot.sampledAt,
       stage: this.activeRun.stage || "starting",
       cpu: snapshot.cpu,
       memory: snapshot.memory,
-      gpus: snapshot.gpus.map((gpu) => ({
+      gpus: recordedGpus.map((gpu) => ({
         id: gpu.id,
         vendor: gpu.vendor,
         name: gpu.name,
@@ -457,7 +472,7 @@ class TelemetryService {
     const energyEnd = await this.captureEnergy(run);
     const gpuExpected = run.computeDevice !== "cpu";
     const counterEnergy = energyDelta(energyStart, energyEnd, gpuExpected);
-    const gpuVendor = run.computeDevice === "gpu_l4" ? "nvidia" : run.computeDevice === "gpu_amd" ? "amd" : null;
+    const gpuVendor = ["gpu_l4", "gpu_rtx_pro_4000"].includes(run.computeDevice) ? "nvidia" : run.computeDevice === "gpu_amd" ? "amd" : null;
     const sampledGpuEnergyWh = gpuExpected && counterEnergy?.gpuEnergyWh === null
       ? integratedGpuEnergyWh(samples, run.startedAt, run.endedAt, gpuVendor)
       : null;

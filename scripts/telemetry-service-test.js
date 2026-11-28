@@ -111,7 +111,22 @@ async function main() {
     await configuredService.setGpuConfigs(["gpu_amd"]);
     assert.equal(commands[1].command, "amd-smi", "AMD configurations must query only AMD");
     assert.deepEqual(commands[1].args, ["monitor", "-ptumv", "--json"], "single-shot AMD queries must not use iterations without watch mode");
+    await configuredService.setGpuConfigs(["gpu_rtx_pro_4000"]);
+    assert.equal(commands[2].command, "nvidia-smi");
     configuredService.close();
+
+    const mixedService = new TelemetryService({
+      dataRoot: root, autoStart: false, cpuEnergyReader: () => [],
+      commandRunner: async (command, args) => ({ stdout: args[0].includes("total_energy_consumption")
+        ? "GPU-L4, 1000\nGPU-PRO, 2000\n"
+        : "GPU-L4, NVIDIA L4, 10, 100, 200, 40, 30, 72\nGPU-PRO, NVIDIA RTX PRO 4000 Blackwell, 80, 100, 200, 60, 90, 145\n" }),
+    });
+    const gpuEnergy = await mixedService.captureEnergy({ computeDevice: "gpu_rtx_pro_4000" });
+    assert.deepEqual(gpuEnergy.gpus.map((gpu) => gpu.id), ["GPU-PRO"]);
+    mixedService.activeRun = { computeDevice: "gpu_rtx_pro_4000", status: "running", startedAt: new Date().toISOString() };
+    mixedService.recordSnapshot({ sampledAt: new Date().toISOString(), cpu: {}, memory: {}, gpus: await mixedService.collectNvidia() });
+    assert.deepEqual(mixedService.samples[0].gpus.map((gpu) => gpu.id), ["GPU-PRO"]);
+    mixedService.close();
 
     const cpuEnergyValues = [0, 3_600_000_000, 7_200_000_000];
     const energyService = new TelemetryService({

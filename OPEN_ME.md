@@ -84,7 +84,7 @@ node. On the master globe, the former weather-data selector is a node selector;
 choosing a node loads that node's latest transferred pipeline result.
 
 The shared execution form controls the name, full or inference-only mode,
-CPU, NVIDIA L4, or AMD Radeon AI PRO R9700 inference, and forecast-frame count for both **Run now**
+CPU, NVIDIA L4, NVIDIA RTX PRO 4000 Blackwell, or AMD Radeon AI PRO R9700 inference, and forecast-frame count for both **Run now**
 and recurring schedules. A full run
 downloads and prepares the latest base data; inference-only reuses the most
 recent prepared ERA5T base state and skips those stages. Inference-only remains
@@ -97,6 +97,17 @@ CPU is the portable default. On an NVIDIA Linux server, install the pinned CUDA
 ```bash
 pipeline/.venv/bin/python -m pip install -e 'pipeline[gpu]'
 ```
+
+For an NVIDIA RTX PRO 4000 Blackwell Linux server, install its separate JAX/CUDA
+environment and a compatible NVIDIA driver:
+
+```bash
+npm run pipeline:setup:rtx-pro-4000
+```
+
+Select the RTX PRO 4000 in node setup and for the execution. The app chooses
+the matching environment and NVIDIA device automatically. Verify the stack with
+a real inference run on the target machine; it has not been validated on the card.
 
 On an AMD Radeon AI PRO R9700 Linux server, install a compatible ROCm 7 runtime.
 After the regular pipeline setup, replace the CPU JAX packages with the matched

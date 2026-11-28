@@ -74,11 +74,12 @@ async function main() {
   assert.equal(validateComputeDevice(undefined), "cpu");
   assert.equal(validateComputeDevice("gpu_l4"), "gpu_l4");
   assert.equal(validateComputeDevice("gpu_amd"), "gpu_amd");
+  assert.equal(validateComputeDevice("gpu_rtx_pro_4000"), "gpu_rtx_pro_4000");
   assert.equal(validateComputeDevice("gpu"), "gpu_l4");
-  assert.throws(() => validateComputeDevice("tpu"), /cpu, gpu_l4, or gpu_amd/);
+  assert.throws(() => validateComputeDevice("tpu"), /cpu, gpu_l4, gpu_amd, or gpu_rtx_pro_4000/);
   assert.throws(
     () => validateSchedule({ enabled: true, runsPerPeriod: 1, period: "day", computeDevice: "tpu" }),
-    /cpu, gpu_l4, or gpu_amd/,
+    /cpu, gpu_l4, gpu_amd, or gpu_rtx_pro_4000/,
   );
   assert.equal(validateForecastSteps(12), 12);
   assert.throws(() => validateForecastSteps(0), /1 to 40/);
@@ -151,6 +152,8 @@ async function main() {
         () => service.startRun("manual", { mode: "full", computeDevice: "gpu_amd", steps: 8 }),
         /npm run pipeline:setup:amd/,
       );
+      assert.equal(service._pythonCommand("gpu_rtx_pro_4000"), path.join(emptyProject, "pipeline", ".venv-rtx-pro-4000", "bin", "python"));
+      assert.throws(() => service.startRun("manual", { mode: "full", computeDevice: "gpu_rtx_pro_4000", steps: 8 }), /pipeline:setup:rtx-pro-4000/);
       const timingRun = { inferenceTimings: [] };
       service._applyEvent(timingRun, {
         type: "inference_timing",

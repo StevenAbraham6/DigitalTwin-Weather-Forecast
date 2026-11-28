@@ -127,6 +127,7 @@ const configLabels = {
   cpu_32c: "CPU 32c",
   gpu_amd: "GPU AMD Radeon AI PRO R9700",
   gpu_l4: "GPU Nvidia L4",
+  gpu_rtx_pro_4000: "GPU NVIDIA RTX PRO 4000 Blackwell",
 };
 
 function formatBytes(bytes) {
@@ -913,6 +914,7 @@ function computeLabel(value) {
   if (configLabels[value]) return configLabels[value];
   if (value === "gpu" || value === "gpu_l4") return "GPU · NVIDIA L4";
   if (value === "gpu_amd") return "GPU · AMD Radeon AI PRO R9700";
+  if (value === "gpu_rtx_pro_4000") return "GPU · NVIDIA RTX PRO 4000 Blackwell";
   return "CPU only";
 }
 
