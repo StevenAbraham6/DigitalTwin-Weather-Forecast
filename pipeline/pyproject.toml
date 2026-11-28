@@ -35,7 +35,7 @@ era5 = ["cdsapi>=0.7"]
 # Install explicitly on GPU Linux hosts; CPU remains the portable default.
 cpu = ["numpy<2", "jax==0.4.38", "jaxlib==0.4.38"]
 gpu = ["jax[cuda12]==0.4.38; sys_platform == 'linux'"]
-rtx-pro-4000 = ["jax[cuda12]==0.8.2; sys_platform == 'linux'"]
+rtx-pro-4500 = ["jax[cuda12]==0.8.2; sys_platform == 'linux'"]
 # Use `npm run pipeline:setup:amd` so the ROCm plugin, PJRT, JAX, and the
 # ROCm-specific jaxlib wheel are replaced together in AMD's required order.
 dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10"]

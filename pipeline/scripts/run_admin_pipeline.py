@@ -20,7 +20,7 @@ UPSTREAM_REVISION = "08cf73625c9d12bd9aaa038868bcb2fe488f2a22"
 
 def select_nvidia_device(compute_device: str, environment: dict[str, str]) -> None:
     """Restrict CUDA to the first matching GPU within any existing visibility mask."""
-    patterns = {"gpu_l4": r"\bL4\b", "gpu_rtx_pro_4000": r"\bRTX\s+PRO\s+4000\b"}
+    patterns = {"gpu_l4": r"\bL4\b", "gpu_rtx_pro_4500": r"\bRTX\s+PRO\s+4500\b"}
     if compute_device not in patterns:
         return
     try:
@@ -100,7 +100,7 @@ def main() -> None:
     parser.add_argument("--mode", choices=("full", "inference"), default="full")
     parser.add_argument(
         "--compute-device",
-        choices=("cpu", "gpu_l4", "gpu_amd", "gpu_rtx_pro_4000"),
+        choices=("cpu", "gpu_l4", "gpu_amd", "gpu_rtx_pro_4500"),
         default="cpu",
     )
     parser.add_argument("--execution-id", required=True)
@@ -176,7 +176,7 @@ def main() -> None:
     jax_platform = {
         "cpu": "cpu",
         "gpu_l4": "cuda",
-        "gpu_rtx_pro_4000": "cuda",
+        "gpu_rtx_pro_4500": "cuda",
         "gpu_amd": "rocm",
     }[args.compute_device]
     inference_environment["JAX_PLATFORMS"] = jax_platform

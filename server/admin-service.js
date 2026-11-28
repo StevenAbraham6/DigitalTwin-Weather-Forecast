@@ -62,8 +62,8 @@ function validateRunMode(value) {
 
 function validateComputeDevice(value) {
   const computeDevice = value === "gpu" ? "gpu_l4" : value ?? "cpu";
-  if (!["cpu", "gpu_l4", "gpu_amd", "gpu_rtx_pro_4000"].includes(computeDevice)) {
-    throw new Error("Compute device must be cpu, gpu_l4, gpu_amd, or gpu_rtx_pro_4000.");
+  if (!["cpu", "gpu_l4", "gpu_amd", "gpu_rtx_pro_4500"].includes(computeDevice)) {
+    throw new Error("Compute device must be cpu, gpu_l4, gpu_amd, or gpu_rtx_pro_4500.");
   }
   return computeDevice;
 }
@@ -369,9 +369,9 @@ class AdminService {
   }
 
   _pythonCommand(computeDevice = "cpu") {
-    if (computeDevice === "gpu_rtx_pro_4000") {
-      return process.env.PIPELINE_RTX_PRO_4000_PYTHON
-        || path.join(this.pipelineRoot, ".venv-rtx-pro-4000", "bin", "python");
+    if (computeDevice === "gpu_rtx_pro_4500") {
+      return process.env.PIPELINE_RTX_PRO_4500_PYTHON
+        || path.join(this.pipelineRoot, ".venv-rtx-pro-4500", "bin", "python");
     }
     if (computeDevice === "gpu_amd") {
       return process.env.PIPELINE_AMD_PYTHON
@@ -535,7 +535,7 @@ class AdminService {
     const python = this._pythonCommand(computeDevice);
     if (!fs.existsSync(python)) {
       const setupCommand = computeDevice === "gpu_amd" ? "npm run pipeline:setup:amd"
-        : computeDevice === "gpu_rtx_pro_4000" ? "npm run pipeline:setup:rtx-pro-4000"
+        : computeDevice === "gpu_rtx_pro_4500" ? "npm run pipeline:setup:rtx-pro-4500"
           : "npm run pipeline:setup";
       throw new Error(`Pipeline environment is not installed. Run ${setupCommand} first.`);
     }
@@ -583,7 +583,7 @@ class AdminService {
     const computeDescriptions = {
       cpu: "CPU (JAX platform: cpu)",
       gpu_l4: "GPU L4 (JAX platform: cuda)",
-      gpu_rtx_pro_4000: "GPU NVIDIA RTX PRO 4000 Blackwell (JAX platform: cuda)",
+      gpu_rtx_pro_4500: "GPU NVIDIA RTX PRO 4500 Blackwell Server Edition (JAX platform: cuda)",
       gpu_amd: "GPU AMD Radeon AI PRO R9700 (JAX platform: rocm)",
     };
     run.logs.push({
@@ -619,7 +619,7 @@ class AdminService {
     const python = this._pythonCommand(computeDevice);
     if (!fs.existsSync(python)) {
       const setupCommand = computeDevice === "gpu_amd" ? "npm run pipeline:setup:amd"
-        : computeDevice === "gpu_rtx_pro_4000" ? "npm run pipeline:setup:rtx-pro-4000"
+        : computeDevice === "gpu_rtx_pro_4500" ? "npm run pipeline:setup:rtx-pro-4500"
           : "npm run pipeline:setup";
       throw new Error(`Pipeline environment is not installed. Run ${setupCommand} first.`);
     }

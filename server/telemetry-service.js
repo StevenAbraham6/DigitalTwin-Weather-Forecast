@@ -75,7 +75,7 @@ function parseNvidiaEnergyCsv(stdout) {
 
 function selectedNvidiaGpu(gpus, computeDevice) {
   const pattern = computeDevice === "gpu_l4" ? /\bL4\b/i
-    : computeDevice === "gpu_rtx_pro_4000" ? /\bRTX\s+PRO\s+4000\b/i : null;
+    : computeDevice === "gpu_rtx_pro_4500" ? /\bRTX\s+PRO\s+4500\b/i : null;
   if (!pattern) return null;
   const mask = process.env.CUDA_VISIBLE_DEVICES;
   const allowed = mask === undefined ? null : mask.split(",").map((item) => item.trim()).filter(Boolean);
@@ -314,7 +314,7 @@ class TelemetryService {
 
   setGpuConfigs(configs = []) {
     this.gpuCollectors = new Set([
-      ...(configs.some((config) => ["gpu_l4", "gpu_rtx_pro_4000"].includes(config)) ? ["nvidia"] : []),
+      ...(configs.some((config) => ["gpu_l4", "gpu_rtx_pro_4500"].includes(config)) ? ["nvidia"] : []),
       ...(configs.includes("gpu_amd") ? ["amd"] : []),
     ]);
     if (this.sampling) {
@@ -421,7 +421,7 @@ class TelemetryService {
     let cpu = [];
     try { cpu = this.cpuEnergyReader(); } catch { /* unsupported CPU counter */ }
     const computeDevice = run?.computeDevice || run?.computeConfig;
-    const collectNvidia = ["gpu_l4", "gpu_rtx_pro_4000"].includes(computeDevice) || (!computeDevice && this.gpuCollectors.has("nvidia"));
+    const collectNvidia = ["gpu_l4", "gpu_rtx_pro_4500"].includes(computeDevice) || (!computeDevice && this.gpuCollectors.has("nvidia"));
     const collectAmd = computeDevice === "gpu_amd" || (!computeDevice && this.gpuCollectors.has("amd"));
     const [nvidia, amd] = await Promise.all([
       collectNvidia ? this.collectNvidiaEnergy() : [],
@@ -439,7 +439,7 @@ class TelemetryService {
     const intervalEnergy = energySnapshot ? energyDelta(this.energyPrevious, energySnapshot, gpuExpected) : null;
     if (energySnapshot) this.energyPrevious = energySnapshot;
     const selected = selectedNvidiaGpu(snapshot.gpus.filter((gpu) => gpu.vendor === "nvidia"), this.activeRun.computeDevice);
-    const recordedGpus = ["gpu_l4", "gpu_rtx_pro_4000"].includes(this.activeRun.computeDevice)
+    const recordedGpus = ["gpu_l4", "gpu_rtx_pro_4500"].includes(this.activeRun.computeDevice)
       ? snapshot.gpus.filter((gpu) => selected && gpu.id === selected.id) : snapshot.gpus;
     this.samples.push({
       elapsedMs: Math.max(0, new Date(snapshot.sampledAt).getTime() - started),
@@ -472,7 +472,7 @@ class TelemetryService {
     const energyEnd = await this.captureEnergy(run);
     const gpuExpected = run.computeDevice !== "cpu";
     const counterEnergy = energyDelta(energyStart, energyEnd, gpuExpected);
-    const gpuVendor = ["gpu_l4", "gpu_rtx_pro_4000"].includes(run.computeDevice) ? "nvidia" : run.computeDevice === "gpu_amd" ? "amd" : null;
+    const gpuVendor = ["gpu_l4", "gpu_rtx_pro_4500"].includes(run.computeDevice) ? "nvidia" : run.computeDevice === "gpu_amd" ? "amd" : null;
     const sampledGpuEnergyWh = gpuExpected && counterEnergy?.gpuEnergyWh === null
       ? integratedGpuEnergyWh(samples, run.startedAt, run.endedAt, gpuVendor)
       : null;

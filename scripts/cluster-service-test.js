@@ -86,7 +86,7 @@ async function main() {
   assert.equal(normalizeMasterUrl("192.168.1.10:8090"), "http://192.168.1.10:8090");
   assert.equal(computeDeviceFor("cpu_32c"), "cpu");
   assert.equal(computeDeviceFor("gpu_l4"), "gpu_l4");
-  assert.equal(computeDeviceFor("gpu_rtx_pro_4000"), "gpu_rtx_pro_4000");
+  assert.equal(computeDeviceFor("gpu_rtx_pro_4500"), "gpu_rtx_pro_4500");
   assert.throws(() => validateProfile({ role: "slave", name: "Edge", serverModel: "XE130c M8", config: ["cpu_12c"] }), /Master server/);
   assert.deepEqual([1, 2, 3, 4, 5].map((slot) => occupiedSlots("XE150c M8", slot).map(({ number }) => number)),
     [[1, 2], [2, 3], [], [4, 5], []]);

@@ -83,7 +83,7 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=1, help="Number of six-hour forecast intervals.")
     parser.add_argument(
         "--compute-device",
-        choices=("auto", "cpu", "gpu_l4", "gpu_amd", "gpu_rtx_pro_4000"),
+        choices=("auto", "cpu", "gpu_l4", "gpu_amd", "gpu_rtx_pro_4500"),
         default="auto",
     )
     args = parser.parse_args()
@@ -114,7 +114,7 @@ def main() -> None:
     expected_backends = {
         "cpu": {"cpu"},
         "gpu_l4": {"gpu", "cuda"},
-        "gpu_rtx_pro_4000": {"gpu", "cuda"},
+        "gpu_rtx_pro_4500": {"gpu", "cuda"},
         "gpu_amd": {"gpu", "rocm"},
     }
     if (
@@ -130,7 +130,7 @@ def main() -> None:
         "auto": "Automatic",
         "cpu": "CPU",
         "gpu_l4": "NVIDIA L4 (CUDA)",
-        "gpu_rtx_pro_4000": "NVIDIA RTX PRO 4000 Blackwell (CUDA)",
+        "gpu_rtx_pro_4500": "NVIDIA RTX PRO 4500 Blackwell Server Edition (CUDA)",
         "gpu_amd": "AMD Radeon AI PRO R9700 (ROCm)",
     }[args.compute_device]
     print(f"Requested compute target: {requested_target}", flush=True)
