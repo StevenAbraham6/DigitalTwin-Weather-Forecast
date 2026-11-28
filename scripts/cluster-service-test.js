@@ -295,6 +295,26 @@ async function main() {
         slave.profile = slaveProfile;
         slave.masterToken = registered.body.token;
         const headers = { authorization: `Bearer ${registered.body.token}` };
+        const coverageRoute = "/api/cluster/source-coverage?nodeId=slave-1";
+        assert.equal((await call(master, "GET", coverageRoute)).status, 401);
+        const sharedCoverage = await call(master, "GET", coverageRoute, undefined, headers);
+        assert.equal(sharedCoverage.body.coverage.end, "2026-11-22T00:00:00.000Z");
+        try {
+          global.fetch = async (url, options) => {
+            assert.equal(String(url), `${slaveProfile.masterUrl}${coverageRoute}`);
+            const result = await call(master, "GET", coverageRoute, undefined, { authorization: options.headers.Authorization });
+            return Response.json(result.body, { status: result.status });
+          };
+          const slaveCalendar = await call(slave, "GET", "/api/admin/nodes/slave-1/snapshots?calendar=1");
+          assert.deepEqual(slaveCalendar.body.coverage, sharedCoverage.body.coverage);
+          assert.equal(slaveCalendar.body.snapshots.length, 1);
+          global.fetch = async () => { throw new Error("Master is unreachable"); };
+          const offlineCalendar = await call(slave, "GET", "/api/admin/nodes/slave-1/snapshots?calendar=1");
+          assert.equal(offlineCalendar.body.coverage, null);
+          assert.equal(offlineCalendar.body.snapshots.length, 1);
+        } finally {
+          global.fetch = originalFetch;
+        }
         assert.equal((await call(slave, "GET", "/api/cluster/snapshots")).status, 401);
         assert.equal((await call(slave, "GET", "/api/cluster/snapshots?detail=1", undefined, headers)).body.snapshots.length, 1);
         assert.equal((await call(slave, "DELETE", "/api/cluster/snapshots/20261110T0000Z", undefined, headers)).status, 200);

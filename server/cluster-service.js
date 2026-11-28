@@ -397,6 +397,21 @@ class ClusterService {
     });
   }
 
+  async calendarCoverage() {
+    if (this.isMaster()) return getCdsCoverage();
+    if (!this.isSlave() || !this.masterToken) return null;
+    const query = new URLSearchParams({ nodeId: this.profile.id });
+    try {
+      const { coverage } = await requestJson(`${this.profile.masterUrl}/api/cluster/source-coverage?${query}`, {
+        headers: { Authorization: `Bearer ${this.masterToken}` },
+        signal: AbortSignal.timeout(6500),
+      });
+      return coverage ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async startQueuedRun(runId) {
     if (!this.profile) throw new Error("Configure this server as a master or slave node first.");
     const status = await this.adminService.status();
@@ -667,13 +682,22 @@ class ClusterService {
           const query = new URL(request.url, "http://localhost").searchParams;
           const [inventory, coverage] = await Promise.all([
             this.nodeSnapshots(nodeId, null, query.get("detail") === "1"),
-            query.get("calendar") === "1" ? getCdsCoverage() : null,
+            query.get("calendar") === "1" ? this.calendarCoverage() : null,
           ]);
           sendJson(response, 200, { ...inventory, coverage });
         }
       } catch (error) {
         const status = error.code === "SNAPSHOT_NOT_FOUND" ? 404 : error.code === "SNAPSHOT_IN_USE" ? 409 : 400;
         sendJson(response, status, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+    if (pathname === "/api/cluster/source-coverage" && request.method === "GET") {
+      const { searchParams } = new URL(request.url, "http://localhost");
+      if (!this.isMaster() || !this.registryEntryForRequest(request, searchParams.get("nodeId"))) {
+        sendJson(response, 401, { error: "Unauthorized source availability request." });
+      } else {
+        sendJson(response, 200, { coverage: await getCdsCoverage() });
       }
       return true;
     }

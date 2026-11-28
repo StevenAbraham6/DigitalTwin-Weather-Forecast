@@ -86,7 +86,8 @@ choosing a node loads that node's latest transferred pipeline result.
 The execution form controls the name, compute device, forecast-frame count,
 and **Date**. A saved date or one in its 10-day reuse window uses the node's
 saved inputs. Other selectable dates download the inputs for midnight UTC.
-Slashed dates require source data that is unavailable. Forecast-frame count
+Slashed dates are awaiting ERA5T release and can still run with saved inputs.
+All nodes use the master's source cutoff. Forecast-frame count
 controls the globe's forecast length. The **Data** tab lists saved inputs by
 node and lets you delete snapshots that are idle. The calendar refreshes after
 deletion. Recurring runs use the latest available source date unless the

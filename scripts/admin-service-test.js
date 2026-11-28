@@ -296,8 +296,18 @@ async function main() {
       assert.equal(dateAction(legacyInputs, "2026-11-11", coverage).snapshot, legacyInputs[1]);
       assert.equal(action("2026-11-21").kind, "download");
       assert.equal(action("2026-12-02").kind, "reuse");
+      assert.equal(action("2026-12-02").sourcePending, true);
       assert.equal(action("2026-12-03").kind, "pending");
-      assert.equal(action("1940-01-01").kind, "outside");
+      const unreleased = dateAction([], "2026-11-23", coverage);
+      assert.equal(unreleased.kind, "pending");
+      assert.equal(unreleased.sourcePending, action("2026-11-23").sourcePending);
+      const updatedCoverage = { ...coverage, end: "2026-11-23T00:00:00Z" };
+      const released = dateAction([], "2026-11-23", updatedCoverage);
+      assert.equal(released.kind, "download");
+      assert.ok(!released.sourcePending);
+      const outside = action("1940-01-01");
+      assert.equal(outside.kind, "outside");
+      assert.ok(!outside.sourcePending);
       assert.equal(service.savedSnapshots(true)[1].bytes, 11, "size includes inputs only");
       assert.throws(() => service.queueRun("manual", { requestedDate: "2026-11-31" }), /valid UTC date/);
 

@@ -119,6 +119,7 @@ let submittingExecution = false;
 let selectedDate = null;
 let calendarMonth = null;
 let calendarInventory = null;
+let calendarCoverage = null;
 let calendarRequest = 0;
 let calendarRefreshAt = 0;
 let calendarNodeId = null;
@@ -503,6 +504,7 @@ async function refreshCalendar(force = false) {
     const inventory = await api(`${snapshotEndpoint(nodeId)}?calendar=1`);
     if (request !== calendarRequest) return;
     calendarInventory = inventory;
+    calendarCoverage = inventory.coverage;
     calendarError = "";
   } catch (error) {
     if (request !== calendarRequest) return;
@@ -537,7 +539,8 @@ function renderDatePreview() {
 
 function renderCalendar() {
   if (!calendarMonth) return;
-  const { snapshots = [], coverage = null } = calendarInventory || {};
+  const snapshots = calendarInventory?.snapshots || [];
+  const coverage = calendarCoverage;
   elements.dateMonth.textContent = MONTH_FORMAT.format(calendarMonth);
   elements.dateSource.textContent = coverage
     ? `Source data through ${UTC_DAY_FORMAT.format(new Date(coverage.end))} UTC`
@@ -553,7 +556,7 @@ function renderCalendar() {
     const description = {
       saved: `saved snapshot, ${formatUtc(action.snapshot?.initializationTime)}`,
       reuse: `reuses ${formatUtc(action.snapshot?.initializationTime)}`,
-      pending: "source data not available yet",
+      pending: "ERA5T not released",
       outside: "outside the source archive",
       download: "downloads on run",
       unknown: "source availability unconfirmed",
@@ -563,9 +566,11 @@ function renderCalendar() {
     cell.className = "calendar-day";
     cell.dataset.date = date;
     cell.dataset.kind = action.kind;
+    if (action.sourcePending) cell.dataset.sourcePending = "true";
     cell.textContent = day.getUTCDate();
     cell.disabled = !calendarInventory || ["pending", "outside"].includes(action.kind);
-    cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);
+    const releaseStatus = action.snapshot && action.sourcePending ? ", ERA5T not released" : "";
+    cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}${releaseStatus}`);
     cell.setAttribute("aria-pressed", String(date === selectedDate));
     if (action.kind === "reuse") cell.style.setProperty("--fade", `${5 + (REUSE_DAYS + 1 - action.age) * 5}%`);
     cell.addEventListener("click", () => {
