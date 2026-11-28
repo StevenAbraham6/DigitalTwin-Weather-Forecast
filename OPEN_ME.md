@@ -105,7 +105,7 @@ environment and a compatible NVIDIA driver:
 npm run pipeline:setup:rtx-pro-4500
 ```
 
-Select the RTX PRO 4500 Blackwell Server Edition in node setup and for the execution. The app chooses
+Select the RTX PRO 4500 in node setup and for the execution. The app chooses
 the matching environment and NVIDIA device automatically. Verify the stack with
 a real inference run on the target machine; it has not been validated on the card.
 

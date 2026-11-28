@@ -11,7 +11,7 @@ const CONFIG_LABELS = {
   cpu_32c: "CPU 32c",
   gpu_amd: "GPU AMD Radeon AI PRO R9700",
   gpu_l4: "GPU Nvidia L4",
-  gpu_rtx_pro_4500: "GPU NVIDIA RTX PRO 4500 Blackwell Server Edition",
+  gpu_rtx_pro_4500: "GPU Nvidia RTX PRO 4500",
 };
 const MAX_SLAVES = CHASSIS_SLOTS.length - 1;
 const ONLINE_WINDOW_MS = 20_000;
