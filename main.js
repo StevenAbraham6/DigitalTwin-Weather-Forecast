@@ -21,7 +21,6 @@ const cityResults = document.querySelector("#city-results");
 const citySearchMessage = document.querySelector("#city-search-message");
 const locationPanel = document.querySelector("#location-panel");
 const locationLeader = document.querySelector("#location-leader");
-const mapAttribution = document.querySelector("#map-attribution");
 const locationClose = document.querySelector("#location-close");
 const locationName = document.querySelector("#location-name");
 const locationCoordinates = document.querySelector("#location-coordinates");
@@ -48,7 +47,6 @@ const controllerPairingCode = document.querySelector("#controller-pairing-code")
 const controllerConnectionStatus = document.querySelector("#controller-connection-status");
 const controllerProtocol = window.DigitalTwinProtocol;
 const forecastBinary = window.DigitalTwinForecastBinary;
-const mapTilesConfig = window.DIGITAL_TWIN_CONFIG?.mapTiles ?? {};
 
 const forecastStart = new Date("2026-07-08T00:00:00Z");
 let forecastFrames = Array.from({ length: 9 }, (_, index) => ({
@@ -92,13 +90,8 @@ const localPlanetTextures = {
 
 const scene = new THREE.Scene();
 const baseCameraFov = 34;
-const cityCameraFov = 40;
 const camera = new THREE.PerspectiveCamera(baseCameraFov, window.innerWidth / window.innerHeight, 0.1, 100);
 const baseCameraPosition = new THREE.Vector3(0, 0.12, 5.9);
-// Earth radius is 1.55 scene units. A 2.10-unit orbital distance is roughly
-// 1,400 miles (2,250 km) above the surface: closer than the original city
-// view while retaining regional context and Earth's curvature.
-const cityCameraPosition = new THREE.Vector3(0, 0.05, 2.1);
 const targetCameraPosition = baseCameraPosition.clone();
 let targetCameraFov = baseCameraFov;
 camera.position.copy(baseCameraPosition);
@@ -116,8 +109,6 @@ renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 
-const textureLoader = new THREE.TextureLoader();
-textureLoader.setCrossOrigin("anonymous");
 const localTextureLoader = new THREE.TextureLoader();
 const globeRaycaster = new THREE.Raycaster();
 const globePointer = new THREE.Vector2();
@@ -126,16 +117,7 @@ const root = new THREE.Group();
 root.rotation.y = -0.55;
 root.rotation.x = 0.06;
 scene.add(root);
-const baseRotation = { x: root.rotation.x, y: root.rotation.y };
-
-// This group holds the streamed, high-resolution regional imagery. It is part
-// of the globe, so it remains geographically aligned with forecast overlays.
-const regionalImagery = new THREE.Group();
-regionalImagery.visible = false;
-root.add(regionalImagery);
-const regionalImageryCache = new Map();
-let mapTileSession = null;
-let regionalImageryRequest = 0;
+const baseRotation = { x: root.rotation.x, y: root.rotation.y, z: root.rotation.z };
 
 const locationMarker = makeLocationMarker();
 locationMarker.visible = false;
@@ -294,7 +276,6 @@ let pointerStartY = 0;
 let weatherVisible = false;
 let selectedCity = null;
 let locationLookupRequest = 0;
-let selectedLocationUsesCityView = false;
 let targetRotation = null;
 let dayNightEnabled = true;
 let frameTransition = null;
@@ -1132,9 +1113,11 @@ renderer.setAnimationLoop(() => {
   if (targetRotation) {
     root.rotation.x = dampAngle(root.rotation.x, targetRotation.x, delta, 4.6);
     root.rotation.y = dampAngle(root.rotation.y, targetRotation.y, delta, 4.6);
+    root.rotation.z = dampAngle(root.rotation.z, targetRotation.z, delta, 4.6);
     if (
       Math.abs(THREE.MathUtils.euclideanModulo(targetRotation.x - root.rotation.x + Math.PI, Math.PI * 2) - Math.PI) < 0.001
       && Math.abs(THREE.MathUtils.euclideanModulo(targetRotation.y - root.rotation.y + Math.PI, Math.PI * 2) - Math.PI) < 0.001
+      && Math.abs(THREE.MathUtils.euclideanModulo(targetRotation.z - root.rotation.z + Math.PI, Math.PI * 2) - Math.PI) < 0.001
     ) {
       targetRotation = null;
     }
@@ -1404,213 +1387,20 @@ function solarPosition(time) {
   return { lat: latitude, lon: longitude };
 }
 
-function hasMapTilesKey() {
-  return typeof mapTilesConfig.apiKey === "string" && mapTilesConfig.apiKey.trim().length > 0;
-}
-
-async function getMapTileSession() {
-  if (mapTileSession) return mapTileSession;
-  const apiKey = mapTilesConfig.apiKey.trim();
-  const response = await fetch(`https://tile.googleapis.com/v1/createSession?key=${encodeURIComponent(apiKey)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      mapType: "satellite",
-      language: mapTilesConfig.language || "en-US",
-      region: mapTilesConfig.region || "US",
-      scale: "scaleFactor1x",
-    }),
-  });
-  if (!response.ok) throw new Error(`Map Tiles session failed (${response.status})`);
-  const payload = await response.json();
-  if (!payload.session) throw new Error("Map Tiles session token was not returned");
-  mapTileSession = payload.session;
-  return mapTileSession;
-}
-
-async function loadRegionalImagery(city) {
-  const requestId = ++regionalImageryRequest;
-  clearRegionalImagery();
-  if (!hasMapTilesKey()) {
-    textureStatus.textContent = "City view loaded. Add a Map Tiles API key in config.js for regional satellite detail.";
-    return;
-  }
-
-  textureStatus.textContent = `Loading regional satellite imagery for ${city.name}...`;
-  try {
-    const session = await getMapTileSession();
-    if (requestId !== regionalImageryRequest || selectedCity !== city) return;
-
-    // This is a fixed, non-explorable city view. Three zoom-6 tiles across
-    // cover roughly 1,900 km, matching the closer camera while retaining the
-    // same 9-tile request budget.
-    const zoom = 6;
-    const radius = 1;
-    const worldTiles = 2 ** zoom;
-    const centerX = Math.floor(longitudeToTileX(city.lon, zoom));
-    const centerY = Math.floor(latitudeToTileY(city.lat, zoom));
-    const startX = centerX - radius;
-    const endX = centerX + radius;
-    const startY = Math.max(0, centerY - radius);
-    const endY = Math.min(worldTiles - 1, centerY + radius);
-    const jobs = [];
-    for (let y = startY; y <= endY; y++) {
-      for (let x = startX; x <= endX; x++) {
-        const wrappedX = ((x % worldTiles) + worldTiles) % worldTiles;
-        jobs.push(loadMapTile(wrappedX, y, zoom, session).then((texture) => ({ x, y, texture })));
-      }
-    }
-
-    const tiles = await Promise.allSettled(jobs);
-    if (requestId !== regionalImageryRequest || selectedCity !== city) return;
-    const loadedTiles = tiles
-      .filter((result) => result.status === "fulfilled")
-      .map((result) => result.value);
-    const loaded = loadedTiles.length;
-    if (loaded) {
-      regionalImagery.add(makeRegionalMosaicPatch(loadedTiles, startX, startY, endX, endY, zoom));
-    }
-    regionalImagery.visible = loaded > 0;
-    mapAttribution.hidden = loaded === 0;
-    textureStatus.textContent = loaded > 0
-      ? `Regional satellite imagery loaded for ${city.name} (${loaded}/${jobs.length} tiles)`
-      : `Regional satellite imagery could not be loaded (0/${jobs.length} tiles). Check the Map Tiles API key restriction and quota.`;
-  } catch (error) {
-    if (requestId !== regionalImageryRequest) return;
-    console.warn("Regional map imagery could not load", error);
-    textureStatus.textContent = "Regional satellite imagery is unavailable. The globe view is still active.";
-  }
-}
-
-function clearRegionalImagery() {
-  while (regionalImagery.children.length) {
-    const mesh = regionalImagery.children[0];
-    regionalImagery.remove(mesh);
-    mesh.geometry.dispose();
-    if (mesh.material.map?.userData?.regionalMosaic) mesh.material.map.dispose();
-    mesh.material.dispose();
-  }
-  regionalImagery.visible = false;
-  mapAttribution.hidden = true;
-}
-
-async function loadMapTile(x, y, zoom, session) {
-  const cacheKey = `${zoom}/${x}/${y}`;
-  let texture = regionalImageryCache.get(cacheKey);
-  if (!texture) {
-    const apiKey = encodeURIComponent(mapTilesConfig.apiKey.trim());
-    const url = `https://tile.googleapis.com/v1/2dtiles/${zoom}/${x}/${y}?session=${encodeURIComponent(session)}&key=${apiKey}`;
-    texture = await new Promise((resolve, reject) => {
-      textureLoader.load(url, resolve, undefined, reject);
-    });
-    texture.colorSpace = THREE.SRGBColorSpace || texture.colorSpace;
-    regionalImageryCache.set(cacheKey, texture);
-  }
-  return texture;
-}
-
-function makeRegionalMosaicPatch(loadedTiles, startX, startY, endX, endY, zoom) {
-  const tilesWide = endX - startX + 1;
-  const tilesHigh = endY - startY + 1;
-  const tileWidth = loadedTiles[0].texture.image.width;
-  const tileHeight = loadedTiles[0].texture.image.height;
-  const context = createCanvas(tilesWide * tileWidth, tilesHigh * tileHeight);
-  loadedTiles.forEach(({ x, y, texture }) => {
-    context.drawImage(texture.image, (x - startX) * tileWidth, (y - startY) * tileHeight, tileWidth, tileHeight);
-  });
-
-  const mosaicTexture = new THREE.CanvasTexture(context.canvas);
-  mosaicTexture.encoding = THREE.sRGBEncoding;
-  mosaicTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  mosaicTexture.userData.regionalMosaic = true;
-
-  // One continuous curved mesh avoids seams and missing-looking individual
-  // tile cards. The vertical vertices follow Web Mercator latitude exactly.
-  const segments = Math.max(48, tilesWide * 12);
-  const positions = [];
-  const uvs = [];
-  const indices = [];
-  for (let row = 0; row <= segments; row++) {
-    const tileY = startY + (row / segments) * tilesHigh;
-    const latitude = tileYToLatitude(tileY, zoom);
-    for (let column = 0; column <= segments; column++) {
-      const tileX = startX + (column / segments) * tilesWide;
-      const longitude = tileXToLongitude(tileX, zoom);
-      const point = lonLatToVector3(longitude, latitude, 1.557);
-      positions.push(point.x, point.y, point.z);
-      uvs.push(column / segments, 1 - row / segments);
-    }
-  }
-  for (let row = 0; row < segments; row++) {
-    for (let column = 0; column < segments; column++) {
-      const topLeft = row * (segments + 1) + column;
-      const bottomLeft = topLeft + segments + 1;
-      indices.push(topLeft, bottomLeft, topLeft + 1, topLeft + 1, bottomLeft, bottomLeft + 1);
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  const material = makeRegionalTileMaterial(mosaicTexture);
-  const mesh = new THREE.Mesh(geometry, material);
-  // Draw the satellite imagery after the opaque Earth but before forecast data.
-  mesh.renderOrder = 1;
-  return mesh;
-}
-
-function makeRegionalTileMaterial(texture) {
-  return new THREE.MeshBasicMaterial({
-    map: texture,
-    // Missing source tiles remain transparent, revealing the base globe rather
-    // than rendering as black rectangles. There is only one mosaic mesh, so
-    // transparent ordering cannot create inter-tile seams.
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-}
-
-function longitudeToTileX(longitude, zoom) {
-  return ((longitude + 180) / 360) * (2 ** zoom);
-}
-
-function latitudeToTileY(latitude, zoom) {
-  const clipped = THREE.MathUtils.clamp(latitude, -85.05112878, 85.05112878);
-  const radians = THREE.MathUtils.degToRad(clipped);
-  return (1 - Math.asinh(Math.tan(radians)) / Math.PI) * 0.5 * (2 ** zoom);
-}
-
-function tileXToLongitude(tileX, zoom) {
-  return tileX / (2 ** zoom) * 360 - 180;
-}
-
-function tileYToLatitude(tileY, zoom) {
-  const mercatorY = Math.PI - (2 * Math.PI * tileY) / (2 ** zoom);
-  return THREE.MathUtils.radToDeg(Math.atan(Math.sinh(mercatorY)));
-}
-
-function focusCity(city, { zoomToLocation = true, loadTiles = true } = {}) {
+function focusCity(city, { rotateToLocation = true } = {}) {
   selectedCity = city;
-  selectedLocationUsesCityView = zoomToLocation;
-  stars.visible = !zoomToLocation;
   citySuggestionRequest++;
   citySuggestionQuery = "";
   suggestedCities = [];
   hideCityResults();
-  // A search result uses the detailed city view; a direct globe click keeps
-  // the global view exactly as the user left it.
-  if (zoomToLocation) {
-    targetCameraPosition.copy(cityCameraPosition);
-    targetCameraFov = cityCameraFov;
-    targetRotation = {
-      x: THREE.MathUtils.degToRad(city.lat),
-      y: -Math.PI / 2 - THREE.MathUtils.degToRad(city.lon),
-    };
+  if (rotateToLocation) {
+    // Rotate the selected point toward the current camera without changing zoom.
+    const locationDirection = lonLatToVector3(city.lon, city.lat, 1).applyQuaternion(root.quaternion);
+    const cameraDirection = targetCameraPosition.clone().normalize();
+    const rotation = new THREE.Quaternion().setFromUnitVectors(locationDirection, cameraDirection);
+    const destination = new THREE.Euler().setFromQuaternion(rotation.multiply(root.quaternion), root.rotation.order);
+    targetRotation = { x: destination.x, y: destination.y, z: destination.z };
   } else {
-    regionalImageryRequest++;
-    clearRegionalImagery();
     targetRotation = null;
   }
   locationMarker.position.copy(lonLatToVector3(city.lon, city.lat, 1.64));
@@ -1624,7 +1414,6 @@ function focusCity(city, { zoomToLocation = true, loadTiles = true } = {}) {
   locationPanel.hidden = false;
   updateLocationForecast(city, forecastFrames[activeFrame]);
   ensureLocationTimeZone(city);
-  if (loadTiles) loadRegionalImagery(city);
   requestAnimationFrame(() => requestAnimationFrame(updateLocationPanelPosition));
   publishControlState();
 }
@@ -1653,7 +1442,7 @@ async function selectGlobeLocation(event) {
     ...makeSyntheticBaseline(lat, lon),
   };
 
-  focusCity(city, { zoomToLocation: false, loadTiles: false });
+  focusCity(city, { rotateToLocation: false });
   const namedLocation = await reverseGeocodeLocation(lat, lon);
   if (requestId !== locationLookupRequest || selectedCity !== city) return;
 
@@ -1682,14 +1471,7 @@ async function reverseGeocodeLocation(lat, lon) {
 function closeCity() {
   selectedCity = null;
   locationLookupRequest++;
-  if (selectedLocationUsesCityView) {
-    regionalImageryRequest++;
-    targetRotation = { ...baseRotation };
-    targetCameraPosition.copy(baseCameraPosition);
-    targetCameraFov = baseCameraFov;
-  }
-  selectedLocationUsesCityView = false;
-  clearRegionalImagery();
+  targetRotation = null;
   locationMarker.visible = false;
   locationPanel.hidden = true;
   locationLeader.hidden = true;
@@ -2105,8 +1887,6 @@ function makeLocationMarker() {
       depthWrite: false,
     }),
   );
-  // City view is deliberately close to the globe, so keep the marker compact
-  // enough to identify the location without covering the local weather field.
   shadow.scale.set(0.042, 0.042, 1);
   marker.add(shadow);
 

@@ -156,17 +156,11 @@ The UI loads frames as playback reaches them and retains them in its existing
 in-memory cache. This binary-format cutover intentionally does not add
 prefetching, persistent browser storage, or byte-budget eviction.
 
-## Automatic city descent
+## City selection
 
-Entering a city rotates the globe to the location and descends to about 2,000
-miles above it. The selected city's weather card is sampled from the active
-pipeline frame at the city coordinates.
-
-To add high-resolution 2D satellite imagery at the selected city, enable the
-Google Map Tiles API, restrict a browser API key to this application's origin,
-and put it in `config.js`. The key is optional: the globe and pipeline layers
-work without it. Keep Google attribution visible whenever those tiles are in
-use.
+Searching for a city turns the globe toward it while preserving the current
+zoom. The selected city's weather card is sampled from the active pipeline
+frame at the city coordinates. The globe uses its bundled NASA imagery.
 
 Bundled NASA imagery:
 
