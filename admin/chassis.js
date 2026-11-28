@@ -28,9 +28,14 @@ function chassisElement(tag, className, text) {
 
 function chassisMetrics(metrics) {
   const list = chassisElement("dl", "chassis-metrics");
-  for (const [label, value] of metrics) {
+  for (const [label, value, percent] of metrics) {
     const reading = chassisElement("div");
-    reading.append(chassisElement("dt", "", label), chassisElement("dd", "", value));
+    const result = chassisElement("dd", "", value);
+    if (Number.isFinite(percent)) {
+      const rounded = Math.round(percent);
+      result.dataset.utilization = rounded >= 80 ? "high" : rounded >= 50 ? "medium" : "low";
+    }
+    reading.append(chassisElement("dt", "", label), result);
     list.append(reading);
   }
   return list;
@@ -38,12 +43,12 @@ function chassisMetrics(metrics) {
 
 function chassisSummary({ cpu, memory, gpus = [] }) {
   const readings = [
-    ["CPU", formatPercent(cpu?.utilizationPercent)],
-    ["RAM", formatPercent(memory?.utilizationPercent)],
+    ["CPU", formatPercent(cpu?.utilizationPercent), cpu?.utilizationPercent],
+    ["RAM", formatPercent(memory?.utilizationPercent), memory?.utilizationPercent],
   ];
   const gpu = gpus[0];
   if (gpu) {
-    readings.push(["GPU", formatPercent(gpu.utilizationPercent)], ["VRAM", formatPercent(gpu.memoryPercent)]);
+    readings.push(["GPU", formatPercent(gpu.utilizationPercent), gpu.utilizationPercent], ["VRAM", formatPercent(gpu.memoryPercent), gpu.memoryPercent]);
   } else if (Number.isFinite(cpu?.temperatureC)) {
     readings.push(["CPU temp", formatTemperature(cpu.temperatureC)]);
   }
@@ -79,7 +84,7 @@ function chassisDetails(node, { run, telemetry, status, slot }) {
 
   const { cpu, memory, gpus = [] } = telemetry;
   const system = [
-    ["CPU usage", formatPercent(cpu?.utilizationPercent)],
+    ["CPU usage", formatPercent(cpu?.utilizationPercent), cpu?.utilizationPercent],
     ["System memory", `${formatBytes(memory?.usedBytes)} / ${formatBytes(memory?.totalBytes)}`],
   ];
   if (Number.isFinite(cpu?.temperatureC)) system.push(["CPU temperature", formatTemperature(cpu.temperatureC)]);
@@ -88,7 +93,7 @@ function chassisDetails(node, { run, telemetry, status, slot }) {
   for (const [index, gpu] of gpus.entries()) {
     const group = chassisElement("div", "chassis-details-gpu");
     const readings = [
-      ["GPU usage", formatPercent(gpu.utilizationPercent)],
+      ["GPU usage", formatPercent(gpu.utilizationPercent), gpu.utilizationPercent],
       ["Video memory", `${formatBytes(gpu.memoryUsedBytes)} / ${formatBytes(gpu.memoryTotalBytes)}`],
     ];
     if (Number.isFinite(gpu.temperatureC)) readings.push(["GPU temperature", formatTemperature(gpu.temperatureC)]);

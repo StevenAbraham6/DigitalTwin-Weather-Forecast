@@ -298,6 +298,8 @@
 
 .chassis-metrics dt { color: var(--muted); }
 .chassis-metrics dd { margin: 0; font-weight: 650; }
+.chassis-metrics dd[data-utilization="medium"] { color: #f7c66b; }
+.chassis-metrics dd[data-utilization="high"] { color: #ff9d8e; }
 .chassis-callout .chassis-metrics {
   display: grid;
   grid-auto-flow: column;
