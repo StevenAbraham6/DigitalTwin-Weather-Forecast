@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -12,6 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 EVENT_PREFIX = "@@PIPELINE_EVENT@@"
 UPSTREAM_REPOSITORY = "https://github.com/google-deepmind/weathernext.git"
@@ -127,49 +129,39 @@ def main() -> None:
         prepare_graphcast_small,
         retrieve_pair,
     )
-    from forecast_engine.publish import prune_published_runs, publish, validate_run
+    from forecast_engine.publish import prune_published_runs, publish
 
-    if args.mode == "full":
-        with stage("download"):
-            ensure_upstream(args.upstream)
-            initialization = latest_available().astimezone(UTC)
-            emit(
-                {
-                    "type": "metadata",
-                    "initializationTime": initialization.isoformat().replace("+00:00", "Z"),
-                }
-            )
-            print(f"ERA5T source initialization: {initialization.isoformat()}", flush=True)
-            retrieve_pair(initialization, args.work_dir)
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    if args.mode == "inference" and (args.base_data is None or args.initialization_time is None):
+        raise SystemExit("Inference-only mode requires --base-data and --initialization-time")
+    initialization = (
+        datetime.fromisoformat(args.initialization_time).astimezone(UTC)
+        if args.initialization_time else latest_available()
+    )
+    timestamp = initialization.isoformat().replace("+00:00", "Z")
+    snapshot_dir = args.work_dir / initialization.strftime("%Y%m%dT%H%MZ")
+    prepared = args.base_data.resolve() if args.mode == "inference" else snapshot_dir / "prepared-graphcast-small-1deg.nc"
+    reuse = prepared.is_file() and prepared.stat().st_size > 0
+    if args.mode == "inference" and not reuse:
+        raise SystemExit(f"Reusable base data does not exist: {prepared}")
 
-        with stage("preparation"):
-            prepared = prepare_graphcast_small(initialization, args.work_dir)
-        emit(
-            {
-                "type": "metadata",
-                "initializationTime": initialization.isoformat().replace("+00:00", "Z"),
-                "baseDataPath": str(prepared.resolve()),
-            }
-        )
-    else:
-        if args.base_data is None or args.initialization_time is None:
-            raise SystemExit("Inference-only mode requires --base-data and --initialization-time")
-        prepared = args.base_data.resolve()
-        if not prepared.is_file():
-            raise SystemExit(f"Reusable base data does not exist: {prepared}")
-        initialization = datetime.fromisoformat(args.initialization_time.replace("Z", "+00:00")).astimezone(UTC)
+    emit({"type": "metadata", "initializationTime": timestamp, "inputAction": "reuse" if reuse else "download"})
+    print(f"ERA5 source initialization: {timestamp}", flush=True)
+    if reuse:
         emit({"type": "stage", "stage": "download", "status": "skipped"})
         emit({"type": "stage", "stage": "preparation", "status": "skipped"})
-        emit(
-            {
-                "type": "metadata",
-                "initializationTime": initialization.isoformat().replace("+00:00", "Z"),
-                "baseDataPath": str(prepared),
-            }
-        )
-        print(f"Reusing prepared ERA5T base data: {prepared}", flush=True)
+        print(f"Reusing prepared ERA5 base data: {prepared}", flush=True)
+    else:
+        with TemporaryDirectory(prefix=".era5-download-", dir=args.work_dir) as pending:
+            with stage("download"):
+                source_files = retrieve_pair(initialization, Path(pending))
+            with stage("preparation"):
+                prepared_file = prepare_graphcast_small(initialization, Path(pending))
+                snapshot_dir.mkdir(parents=True, exist_ok=True)
+                for file in (*source_files, prepared_file):
+                    os.replace(file, snapshot_dir / file.name)
+    emit({"type": "metadata", "baseDataPath": str(prepared.resolve())})
 
-    native = prepared.parent / f"forecast-{args.steps}-intervals.nc"
     inference_runner = Path(__file__).with_name("run_era5t_graphcast_small_smoke.py")
     inference_environment = os.environ.copy()
     select_nvidia_device(args.compute_device, inference_environment)
@@ -186,45 +178,41 @@ def main() -> None:
         f"Requested compute target: {args.compute_device} · JAX platform: {jax_platform}",
         flush=True,
     )
-    with stage("inference"):
-        try:
-            subprocess.run(
-                [
-                    sys.executable,
-                    str(inference_runner),
-                    "--steps",
-                    str(args.steps),
-                    "--compute-device",
-                    args.compute_device,
-                    "--input",
-                    str(prepared),
-                    "--output",
-                    str(native),
-                    "--upstream",
-                    str(args.upstream),
-                ],
-                check=True,
-                env=inference_environment,
-            )
-        except subprocess.CalledProcessError as error:
-            raise SystemExit(
-                f"Inference process failed for {args.compute_device} (exit {error.returncode})."
-            ) from None
-
     run_id = (
         f"{initialization.strftime('%Y-%m-%dT%H-%M-%SZ')}"
         f"-era5t-graphcast-small-{args.steps}frame-{execution_id}"
     )
-    with stage("publish"):
-        run_dir = publish(
-            native,
-            args.publish_dir,
-            initialization,
-            run_id,
-            initialization_state=prepared,
-        )
-        validate_run(run_dir)
-        prune_published_runs(args.publish_dir, keep=run_dir.name)
+    with TemporaryDirectory(prefix=".inference-", dir=args.work_dir) as pending:
+        native = Path(pending) / "forecast.nc"
+        with stage("inference"):
+            ensure_upstream(args.upstream)
+            try:
+                subprocess.run(
+                    [
+                        sys.executable,
+                        str(inference_runner),
+                        "--steps",
+                        str(args.steps),
+                        "--compute-device",
+                        args.compute_device,
+                        "--input",
+                        str(prepared),
+                        "--output",
+                        str(native),
+                        "--upstream",
+                        str(args.upstream),
+                    ],
+                    check=True,
+                    env=inference_environment,
+                )
+            except subprocess.CalledProcessError as error:
+                raise SystemExit(
+                    f"Inference process failed for {args.compute_device} (exit {error.returncode})."
+                ) from None
+
+        with stage("publish"):
+            run_dir = publish(native, args.publish_dir, initialization, run_id, initialization_state=prepared)
+            prune_published_runs(args.publish_dir, keep=run_dir.name)
 
     emit(
         {
@@ -236,5 +224,10 @@ def main() -> None:
     print(f"Published UI run: {run_dir}", flush=True)
 
 
+def terminate(signum: int, _frame: object) -> None:
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     main()

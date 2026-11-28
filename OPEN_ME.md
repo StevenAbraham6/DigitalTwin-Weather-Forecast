@@ -83,13 +83,14 @@ needed by the globe. Native NetCDF artifacts remain local to the execution
 node. On the master globe, the former weather-data selector is a node selector;
 choosing a node loads that node's latest transferred pipeline result.
 
-The shared execution form controls the name, full or inference-only mode,
-CPU, NVIDIA L4, NVIDIA RTX PRO 4500 Blackwell Server Edition, or AMD Radeon AI PRO R9700 inference, and forecast-frame count for both **Run now**
-and recurring schedules. A full run
-downloads and prepares the latest base data; inference-only reuses the most
-recent prepared ERA5T base state and skips those stages. Inference-only remains
-unavailable until reusable base data exists. Schedules additionally store their
-frequency and enabled state, and append a timestamp to the shared name.
+The execution form controls the name, compute device, forecast-frame count,
+and **Date**. A saved date or one in its 10-day reuse window uses the node's
+saved inputs. Other selectable dates download the inputs for midnight UTC.
+Slashed dates require source data that is unavailable. Forecast-frame count
+controls the globe's forecast length. The **Data** tab lists saved inputs by
+node and lets you delete snapshots that are idle. The calendar refreshes after
+deletion. Recurring runs use the latest available source date unless the
+schedule was saved with the legacy inference-only option.
 
 CPU is the portable default. On an NVIDIA Linux server, install the pinned CUDA
 12 JAX backend before selecting **GPU · NVIDIA L4** in the form:

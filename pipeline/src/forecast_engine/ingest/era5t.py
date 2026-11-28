@@ -5,13 +5,15 @@ delayed reanalysis source; every prepared artifact records its source time.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 import zipfile
+from collections.abc import Callable
+from contextlib import ExitStack
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import xarray as xr
-
 
 PRESSURE_LEVELS = (50, 100, 150, 200, 250, 300, 400, 500, 600, 700, 850, 925, 1000)
 PRESSURE_VARIABLES = (
@@ -33,15 +35,63 @@ SURFACE_VARIABLES = (
 )
 
 
-def latest_available() -> datetime:
-    """Return the latest ERA5 pressure-level timestamp advertised by CDS."""
+def available_range() -> tuple[datetime, datetime]:
+    """Return the common dates advertised for the pressure and surface inputs."""
     try:
         import cdsapi  # type: ignore[import-untyped]
     except ImportError as error:
         raise RuntimeError("Install ERA5 support: pip install -e '.[era5]'") from error
-    payload = cdsapi.Client(quiet=True).client.get_collection("reanalysis-era5-pressure-levels").response.json()
-    value = payload["extent"]["temporal"]["interval"][0][1]
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    client = cdsapi.Client(quiet=True, timeout=15, retry_max=2).client
+    ranges = []
+    for collection in ("reanalysis-era5-pressure-levels", "reanalysis-era5-single-levels"):
+        payload = client.get_collection(collection).response.json()
+        start, end = payload["extent"]["temporal"]["interval"][0]
+        ranges.append((datetime.fromisoformat(start), datetime.fromisoformat(end)))
+    return max(start for start, _ in ranges), min(end for _, end in ranges)
+
+
+def latest_available() -> datetime:
+    """Return the latest GraphCast initialization on the six-hour UTC grid."""
+    _, end = available_range()
+    end = end.astimezone(timezone.utc)
+    return end.replace(hour=end.hour // 6 * 6, minute=0, second=0, microsecond=0)
+
+
+def _retrieve_times(
+    retrieve: Callable[[str, dict[str, object], str], object],
+    collection: str,
+    variables: dict[str, object],
+    times: list[datetime],
+    target: Path,
+) -> None:
+    by_date: dict[date, list[str]] = {}
+    for timestamp in times:
+        by_date.setdefault(timestamp.date(), []).append(f"{timestamp.hour:02d}:00")
+
+    def retrieve_day(day: date, hours: list[str], output: Path) -> None:
+        retrieve(collection, {
+            "product_type": "reanalysis",
+            "year": [f"{day.year:04d}"],
+            "month": [f"{day.month:02d}"],
+            "day": [f"{day.day:02d}"],
+            "time": hours,
+            "data_format": "netcdf",
+            **variables,
+        }, str(output))
+
+    if len(by_date) == 1:
+        day, hours = next(iter(by_date.items()))
+        retrieve_day(day, hours, target)
+        return
+
+    with TemporaryDirectory(dir=target.parent) as temporary, ExitStack() as stack:
+        datasets = []
+        for day, hours in by_date.items():
+            part = Path(temporary) / f"{day.isoformat()}.nc"
+            retrieve_day(day, hours, part)
+            datasets.append(stack.enter_context(_open_cds_dataset(part)))
+        with xr.concat(datasets, dim="valid_time", data_vars="minimal", coords="minimal", compat="override") as combined:
+            combined.to_netcdf(target, encoding={"valid_time": {"units": "hours since 1970-01-01"}})
 
 
 def retrieve_pair(initialization: datetime, output_dir: Path) -> tuple[Path, Path, Path]:
@@ -60,42 +110,33 @@ def retrieve_pair(initialization: datetime, output_dir: Path) -> tuple[Path, Pat
     init = initialization.astimezone(timezone.utc)
     if init.hour not in (0, 6, 12, 18) or init.minute or init.second:
         raise ValueError("initialization must be exactly 00, 06, 12, or 18 UTC")
-    available = latest_available()
-    if init > available:
-        raise ValueError(f"ERA5T is only available through {available.isoformat()}")
+    start, end = available_range()
+    if init > end:
+        raise ValueError(f"Data is not available yet. CDS advertises both required datasets through {end.isoformat()}.")
+    if init - timedelta(hours=12) < start:
+        raise ValueError(f"CDS inputs begin at {start.isoformat()}; the requested run needs earlier data.")
     root = output_dir / init.strftime("%Y%m%dT%H%MZ")
     root.mkdir(parents=True, exist_ok=True)
     times = [init - timedelta(hours=6), init]
     precipitation_start = init - timedelta(hours=12)
     precipitation_times = [precipitation_start + timedelta(hours=offset) for offset in range(13)]
-    request = {
-        "product_type": "reanalysis",
-        "year": sorted({str(time.year) for time in times}),
-        "month": sorted({f"{time.month:02d}" for time in times}),
-        "day": sorted({f"{time.day:02d}" for time in times}),
-        "time": [f"{time.hour:02d}:00" for time in times],
-        "data_format": "netcdf",
-    }
     client = cdsapi.Client(quiet=False)
     pressure = root / "pressure.nc"
     surface = root / "surface.nc"
     precipitation = root / "precipitation-hourly.nc"
-    client.retrieve(
-        "reanalysis-era5-pressure-levels",
-        request | {"variable": list(PRESSURE_VARIABLES), "pressure_level": [str(level) for level in PRESSURE_LEVELS]},
-        str(pressure),
+    _retrieve_times(
+        client.retrieve, "reanalysis-era5-pressure-levels",
+        {"variable": list(PRESSURE_VARIABLES), "pressure_level": [str(level) for level in PRESSURE_LEVELS]},
+        times, pressure,
     )
-    client.retrieve("reanalysis-era5-single-levels", request | {"variable": list(SURFACE_VARIABLES)}, str(surface))
-    precipitation_request = {
-        "product_type": "reanalysis",
-        "year": sorted({str(time.year) for time in precipitation_times}),
-        "month": sorted({f"{time.month:02d}" for time in precipitation_times}),
-        "day": sorted({f"{time.day:02d}" for time in precipitation_times}),
-        "time": [f"{hour:02d}:00" for hour in range(24)],
-        "data_format": "netcdf",
-        "variable": ["total_precipitation"],
-    }
-    client.retrieve("reanalysis-era5-single-levels", precipitation_request, str(precipitation))
+    _retrieve_times(
+        client.retrieve, "reanalysis-era5-single-levels", {"variable": list(SURFACE_VARIABLES)},
+        times, surface,
+    )
+    _retrieve_times(
+        client.retrieve, "reanalysis-era5-single-levels", {"variable": ["total_precipitation"]},
+        precipitation_times, precipitation,
+    )
     return pressure, surface, precipitation
 
 
@@ -166,8 +207,8 @@ def prepare_graphcast_small(initialization: datetime, output_dir: Path) -> Path:
     rain = []
     for state in states:
         end = np.datetime64(state)
-        begin = end - np.timedelta64(5, "h")
-        six_hour = precipitation["tp"].sel(time=slice(begin, end)).sum("time")
+        hours = end + np.arange(-5, 1) * np.timedelta64(1, "h")
+        six_hour = precipitation["tp"].sel(time=hours).sum("time")
         rain.append(grid(six_hour.to_dataset(name="total_precipitation_6hr"))["total_precipitation_6hr"].expand_dims(time=[end]))
     rainfall = xr.concat(rain, dim="time")
     output = xr.Dataset(

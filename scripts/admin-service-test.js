@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { Readable } = require("node:stream");
+const { once } = require("node:events");
+const { dateAction } = require("../shared/snapshot-dates.js");
 const {
   defaultRunName,
   AdminService,
@@ -270,6 +272,58 @@ async function main() {
       assert.equal(service.runningElapsedMs("active-1"), null);
       const repeatedCancel = await adminRequest(service, "POST", "/api/admin/runs/active-1/cancel", {});
       assert.equal(repeatedCancel.status, 409);
+      service.state.runs.find((run) => run.id === "active-2").status = "canceled";
+
+      fs.writeFileSync(fakePython, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+      fs.chmodSync(fakePython, 0o700);
+      const saveSnapshot = (stamp) => {
+        const directory = path.join(service.workDir, stamp);
+        fs.mkdirSync(directory, { recursive: true });
+        fs.writeFileSync(path.join(directory, "prepared-graphcast-small-1deg.nc"), "prepared");
+        fs.writeFileSync(path.join(directory, "pressure.nc"), "raw");
+        fs.writeFileSync(path.join(directory, "forecast-8-intervals.nc"), "prior output");
+        return directory;
+      };
+      const november10 = saveSnapshot("20261110T0000Z");
+      saveSnapshot("20261122T0000Z");
+      const coverage = { start: "1940-01-01T00:00:00Z", end: "2026-11-22T00:00:00Z" };
+      const action = (date) => dateAction(service.savedSnapshots(), date, coverage);
+      assert.equal(action("2026-11-20").age, 10);
+      const legacyInputs = [
+        { initializationTime: "2026-11-10T18:00:00Z" },
+        { initializationTime: "2026-11-10T00:00:00Z" },
+      ];
+      assert.equal(dateAction(legacyInputs, "2026-11-11", coverage).snapshot, legacyInputs[1]);
+      assert.equal(action("2026-11-21").kind, "download");
+      assert.equal(action("2026-12-02").kind, "reuse");
+      assert.equal(action("2026-12-03").kind, "pending");
+      assert.equal(action("1940-01-01").kind, "outside");
+      assert.equal(service.savedSnapshots(true)[1].bytes, 11, "size includes inputs only");
+      assert.throws(() => service.queueRun("manual", { requestedDate: "2026-11-31" }), /valid UTC date/);
+
+      const queuedDate = service.queueRun("manual", { requestedDate: "2026-11-21" });
+      assert.equal(queuedDate.initializationTime, null);
+      saveSnapshot("20261121T0000Z");
+      assert.equal(action("2026-11-23").snapshot.id, "20261122T0000Z");
+      const reusedDate = service.startQueuedRun(queuedDate.id);
+      assert.equal(reusedDate.inputAction, "reuse");
+      assert.equal(reusedDate.initializationTime, "2026-11-21T00:00:00Z");
+      assert.throws(() => service.removeSnapshot("20261121T0000Z"), { code: "SNAPSHOT_IN_USE" });
+      await once(service.activeProcess, "close");
+      assert.ok(reusedDate.logs.some(({ message }) => message.endsWith("20261121T0000Z/prepared-graphcast-small-1deg.nc")));
+
+      service.removeSnapshot("20261121T0000Z");
+      assert.equal(action("2026-11-21").kind, "download");
+      const newDate = service.startRun("manual", { requestedDate: "2026-11-21" });
+      assert.equal(newDate.inputAction, "download");
+      await once(service.activeProcess, "close");
+      assert.ok(newDate.logs.some(({ message }) => message === "2026-11-21T00:00:00Z"));
+      assert.ok(!newDate.logs.some(({ message }) => message === "--base-data"));
+
+      assert.throws(() => service.removeSnapshot("../published"), { code: "BAD_SNAPSHOT" });
+      service.removeSnapshot("20261110T0000Z");
+      assert.equal(action("2026-11-20").kind, "download");
+      assert.deepEqual(fs.readdirSync(november10), ["forecast-8-intervals.nc"]);
     } finally {
       service.close();
     }

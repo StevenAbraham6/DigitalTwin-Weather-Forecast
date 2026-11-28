@@ -22,10 +22,14 @@ const elements = {
   runNow: document.querySelector("#run-now"),
   queueRun: document.querySelector("#queue-run"),
   runName: document.querySelector("#run-name"),
-  runMode: document.querySelector("#run-mode"),
   computeDevice: document.querySelector("#compute-device"),
   forecastSteps: document.querySelector("#forecast-steps"),
-  reusableData: document.querySelector("#reusable-data"),
+  datePrevious: document.querySelector("#date-previous"),
+  dateNext: document.querySelector("#date-next"),
+  dateMonth: document.querySelector("#date-month"),
+  dateDays: document.querySelector("#date-days"),
+  dateSource: document.querySelector("#date-source"),
+  datePreview: document.querySelector("#date-preview"),
   runMessage: document.querySelector("#run-message"),
   executionStatus: document.querySelector("#execution-status"),
   scheduleEnabled: document.querySelector("#schedule-enabled"),
@@ -33,6 +37,8 @@ const elements = {
   schedulePeriod: document.querySelector("#schedule-period"),
   saveSchedule: document.querySelector("#save-schedule"),
   scheduleMessage: document.querySelector("#schedule-message"),
+  scheduleHint: document.querySelector("#schedule-hint"),
+  scheduleUseLatest: document.querySelector("#schedule-use-latest"),
   activeRun: document.querySelector("#active-run"),
   activeRunTabs: document.querySelector("#active-run-tabs"),
   activeTitle: document.querySelector("#active-title"),
@@ -49,6 +55,13 @@ const elements = {
   historyTab: document.querySelector("#history-tab"),
   liveView: document.querySelector("#live-view"),
   historyView: document.querySelector("#history-view"),
+  dataTab: document.querySelector("#data-tab"),
+  dataView: document.querySelector("#data-view"),
+  dataNode: document.querySelector("#data-node"),
+  dataMessage: document.querySelector("#data-message"),
+  dataRefresh: document.querySelector("#refresh-data"),
+  dataRows: document.querySelector("#saved-snapshots"),
+  emptySnapshots: document.querySelector("#empty-snapshots"),
   history: document.querySelector("#run-history"),
   historyPagination: document.querySelector("#history-pagination"),
   historyPageSummary: document.querySelector("#history-page-summary"),
@@ -79,6 +92,10 @@ const elements = {
 };
 
 const stages = ["download", "preparation", "inference", "publish"];
+const { DAY_MS, REUSE_DAYS, dateAction } = window.snapshotDates;
+const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+const UTC_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+const UTC_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
 const stageLabels = { download: "Download data", preparation: "Prepare inputs", inference: "Run inference", publish: "Validate & publish" };
 const inferenceSteps = [
   { name: "processSetup", label: "Process and device setup" },
@@ -97,7 +114,17 @@ let pollTimer = null;
 let refreshSequence = 0;
 let editingChassisSlot = false;
 let scheduleHydrated = false;
+let scheduleUseLatest = false;
 let submittingExecution = false;
+let selectedDate = null;
+let calendarMonth = null;
+let calendarInventory = null;
+let calendarRequest = 0;
+let calendarRefreshAt = 0;
+let calendarNodeId = null;
+let calendarError = "";
+let dataRequest = 0;
+let dataNodeSignature = "";
 const historyPageSize = 10;
 let historyPage = 0;
 let nodeOptionsSignature = "";
@@ -232,6 +259,10 @@ function formatInferenceDuration(milliseconds) {
 function formatDate(value, options = {}) {
   if (!value) return "—";
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", ...options }).format(new Date(value));
+}
+
+function formatUtc(value) {
+  return value ? `${UTC_TIME_FORMAT.format(new Date(value))} UTC` : "—";
 }
 
 function formatEnergy(wattHours) {
@@ -411,22 +442,12 @@ function render(state) {
   elements.displayLink.hidden = state.node.role !== "master";
   elements.chassisRegistration.hidden = !state.chassisRegistrationError;
   elements.chassisRegistrationMessage.textContent = state.chassisRegistrationError || "";
-  elements.runMode.querySelector('option[value="inference"]').disabled = !selectedNode?.reusableBaseData;
-  if (selectedNode?.reusableBaseData) {
-    elements.reusableData.textContent = `Reusable base data on ${selectedNode.name}: ERA5T ${formatDate(selectedNode.reusableBaseData.initializationTime)}`;
-    elements.reusableData.classList.add("available");
-  } else {
-    elements.reusableData.textContent = "No reusable base data yet. Run the full pipeline first.";
-    elements.reusableData.classList.remove("available");
-  }
   elements.runName.disabled = selectedActive;
-  elements.runMode.disabled = selectedActive;
   elements.computeDevice.disabled = selectedActive;
   elements.forecastSteps.disabled = selectedActive;
   if (!scheduleHydrated) {
     elements.scheduleEnabled.checked = schedule.enabled;
     elements.runName.value = schedule.namePrefix;
-    elements.runMode.value = schedule.mode;
     elements.forecastSteps.value = String(schedule.steps);
     elements.runsPerPeriod.value = schedule.runsPerPeriod;
     elements.schedulePeriod.value = schedule.period;
@@ -436,10 +457,205 @@ function render(state) {
     updateScheduleLimit();
     scheduleHydrated = true;
   }
+  renderSchedulePolicy();
+  if (elements.executionDialog.open) refreshCalendar();
+  if (renderDataNodeOptions(state.nodes) && !elements.dataView.hidden) loadData();
   updateRunAvailability();
   chassis.render(state.nodes, activeRuns, elements.executionNode.value);
   renderActive(activeRuns.filter((run) => run.status === "running"));
   if (!elements.history.contains(document.activeElement)) renderHistory(runs);
+}
+
+function renderSchedulePolicy() {
+  const reusesSaved = latestState.schedule.mode === "inference" && !scheduleUseLatest;
+  elements.scheduleUseLatest.hidden = !reusesSaved;
+  elements.scheduleHint.textContent = reusesSaved
+    ? "This schedule uses saved inputs from its execution node."
+    : "Scheduled runs use the latest source date and add a timestamp to the execution name.";
+}
+
+function snapshotEndpoint(nodeId) {
+  return `/api/admin/nodes/${encodeURIComponent(nodeId)}/snapshots`;
+}
+
+async function refreshCalendar(force = false) {
+  const node = getSelectedNode();
+  const nodeId = node?.id || null;
+  const changed = nodeId !== calendarNodeId;
+  if (!force && !changed && Date.now() < calendarRefreshAt) return;
+  const request = ++calendarRequest;
+  calendarRefreshAt = Date.now() + 30_000;
+  calendarNodeId = nodeId;
+  if (changed || force) {
+    calendarInventory = null;
+    calendarError = "";
+    renderCalendar();
+  }
+  try {
+    if (!node) throw new Error("Choose an execution node.");
+    if (!node.snapshotDates) throw new Error(`${node.name} needs the date picker update.`);
+    const inventory = await api(`${snapshotEndpoint(nodeId)}?calendar=1`);
+    if (request !== calendarRequest) return;
+    calendarInventory = inventory;
+    calendarError = "";
+  } catch (error) {
+    if (request !== calendarRequest) return;
+    calendarInventory = null;
+    calendarError = error.message;
+  }
+  if (elements.executionDialog.open) renderCalendar();
+}
+
+function selectedDateAction() {
+  return selectedDate && calendarInventory && calendarNodeId === getSelectedNode()?.id
+    ? dateAction(calendarInventory.snapshots, selectedDate, calendarInventory.coverage) : null;
+}
+
+function renderDatePreview() {
+  const action = selectedDateAction();
+  const parts = [];
+  if (!calendarInventory) parts.push(calendarError || "Checking saved snapshots…");
+  else if (!action) parts.push("Choose a date to see which inputs the run will use.");
+  else if (action.kind === "pending") parts.push("Data not available yet.");
+  else if (action.kind === "outside") parts.push("This date is outside the source archive.");
+  else {
+    const stamp = action.snapshot?.initializationTime || `${selectedDate}T00:00:00Z`;
+    parts.push(`${action.snapshot ? "Reuses" : "Downloads"} ${formatUtc(stamp)}`);
+    const end = new Date(Date.parse(stamp) + Number(elements.forecastSteps.value) * 21_600_000);
+    parts.push(`Forecast ends ${formatUtc(end)}`);
+  }
+  elements.datePreview.textContent = parts.join(" · ");
+  updateRunAvailability();
+}
+
+function renderCalendar() {
+  if (!calendarMonth) return;
+  const { snapshots = [], coverage = null } = calendarInventory || {};
+  elements.dateMonth.textContent = MONTH_FORMAT.format(calendarMonth);
+  elements.dateSource.textContent = coverage
+    ? `Source data through ${UTC_DAY_FORMAT.format(new Date(coverage.end))} UTC`
+    : calendarInventory ? "Couldn’t check source availability. Saved dates can still run." : "";
+  const offset = calendarMonth.getUTCDay();
+  const monthLength = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + 1, 0)).getUTCDate();
+  const count = Math.ceil((offset + monthLength) / 7) * 7;
+  const focusedDate = elements.dateDays.contains(document.activeElement) ? document.activeElement.dataset.date : null;
+  const cells = Array.from({ length: count }, (_, index) => {
+    const day = new Date(+calendarMonth + (index - offset) * DAY_MS);
+    const date = day.toISOString().slice(0, 10);
+    const action = dateAction(snapshots, date, coverage);
+    const description = {
+      saved: `saved snapshot, ${formatUtc(action.snapshot?.initializationTime)}`,
+      reuse: `reuses ${formatUtc(action.snapshot?.initializationTime)}`,
+      pending: "source data not available yet",
+      outside: "outside the source archive",
+      download: "downloads on run",
+      unknown: "source availability unconfirmed",
+    }[action.kind];
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.className = "calendar-day";
+    cell.dataset.date = date;
+    cell.dataset.kind = action.kind;
+    cell.textContent = day.getUTCDate();
+    cell.disabled = !calendarInventory || ["pending", "outside"].includes(action.kind);
+    cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);
+    cell.setAttribute("aria-pressed", String(date === selectedDate));
+    if (action.kind === "reuse") cell.style.setProperty("--fade", `${5 + (REUSE_DAYS + 1 - action.age) * 5}%`);
+    cell.addEventListener("click", () => {
+      selectedDate = date;
+      elements.dateDays.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+      cell.setAttribute("aria-pressed", "true");
+      renderDatePreview();
+    });
+    return cell;
+  });
+  elements.dateDays.replaceChildren(...cells);
+  const focusTarget = focusedDate && elements.dateDays.querySelector(`[data-date="${focusedDate}"]`);
+  if (focusTarget && !focusTarget.disabled) focusTarget.focus();
+  renderDatePreview();
+}
+
+function changeCalendarMonth(direction) {
+  calendarMonth = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + direction, 1));
+  renderCalendar();
+}
+
+function renderDataNodeOptions(nodes) {
+  const signature = JSON.stringify(nodes.map(({ id, name, connected, active, snapshotDates }) => [id, name, connected, active, snapshotDates]));
+  if (signature === dataNodeSignature) return false;
+  const previous = elements.dataNode.value || elements.executionNode.value;
+  dataNodeSignature = signature;
+  elements.dataNode.replaceChildren(...nodes.map((node) => {
+    const option = document.createElement("option");
+    option.value = node.id;
+    option.textContent = `${node.name}${node.connected ? "" : " · Offline"}`;
+    return option;
+  }));
+  if (nodes.some((node) => node.id === previous)) elements.dataNode.value = previous;
+  return true;
+}
+
+async function loadData() {
+  const node = latestState?.nodes?.find((candidate) => candidate.id === elements.dataNode.value);
+  const request = ++dataRequest;
+  clearTimeout(messageTimers.get(elements.dataMessage));
+  elements.dataRows.replaceChildren();
+  elements.emptySnapshots.hidden = true;
+  elements.dataRefresh.disabled = true;
+  elements.dataMessage.textContent = "Loading saved snapshots…";
+  elements.dataMessage.classList.remove("error");
+  try {
+    if (!node) throw new Error("Choose a node to see its snapshots.");
+    if (!node.connected) throw new Error(`${node.name} is offline.`);
+    const { snapshots } = await api(`${snapshotEndpoint(node.id)}?detail=1`);
+    if (request !== dataRequest) return;
+    elements.dataMessage.textContent = "";
+    elements.emptySnapshots.hidden = snapshots.length > 0;
+    elements.dataRows.replaceChildren(...snapshots.map((snapshot) => {
+      const row = document.createElement("tr");
+      row.insertCell().textContent = formatUtc(snapshot.initializationTime);
+      row.insertCell().textContent = formatBytes(snapshot.bytes);
+      const action = row.insertCell();
+      const remove = document.createElement("button");
+      remove.className = "quiet-button snapshot-delete";
+      remove.type = "button";
+      remove.disabled = snapshot.inUse;
+      remove.textContent = snapshot.inUse ? "In use" : "Delete";
+      remove.setAttribute("aria-label", `${remove.textContent} snapshot from ${formatUtc(snapshot.initializationTime)}`);
+      remove.addEventListener("click", () => deleteSavedSnapshot(node, snapshot, remove));
+      action.append(remove);
+      return row;
+    }));
+  } catch (error) {
+    if (request !== dataRequest) return;
+    elements.dataMessage.classList.add("error");
+    elements.dataMessage.textContent = error.message;
+  } finally {
+    if (request === dataRequest) elements.dataRefresh.disabled = false;
+  }
+}
+
+async function deleteSavedSnapshot(node, snapshot, button) {
+  const label = formatUtc(snapshot.initializationTime);
+  if (!window.confirm(`Delete the ${label} snapshot from ${node.name}?`)) return;
+  button.disabled = true;
+  try {
+    await api(`${snapshotEndpoint(node.id)}/${encodeURIComponent(snapshot.id)}`, { method: "DELETE", body: "{}" });
+    if (calendarNodeId === node.id) {
+      calendarInventory = null;
+      calendarRefreshAt = 0;
+      if (elements.executionDialog.open) refreshCalendar(true);
+    }
+    if (elements.dataNode.value === node.id) {
+      await loadData();
+      if (elements.dataNode.value === node.id && !elements.dataMessage.classList.contains("error")) {
+        setMessage(elements.dataMessage, `Deleted ${label} from ${node.name}.`);
+      }
+    }
+  } catch (error) {
+    if (elements.dataNode.value === node.id) setMessage(elements.dataMessage, error.message, true);
+    button.disabled = false;
+  }
 }
 
 function renderActive(runs) {
@@ -540,10 +756,10 @@ function renderHistory(runs) {
     const values = [
       { text: run.status, className: `run-status ${run.status}` },
       { text: formatRunElapsed(run.durationMs) },
-      { text: run.mode === "inference" ? "Reused" : formatDuration(run.downloadDurationMs) },
+      { text: runInputAction(run) === "Reused" ? "Reused" : formatDuration(run.downloadDurationMs) },
       { text: formatDuration(run.inferenceDurationMs) },
       { text: run.snapshotCount == null ? "—" : run.snapshotCount.toLocaleString() },
-      { text: `${capitalize(run.trigger)} · ${run.mode === "inference" ? "Inference only" : "Full pipeline"}` },
+      { text: `${capitalize(run.trigger)} · ${runInputAction(run)}` },
       { text: formatDate(run.startedAt || run.queuedAt) },
     ];
     for (const value of values) {
@@ -562,6 +778,12 @@ function renderHistory(runs) {
   elements.historyPageNumber.textContent = `Page ${historyPage + 1} of ${pageCount}`;
   elements.historyPrevious.disabled = historyPage === 0;
   elements.historyNext.disabled = historyPage >= pageCount - 1;
+}
+
+function runInputAction(run) {
+  if (run.inputAction === "reuse" || run.mode === "inference") return "Reused";
+  if (run.baseDataPath) return "Downloaded";
+  return run.status === "queued" ? "Pending" : "Download";
 }
 
 async function saveRunName(run, input) {
@@ -599,7 +821,9 @@ function showRun(run) {
     ["Compute used", computeLabel(run.computeConfig || run.computeDevice)],
     ["Start date & time", formatDate(run.startedAt)],
     ["Total time", formatRunElapsed(run.durationMs)],
-    ["Download & preparation", run.mode === "inference" ? "Reused" : "Not reused"],
+    ["Date selected", run.requestedDate ? UTC_DAY_FORMAT.format(new Date(`${run.requestedDate}T00:00:00Z`)) : "—"],
+    ["Snapshot used", run.baseDataPath ? formatUtc(run.initializationTime) : "—"],
+    ["Download & preparation", runInputAction(run)],
     ["Inference time", formatDuration(run.inferenceDurationMs)],
     ["Publish time", formatDuration(run.publishDurationMs)],
     ["Snapshot count", run.snapshotCount == null ? "—" : run.snapshotCount.toLocaleString()],
@@ -934,62 +1158,31 @@ function showStartedRun({ run, serverTime }) {
   render(latestState);
 }
 
-async function startRun() {
-  const mode = elements.runMode.value;
-  const launchedNodeId = elements.executionNode.value;
-  if (submittingExecution) return;
+async function submitExecution(queueOnly = false) {
+  if (submittingExecution || elements.runNow.disabled) return;
+  const nodeId = elements.executionNode.value;
   submittingExecution = true;
   updateRunAvailability();
-  const label = mode === "inference" ? "inference" : "full pipeline";
-  setMessage(elements.runMessage, `Starting ${label} on ${computeLabel(elements.computeDevice.value)}…`);
+  setMessage(elements.runMessage, queueOnly ? "Adding execution to the queue…" : "Starting execution…");
   try {
     const result = await api("/api/admin/runs", {
       method: "POST",
       body: JSON.stringify({
-        nodeId: elements.executionNode.value,
+        queueOnly,
+        nodeId,
+        requestedDate: selectedDate,
         steps: Number(elements.forecastSteps.value),
-        mode,
         computeConfig: elements.computeDevice.value,
         name: elements.runName.value,
       }),
     });
     elements.executionDialog.close();
-    setMessage(elements.executionStatus, `${mode === "inference" ? "Inference" : "Full pipeline"} started.`);
-    showStartedRun(result);
+    setMessage(elements.executionStatus, queueOnly
+      ? "Execution queued. Start it from the chassis or History."
+      : "Execution started.");
+    if (!queueOnly) showStartedRun(result);
     await refresh();
-    selectNextAvailableNode(launchedNodeId);
-  } catch (error) {
-    setMessage(elements.runMessage, error.message, true);
-    if (latestState) render(latestState);
-  } finally {
-    submittingExecution = false;
-    updateRunAvailability();
-  }
-}
-
-async function queueRun() {
-  const mode = elements.runMode.value;
-  const queuedNodeId = elements.executionNode.value;
-  if (submittingExecution) return;
-  submittingExecution = true;
-  updateRunAvailability();
-  setMessage(elements.runMessage, "Adding execution to the queue…");
-  try {
-    await api("/api/admin/runs", {
-      method: "POST",
-      body: JSON.stringify({
-        queueOnly: true,
-        nodeId: elements.executionNode.value,
-        steps: Number(elements.forecastSteps.value),
-        mode,
-        computeConfig: elements.computeDevice.value,
-        name: elements.runName.value,
-      }),
-    });
-    elements.executionDialog.close();
-    setMessage(elements.executionStatus, "Execution queued. Start it from the chassis or History.");
-    await refresh();
-    selectNextAvailableNode(queuedNodeId);
+    selectNextAvailableNode(nodeId);
   } catch (error) {
     setMessage(elements.runMessage, error.message, true);
     if (latestState) render(latestState);
@@ -1059,11 +1252,18 @@ async function submitRunAction(run, button, message, action, progress, success) 
   await refresh();
 }
 
-elements.runNow.addEventListener("click", startRun);
-elements.queueRun.addEventListener("click", queueRun);
+elements.runNow.addEventListener("click", () => submitExecution());
+elements.queueRun.addEventListener("click", () => submitExecution(true));
 elements.stopRun.addEventListener("click", () => {
   const run = latestState?.activeRuns?.find((candidate) => candidate.id === selectedActiveRunId);
   stopRun(run, elements.stopRun, elements.stopMessage);
+});
+
+elements.scheduleUseLatest.addEventListener("click", () => {
+  scheduleUseLatest = true;
+  renderSchedulePolicy();
+  elements.saveSchedule.focus();
+  setMessage(elements.scheduleMessage, "Save schedule to switch to the latest source date.");
 });
 
 elements.saveSchedule.addEventListener("click", async () => {
@@ -1074,7 +1274,7 @@ elements.saveSchedule.addEventListener("click", async () => {
       enabled: elements.scheduleEnabled.checked,
       nodeId: elements.executionNode.value,
       namePrefix: elements.runName.value,
-      mode: elements.runMode.value,
+      mode: scheduleUseLatest ? "full" : latestState.schedule.mode,
       computeConfig: elements.computeDevice.value,
       steps: Number(elements.forecastSteps.value),
       runsPerPeriod: Number(elements.runsPerPeriod.value),
@@ -1082,6 +1282,7 @@ elements.saveSchedule.addEventListener("click", async () => {
     };
     const result = await api("/api/admin/schedule", { method: "PUT", body: JSON.stringify(body) });
     latestState.schedule = result.schedule;
+    scheduleUseLatest = false;
     render(latestState);
     setMessage(elements.scheduleMessage, body.enabled ? "Schedule saved and active." : "Schedule disabled.");
   } catch (error) {
@@ -1098,42 +1299,46 @@ function updateScheduleLimit() {
 function updateRunAvailability() {
   if (!latestState) return;
   const node = getSelectedNode();
-  const inferenceUnavailable = elements.runMode.value === "inference" && !node?.reusableBaseData;
-  const connectedNodes = latestState.nodes.filter((candidate) => candidate.self || candidate.connected);
-  const freeNodes = connectedNodes.filter((candidate) => !candidate.active && candidate.pipelineReady);
-  elements.runNow.disabled = submittingExecution || !node || node.active || !node.pipelineReady || inferenceUnavailable;
+  const action = selectedDateAction();
+  const dateReady = action && !["pending", "outside"].includes(action.kind);
+  elements.runNow.disabled = submittingExecution || !node?.connected || node.active || !node.pipelineReady || !node.snapshotDates || !dateReady;
   elements.queueRun.disabled = elements.runNow.disabled;
-  elements.runNow.title = inferenceUnavailable
-    ? "Run the full pipeline first to download base data."
-    : node?.active && freeNodes.length
-      ? "Choose an available node to start another execution."
-      : freeNodes.length === 0
-        ? `All ${connectedNodes.length} connected nodes are running pipelines.`
-        : "Start one execution using the shared settings.";
+  elements.runNow.title = node?.active ? "This node already has an execution."
+    : !dateReady ? "Choose an available date." : "Start an execution for the selected date.";
   elements.queueRun.title = elements.runNow.disabled
     ? elements.runNow.title
     : "Reserve this node and add the execution to history without starting it.";
 }
 
+const dashboardTabs = [
+  [elements.liveTab, elements.liveView],
+  [elements.historyTab, elements.historyView],
+  [elements.dataTab, elements.dataView],
+];
+
 function selectDashboardTab(tab, focus = false) {
-  const isLive = tab === elements.liveTab;
-  for (const [button, selected] of [[elements.liveTab, isLive], [elements.historyTab, !isLive]]) {
+  for (const [button, view] of dashboardTabs) {
+    const selected = button === tab;
     button.setAttribute("aria-selected", String(selected));
     button.tabIndex = selected ? 0 : -1;
+    view.hidden = !selected;
   }
-  elements.liveView.hidden = !isLive;
-  elements.historyView.hidden = isLive;
+  if (tab === elements.dataTab) loadData();
   if (focus) tab.focus();
 }
-for (const tab of [elements.liveTab, elements.historyTab]) {
+for (const [index, [tab]] of dashboardTabs.entries()) {
   tab.addEventListener("click", () => selectDashboardTab(tab));
   tab.addEventListener("keydown", (event) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const next = event.key === "Home" ? elements.liveTab : event.key === "End" ? elements.historyTab : tab === elements.liveTab ? elements.historyTab : elements.liveTab;
-    selectDashboardTab(next, true);
+    const last = dashboardTabs.length - 1;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? last
+      : (index + (event.key === "ArrowRight" ? 1 : last)) % dashboardTabs.length;
+    selectDashboardTab(dashboardTabs[next][0], true);
   });
 }
+elements.dataNode.addEventListener("change", loadData);
+elements.dataRefresh.addEventListener("click", loadData);
 elements.historyPrevious.addEventListener("click", () => {
   if (historyPage > 0 && latestState) { historyPage--; renderHistory(latestState.runs); }
 });
@@ -1143,16 +1348,26 @@ elements.historyNext.addEventListener("click", () => {
 
 elements.newExecution.addEventListener("click", () => {
   setMessage(elements.runMessage, "");
+  const now = new Date(latestState?.serverTime || Date.now());
+  selectedDate = null;
+  calendarMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   elements.executionDialog.showModal();
+  refreshCalendar(true);
 });
+elements.datePrevious.addEventListener("click", () => changeCalendarMonth(-1));
+elements.dateNext.addEventListener("click", () => changeCalendarMonth(1));
+elements.forecastSteps.addEventListener("change", renderDatePreview);
 elements.closeExecutionDialog.addEventListener("click", () => elements.executionDialog.close());
+elements.executionDialog.addEventListener("close", () => {
+  scheduleUseLatest = false;
+  renderSchedulePolicy();
+});
 elements.executionDialog.addEventListener("click", (event) => {
   const bounds = elements.executionDialog.getBoundingClientRect();
   if (event.target === elements.executionDialog && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) {
     elements.executionDialog.close();
   }
 });
-elements.runMode.addEventListener("change", updateRunAvailability);
 elements.executionNode.addEventListener("change", () => {
   updateComputeOptions();
   if (latestState) render(latestState);

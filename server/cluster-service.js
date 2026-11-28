@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { TelemetryService } = require("./telemetry-service.js");
 const { models: NODE_MODELS, slots: CHASSIS_SLOTS, occupiedSlots } = require("../admin/chassis-layout.js");
+const { getCdsCoverage } = require("./snapshot-service.js");
 
 const NODE_CONFIGS = ["cpu_12c", "cpu_20c", "cpu_32c", "gpu_amd", "gpu_l4", "gpu_rtx_pro_4500"];
 const CONFIG_LABELS = {
@@ -235,6 +236,7 @@ class ClusterService {
       active: Boolean(activeRun || status.pipeline.active),
       activeRunId: activeRun?.id || null,
       reusableBaseData: status.pipeline.reusableBaseData,
+      snapshotDates: Boolean(status.pipeline.snapshotDates),
       forecastAvailable: fs.existsSync(path.join(this.publishRoot, "catalog.json")),
       telemetry: this.telemetry.latest,
     });
@@ -255,6 +257,7 @@ class ClusterService {
         active: Boolean(activeRun || entry.pipeline?.active),
         activeRunId: activeRun?.id || null,
         reusableBaseData: entry.pipeline?.reusableBaseData || null,
+        snapshotDates: Boolean(entry.pipeline?.snapshotDates),
         forecastAvailable: fs.existsSync(path.join(this.forecastRoot, entry.profile.id, "catalog.json")),
         telemetry: entry.telemetry || null,
       }));
@@ -354,6 +357,7 @@ class ClusterService {
     const node = this.findNode(nodeId, status);
     if (!node) throw new Error("Selected node was not found.");
     if (!node.connected) throw new Error(`${node.name} is offline.`);
+    if (options.requestedDate != null && !node.snapshotDates) throw new Error(`${node.name} needs the date picker update.`);
     if (node.active) {
       const error = new Error(`${node.name} is already running a pipeline execution.`);
       error.code = "RUN_ACTIVE";
@@ -372,6 +376,25 @@ class ClusterService {
       body: JSON.stringify({ trigger: "master", options: runOptions, queueOnly }),
     });
     return this.recordRemoteRun(nodeId, result);
+  }
+
+  async nodeSnapshots(nodeId, snapshotId, detailed) {
+    if (!this.profile) throw new Error("Configure this server before managing snapshots.");
+    if (nodeId === this.profile.id) return snapshotId === null
+      ? { snapshots: this.adminService.savedSnapshots(detailed) }
+      : this.adminService.removeSnapshot(snapshotId);
+
+    const entry = this.isMaster() && this.registry.get(nodeId);
+    if (!entry) throw new Error("Selected node was not found.");
+    if (!entry.lastSeen || Date.now() - Date.parse(entry.lastSeen) >= ONLINE_WINDOW_MS) {
+      throw new Error(`${entry.profile.name} is offline.`);
+    }
+    if (!entry.pipeline?.snapshotDates) throw new Error(`${entry.profile.name} needs the date picker update.`);
+    const suffix = snapshotId === null ? (detailed ? "?detail=1" : "") : `/${encodeURIComponent(snapshotId)}`;
+    return requestJson(`${entry.baseUrl}/api/cluster/snapshots${suffix}`, {
+      method: snapshotId === null ? "GET" : "DELETE",
+      headers: { Authorization: `Bearer ${entry.token}` },
+    });
   }
 
   async startQueuedRun(runId) {
@@ -458,7 +481,12 @@ class ClusterService {
         body: JSON.stringify({
           profile,
           baseUrl: this.publicUrl(),
-          pipeline: { ready: status.pipeline.ready, active: status.pipeline.active, reusableBaseData: status.pipeline.reusableBaseData },
+          pipeline: {
+            ready: status.pipeline.ready,
+            active: status.pipeline.active,
+            reusableBaseData: status.pipeline.reusableBaseData,
+            snapshotDates: status.pipeline.snapshotDates,
+          },
           telemetry: this.telemetry.latest,
           timing: this.localRunTiming(status.currentRun),
         }),
@@ -561,17 +589,34 @@ class ClusterService {
     await requestJson(`${this.profile.masterUrl}/api/cluster/results/${encodeURIComponent(run.id)}/complete`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.masterToken}` },
-      body: JSON.stringify({ publishedRunId: run.publishedRunId || manifest.runId }),
+      body: JSON.stringify({ publishedRunId: run.publishedRunId || manifest.runId, completedAt: run.endedAt }),
     });
   }
 
-  completeUploadedForecast(nodeId, executionId, publishedRunId) {
+  completeUploadedForecast(nodeId, executionId, publishedRunId, completedAt = new Date().toISOString()) {
     const staging = path.join(this.forecastRoot, nodeId, ".incoming", executionId);
     const manifest = readJson(path.join(staging, "manifest.json"), null);
     const runId = safeRelativeFile(publishedRunId || manifest?.runId);
-    if (!manifest || !runId || runId.includes("/")) throw new Error("Uploaded forecast manifest is invalid.");
+    if (!manifest || !runId || runId.includes("/") || runId !== manifest.runId || !Number.isFinite(Date.parse(completedAt))) {
+      throw new Error("Uploaded forecast manifest is invalid.");
+    }
+    const files = manifest.uiSurface?.files;
+    if (!Array.isArray(files) || !files.length) throw new Error("Uploaded forecast has no surface frames.");
+    for (const file of files) {
+      const relative = safeRelativeFile(file.path);
+      const stat = relative && fs.lstatSync(path.join(staging, relative), { throwIfNoEntry: false });
+      if (!stat?.isFile() || !stat.size || (file.byteLength != null && file.byteLength !== stat.size)) {
+        throw new Error("Uploaded forecast is missing a complete surface frame.");
+      }
+    }
     const nodeRoot = path.join(this.forecastRoot, nodeId);
     const runRoot = path.join(nodeRoot, "models", "google-graphcast-small", "runs", runId);
+    const latestPath = path.join(nodeRoot, "models", "google-graphcast-small", "latest", "manifest.json");
+    const latest = readJson(latestPath, null);
+    if (latest?.runId === runId || Date.parse(latest?.completedAt) > Date.parse(completedAt)) {
+      fs.rmSync(staging, { recursive: true, force: true });
+      return;
+    }
     fs.mkdirSync(path.dirname(runRoot), { recursive: true });
     if (fs.existsSync(runRoot)) fs.rmSync(runRoot, { recursive: true, force: true });
     fs.renameSync(staging, runRoot);
@@ -579,9 +624,10 @@ class ClusterService {
       schemaVersion: "2.0",
       models: [{ id: "google-graphcast-small", provider: "Google DeepMind", displayName: "Google GraphCast Small", latestManifestPath: "models/google-graphcast-small/latest/manifest.json" }],
     });
-    writeJson(path.join(nodeRoot, "models", "google-graphcast-small", "latest", "manifest.json"), {
+    writeJson(latestPath, {
       schemaVersion: manifest.schemaVersion,
       runId,
+      completedAt,
       manifestPath: `../runs/${runId}/manifest.json`,
     });
   }
@@ -608,6 +654,43 @@ class ClusterService {
     }
     if (pathname === "/api/admin/status" && request.method === "GET") {
       sendJson(response, 200, await this.status());
+      return true;
+    }
+    const adminSnapshots = /^\/api\/admin\/nodes\/([^/]+)\/snapshots(?:\/([^/]+))?$/.exec(pathname);
+    if (adminSnapshots && request.method === (adminSnapshots[2] ? "DELETE" : "GET")) {
+      try {
+        const nodeId = decodeURIComponent(adminSnapshots[1]);
+        if (adminSnapshots[2]) {
+          sameOrigin(request);
+          sendJson(response, 200, await this.nodeSnapshots(nodeId, decodeURIComponent(adminSnapshots[2]), false));
+        } else {
+          const query = new URL(request.url, "http://localhost").searchParams;
+          const [inventory, coverage] = await Promise.all([
+            this.nodeSnapshots(nodeId, null, query.get("detail") === "1"),
+            query.get("calendar") === "1" ? getCdsCoverage() : null,
+          ]);
+          sendJson(response, 200, { ...inventory, coverage });
+        }
+      } catch (error) {
+        const status = error.code === "SNAPSHOT_NOT_FOUND" ? 404 : error.code === "SNAPSHOT_IN_USE" ? 409 : 400;
+        sendJson(response, status, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+    const clusterSnapshots = /^\/api\/cluster\/snapshots(?:\/([^/]+))?$/.exec(pathname);
+    if (clusterSnapshots && request.method === (clusterSnapshots[1] ? "DELETE" : "GET")) {
+      if (!this.isSlave() || !this.authorized(request, this.masterToken)) {
+        sendJson(response, 401, { error: "Unauthorized snapshot request." });
+        return true;
+      }
+      try {
+        const query = new URL(request.url, "http://localhost").searchParams;
+        sendJson(response, 200, await this.nodeSnapshots(this.profile.id,
+          clusterSnapshots[1] ? decodeURIComponent(clusterSnapshots[1]) : null, query.get("detail") === "1"));
+      } catch (error) {
+        const status = error.code === "SNAPSHOT_NOT_FOUND" ? 404 : error.code === "SNAPSHOT_IN_USE" ? 409 : 400;
+        sendJson(response, status, { error: error.message, code: error.code });
+      }
       return true;
     }
     const telemetryRead = /^\/api\/admin\/runs\/([^/]+)\/telemetry$/.exec(pathname);
@@ -765,7 +848,7 @@ class ClusterService {
         const nodeId = [...this.registry.entries()].find(([, entry]) => this.authorized(request, entry.token))?.[0];
         if (!this.isMaster() || !nodeId) throw new Error("Unauthorized artifact upload.");
         const body = await collectJson(request);
-        this.completeUploadedForecast(nodeId, complete[1], body.publishedRunId);
+        this.completeUploadedForecast(nodeId, complete[1], body.publishedRunId, body.completedAt);
         sendJson(response, 200, { accepted: true });
       } catch (error) { sendJson(response, 400, { error: error.message }); }
       return true;

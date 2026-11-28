@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const readline = require("node:readline");
+const { isDate, snapshotForDate } = require("../shared/snapshot-dates.js");
+const { deleteSnapshotFiles, listSnapshots, preparedPath, snapshotTime } = require("./snapshot-service.js");
 
 const EVENT_PREFIX = "@@PIPELINE_EVENT@@";
 const MAX_RUNS = 100;
@@ -88,38 +90,22 @@ function scheduledRunName(namePrefix, timestamp = new Date().toISOString()) {
   return `${namePrefix} — ${timestamp.slice(0, 16).replace("T", " ")} UTC`;
 }
 
-function initializationFromDirectory(name) {
-  const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})Z$/.exec(name);
-  return match ? `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:00Z` : null;
-}
-
 function findReusableBaseData(workDir, runs = []) {
+  const snapshots = listSnapshots(workDir);
   for (const run of runs) {
-    if (run.mode !== "inference" && run.baseDataPath && run.initializationTime && fs.existsSync(run.baseDataPath)) {
+    const snapshot = snapshots.find((candidate) => candidate.initializationTime === run.initializationTime);
+    if (snapshot && run.mode !== "inference" && run.baseDataPath && path.resolve(run.baseDataPath) === preparedPath(workDir, snapshot.id)) {
       return {
-        path: path.resolve(run.baseDataPath),
+        path: preparedPath(workDir, snapshot.id),
         initializationTime: run.initializationTime,
         sourceRunId: run.id,
       };
     }
   }
-  let directories = [];
-  try {
-    directories = fs.readdirSync(workDir, { withFileTypes: true });
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-  const candidates = directories
-    .filter((entry) => entry.isDirectory() && initializationFromDirectory(entry.name))
-    .sort((left, right) => right.name.localeCompare(left.name));
-  for (const entry of candidates) {
-    const candidate = path.join(workDir, entry.name, "prepared-graphcast-small-1deg.nc");
-    if (!fs.existsSync(candidate)) continue;
-    const initializationTime = initializationFromDirectory(entry.name);
-    const sourceRun = runs.find((run) => run.initializationTime === initializationTime && run.mode !== "inference");
-    return { path: candidate, initializationTime, sourceRunId: sourceRun?.id || null };
-  }
-  return null;
+  const latest = snapshots[0];
+  if (!latest) return null;
+  const sourceRun = runs.find((run) => run.initializationTime === latest.initializationTime && run.mode !== "inference");
+  return { path: preparedPath(workDir, latest.id), initializationTime: latest.initializationTime, sourceRunId: sourceRun?.id || null };
 }
 
 function readJson(filePath, fallback) {
@@ -351,6 +337,7 @@ class AdminService {
     return {
       serverTime: new Date().toISOString(),
       pipeline: {
+        snapshotDates: true,
         ready: fs.existsSync(python),
         python,
         publishRoot: path.relative(this.projectRoot, this.publishRoot),
@@ -366,6 +353,35 @@ class AdminService {
       activeRuns,
       runs: this.state.runs,
     };
+  }
+
+  savedSnapshots(detailed = false) {
+    const active = this.state.runs.find((run) => run.id === this.activeRunId);
+    return listSnapshots(this.workDir, detailed).map((snapshot) => ({
+      ...snapshot,
+      inUse: Boolean(active && (!active.initializationTime || active.initializationTime === snapshot.initializationTime)),
+    }));
+  }
+
+  removeSnapshot(id) {
+    if (typeof id !== "string" || !snapshotTime(id)) {
+      const error = new Error("Invalid snapshot identifier.");
+      error.code = "BAD_SNAPSHOT";
+      throw error;
+    }
+    const snapshot = this.savedSnapshots().find((candidate) => candidate.id === id);
+    if (!snapshot) {
+      const error = new Error("The saved snapshot was not found.");
+      error.code = "SNAPSHOT_NOT_FOUND";
+      throw error;
+    }
+    if (snapshot.inUse) {
+      const error = new Error("The snapshot is in use by an active execution.");
+      error.code = "SNAPSHOT_IN_USE";
+      throw error;
+    }
+    deleteSnapshotFiles(this.workDir, id);
+    return { deleted: id };
   }
 
   _pythonCommand(computeDevice = "cpu") {
@@ -394,6 +410,7 @@ class AdminService {
           mode: body.mode,
           computeDevice: body.computeDevice,
           name: body.name,
+          requestedDate: body.requestedDate,
         };
         const run = body.queueOnly ? this.queueRun("manual", options) : this.startRun("manual", options);
         this._sendJson(response, 202, { run });
@@ -541,7 +558,9 @@ class AdminService {
     }
     const steps = validateForecastSteps(options.steps);
     const now = new Date().toISOString();
-    const mode = validateRunMode(options.mode);
+    const requestedDate = options.requestedDate ?? null;
+    if (requestedDate !== null && !isDate(requestedDate)) throw new Error("Choose a valid UTC date.");
+    const mode = requestedDate ? "full" : validateRunMode(options.mode);
     const reusableBaseData = mode === "inference" ? findReusableBaseData(this.workDir, this.state.runs) : null;
     if (mode === "inference" && !reusableBaseData) {
       const error = new Error("Inference-only requires base data from a previous full pipeline run.");
@@ -559,6 +578,8 @@ class AdminService {
       status: "queued",
       stage: "starting",
       steps,
+      requestedDate,
+      inputAction: null,
       queuedAt: now,
       startedAt: null,
       endedAt: null,
@@ -623,9 +644,13 @@ class AdminService {
           : "npm run pipeline:setup";
       throw new Error(`Pipeline environment is not installed. Run ${setupCommand} first.`);
     }
-    const mode = validateRunMode(run.mode);
     const steps = validateForecastSteps(run.steps);
-    const reusableBaseData = mode === "inference" ? findReusableBaseData(this.workDir, this.state.runs) : null;
+    const selected = run.requestedDate ? snapshotForDate(this.savedSnapshots(), run.requestedDate)?.snapshot : null;
+    const mode = run.requestedDate ? (selected ? "inference" : "full") : validateRunMode(run.mode);
+    const reusableBaseData = selected ? {
+      path: preparedPath(this.workDir, selected.id),
+      initializationTime: selected.initializationTime,
+    } : mode === "inference" ? findReusableBaseData(this.workDir, this.state.runs) : null;
     if (mode === "inference" && !reusableBaseData) {
       const error = new Error("Inference-only requires base data from a previous full pipeline run.");
       error.code = "NO_BASE_DATA";
@@ -634,6 +659,10 @@ class AdminService {
     const monotonicStart = performance.now();
     const startedAt = new Date().toISOString();
     run.startedAt = startedAt;
+    run.mode = mode;
+    run.initializationTime = reusableBaseData?.initializationTime || (run.requestedDate ? `${run.requestedDate}T00:00:00Z` : null);
+    if (reusableBaseData) run.inputAction = "reuse";
+    else if (run.requestedDate) run.inputAction = "download";
     run.logs.push({ at: startedAt, source: "stdout", message: "Queued execution started by an administrator." });
 
     const runner = path.join(this.pipelineRoot, "scripts", "run_admin_pipeline.py");
@@ -651,6 +680,8 @@ class AdminService {
         "--base-data", reusableBaseData.path,
         "--initialization-time", reusableBaseData.initializationTime,
       );
+    } else if (run.requestedDate) {
+      args.push("--initialization-time", run.initializationTime);
     }
     const child = spawn(python, args, {
       cwd: this.pipelineRoot,
@@ -778,6 +809,7 @@ class AdminService {
       if (event.status === "skipped" && !run.skippedStages.includes(event.stage)) run.skippedStages.push(event.stage);
     } else if (event.type === "metadata") {
       if (event.initializationTime) run.initializationTime = event.initializationTime;
+      if (["reuse", "download"].includes(event.inputAction)) run.inputAction = event.inputAction;
       if (event.runId) run.publishedRunId = event.runId;
       if (event.runDir) run.runDir = event.runDir;
       if (event.baseDataPath) run.baseDataPath = event.baseDataPath;

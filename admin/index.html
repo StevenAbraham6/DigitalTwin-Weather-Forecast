@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#071210" />
   <title>Weather Twin Admin</title>
-  <link rel="stylesheet" href="/admin/admin.css?v=18" />
+  <link rel="stylesheet" href="/admin/admin.css?v=19" />
   <link rel="stylesheet" href="/admin/chassis.css?v=6" />
 </head>
 <body>
@@ -53,6 +53,7 @@
     <div class="dashboard-tabs" role="tablist" aria-label="Dashboard views">
       <button id="live-tab" class="dashboard-tab" type="button" role="tab" aria-selected="true" aria-controls="live-view">Live</button>
       <button id="history-tab" class="dashboard-tab" type="button" role="tab" aria-selected="false" aria-controls="history-view" tabindex="-1">History</button>
+      <button id="data-tab" class="dashboard-tab" type="button" role="tab" aria-selected="false" aria-controls="data-view" tabindex="-1">Data</button>
     </div>
 
     <div id="live-view" role="tabpanel" aria-labelledby="live-tab">
@@ -88,12 +89,6 @@
           <label for="run-name">Execution name
             <input id="run-name" type="text" maxlength="70" value="Forecast run" autocomplete="off" />
           </label>
-          <label for="run-mode">Run type
-            <select id="run-mode" aria-describedby="reusable-data">
-              <option value="full">Full pipeline</option>
-              <option value="inference">Inference only</option>
-            </select>
-          </label>
           <label for="compute-device">Compute
             <select id="compute-device"></select>
           </label>
@@ -107,7 +102,27 @@
             </select>
           </label>
         </div>
-        <p id="reusable-data" class="base-data-status">Checking for reusable base data…</p>
+        <section class="execution-calendar" aria-labelledby="execution-date-label">
+          <div class="date-calendar">
+            <h3 id="execution-date-label">Date</h3>
+            <div class="calendar-month-bar">
+              <button id="date-previous" class="quiet-button" type="button" aria-label="Previous month">‹</button>
+              <span id="date-month" aria-live="polite"></span>
+              <button id="date-next" class="quiet-button" type="button" aria-label="Next month">›</button>
+            </div>
+            <div class="calendar-weekdays" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+            <div id="date-days" class="calendar-days" role="group" aria-label="Choose a date" aria-describedby="date-source"></div>
+          </div>
+          <div class="calendar-context">
+            <div class="calendar-legend">
+              <span><i class="calendar-mark saved" aria-hidden="true"></i> Saved snapshot</span>
+              <span><i class="calendar-mark reuse" aria-hidden="true"></i> 10-day reuse window</span>
+              <span><i class="calendar-mark unavailable" aria-hidden="true"></i> Source unavailable</span>
+            </div>
+            <p id="date-source" class="hint" aria-live="polite"></p>
+            <div id="date-preview" class="date-preview" role="status"></div>
+          </div>
+        </section>
       </div>
 
       <div class="execution-toolbar">
@@ -146,7 +161,8 @@
         <p id="run-message" class="form-message" role="status"></p>
         <p id="schedule-message" class="form-message" role="status"></p>
       </div>
-      <p class="hint schedule-hint">The schedule uses these same execution settings and adds a timestamp to each run name.</p>
+      <p id="schedule-hint" class="hint schedule-hint"></p>
+      <button id="schedule-use-latest" class="quiet-button schedule-use-latest" type="button" hidden>Switch schedule to latest data</button>
     </dialog>
 
     <section id="active-run" class="panel active-panel" hidden>
@@ -203,7 +219,7 @@
               <th>Download</th>
               <th>Inference</th>
               <th>Snapshots</th>
-              <th>Run type</th>
+              <th>Inputs</th>
               <th>Date &amp; time</th>
             </tr>
           </thead>
@@ -219,6 +235,23 @@
           <button id="history-next" class="quiet-button" type="button">Next</button>
         </div>
       </nav>
+    </section>
+    <section id="data-view" class="panel history-panel" role="tabpanel" aria-labelledby="data-tab" hidden>
+      <div class="panel-heading data-heading">
+        <h2>Saved snapshots</h2>
+        <div class="data-controls">
+          <label for="data-node">Node <select id="data-node"></select></label>
+          <button id="refresh-data" class="quiet-button" type="button">Refresh</button>
+        </div>
+      </div>
+      <p id="data-message" class="form-message" role="status"></p>
+      <div class="table-wrap">
+        <table class="data-table" aria-label="Saved input snapshots">
+          <thead><tr><th>Snapshot (UTC)</th><th>Disk usage</th><th>Actions</th></tr></thead>
+          <tbody id="saved-snapshots"></tbody>
+        </table>
+        <div id="empty-snapshots" class="empty-state" hidden>No snapshots saved on this node.</div>
+      </div>
     </section>
     </div>
   </main>
@@ -263,6 +296,7 @@
 
   <script src="/admin/chassis-layout.js"></script>
   <script src="/admin/chassis.js?v=5"></script>
-  <script src="/admin/admin.js?v=20"></script>
+  <script src="/shared/snapshot-dates.js"></script>
+  <script src="/admin/admin.js?v=21"></script>
 </body>
 </html>

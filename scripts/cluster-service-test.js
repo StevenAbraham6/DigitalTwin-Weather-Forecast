@@ -16,6 +16,7 @@ class FakeAdminService {
   constructor() {
     this.runs = [];
     this.callbacks = {};
+    this.snapshots = [{ id: "20261110T0000Z", initializationTime: "2026-11-10T00:00:00Z", bytes: 12, inUse: false }];
   }
   setCallbacks(callbacks) { this.callbacks = callbacks; }
   runningElapsedMs(runId) {
@@ -24,11 +25,16 @@ class FakeAdminService {
   async status() {
     const localActive = this.runs.some((run) => run.id === "local" && ["queued", "running"].includes(run.status));
     return {
-      pipeline: { ready: true, active: localActive, reusableBaseData: null },
+      pipeline: { ready: true, active: localActive, reusableBaseData: null, snapshotDates: true },
       schedule: { enabled: false },
       storage: { totalBytes: 0, snapshotBytes: 0, snapshotCount: 0, runCount: 0 },
       runs: this.runs,
     };
+  }
+  savedSnapshots() { return this.snapshots; }
+  removeSnapshot(id) {
+    this.snapshots = this.snapshots.filter((snapshot) => snapshot.id !== id);
+    return { deleted: id };
   }
   startRun(trigger, options) {
     const run = { id: "local", trigger, status: "running", stage: "inference", startedAt: new Date().toISOString(), logs: [], ...options };
@@ -140,12 +146,24 @@ async function main() {
       });
       assert.equal(legacyHeartbeat.status, 200);
       assert.equal((await master.status()).nodes[1].slot, 2, "a legacy heartbeat preserves an existing assignment");
+      await assert.rejects(master.startRun("manual", { nodeId: "slave-1", requestedDate: "2026-11-21" }), /needs the date picker update/);
+      await call(master, "POST", "/api/cluster/register", {
+        profile: { ...slaveProfile, slot: 2 }, baseUrl: "http://127.0.0.1:8081", pipeline: { ready: true, snapshotDates: true },
+      });
 
       const originalFetch = global.fetch;
       let dispatched;
       try {
         global.fetch = async (url, options) => {
           dispatched = { url: String(url), options };
+          if (String(url).includes("cds.climate.copernicus.eu")) {
+            const latestDate = String(url).endsWith("pressure-levels") ? "2026-11-23" : "2026-11-22";
+            return Response.json({ extent: { temporal: { interval: [["1940-01-01T00:00:00Z", `${latestDate}T00:00:00Z`]] } } });
+          }
+          if (String(url).includes("/api/cluster/snapshots")) {
+            assert.equal(options.headers.Authorization, `Bearer ${registered.body.token}`);
+            return Response.json(options.method === "DELETE" ? { deleted: "20261110T0000Z" } : { snapshots: admin.snapshots });
+          }
           if (String(url).endsWith("/api/cluster/runs/remote-trigger/cancel")) {
             return new Response(JSON.stringify({ run: {
               id: "remote-trigger",
@@ -161,10 +179,18 @@ async function main() {
             headers: { "Content-Type": "application/json" },
           });
         };
-        const remoteRun = await master.startRun("manual", { nodeId: "slave-1", computeConfig: "gpu_amd", mode: "full", steps: 8, name: "Dispatched" });
+        const data = await call(master, "GET", "/api/admin/nodes/slave-1/snapshots?calendar=1");
+        assert.equal(data.status, 200);
+        assert.equal(data.body.coverage.end, "2026-11-22T00:00:00.000Z");
+        assert.equal(data.body.snapshots[0].id, "20261110T0000Z");
+        const removed = await call(master, "DELETE", "/api/admin/nodes/slave-1/snapshots/20261110T0000Z", {});
+        assert.equal(removed.body.deleted, "20261110T0000Z");
+        assert.equal(dispatched.url, "http://127.0.0.1:8081/api/cluster/snapshots/20261110T0000Z");
+        const remoteRun = await master.startRun("manual", { nodeId: "slave-1", computeConfig: "gpu_amd", requestedDate: "2026-11-21", steps: 8, name: "Dispatched" });
         assert.equal(remoteRun.id, "remote-trigger");
         assert.equal(dispatched.url, "http://127.0.0.1:8081/api/cluster/trigger");
         assert.equal(JSON.parse(dispatched.options.body).options.computeDevice, "gpu_amd");
+        assert.equal(JSON.parse(dispatched.options.body).options.requestedDate, "2026-11-21");
         assert.equal(dispatched.options.headers.Authorization, `Bearer ${registered.body.token}`);
         await assert.rejects(
           master.startRun("manual", { nodeId: "slave-1", computeConfig: "gpu_amd", mode: "full", steps: 8 }),
@@ -268,6 +294,11 @@ async function main() {
       try {
         slave.profile = slaveProfile;
         slave.masterToken = registered.body.token;
+        const headers = { authorization: `Bearer ${registered.body.token}` };
+        assert.equal((await call(slave, "GET", "/api/cluster/snapshots")).status, 401);
+        assert.equal((await call(slave, "GET", "/api/cluster/snapshots?detail=1", undefined, headers)).body.snapshots.length, 1);
+        assert.equal((await call(slave, "DELETE", "/api/cluster/snapshots/20261110T0000Z", undefined, headers)).status, 200);
+        assert.equal((await call(slave, "GET", "/api/cluster/snapshots", undefined, headers)).body.snapshots.length, 0);
         const unauthorizedStop = await call(slave, "POST", "/api/cluster/runs/slave-local/cancel", {}, { authorization: "Bearer wrong-token" });
         assert.equal(unauthorizedStop.status, 401);
         const authorizedStop = await call(slave, "POST", "/api/cluster/runs/slave-local/cancel", {}, { authorization: `Bearer ${registered.body.token}` });
@@ -281,9 +312,17 @@ async function main() {
       fs.mkdirSync(path.join(incoming, "data", "ui-surface"), { recursive: true });
       fs.writeFileSync(path.join(incoming, "manifest.json"), JSON.stringify({ schemaVersion: "2.0", runId: "forecast-1", uiSurface: { files: [{ path: "data/ui-surface/t+0.bin" }] } }));
       fs.writeFileSync(path.join(incoming, "data", "ui-surface", "t+0.bin"), Buffer.alloc(16));
-      master.completeUploadedForecast("slave-1", "run-1", "forecast-1");
+      master.completeUploadedForecast("slave-1", "run-1", "forecast-1", "2026-11-28T20:00:00Z");
       assert.ok(fs.existsSync(path.join(master.forecastRoot, "slave-1", "catalog.json")));
       assert.match(master.resolveForecastPath("/node-forecasts/slave-1/catalog.json"), /catalog\.json$/);
+      const delayed = path.join(master.forecastRoot, "slave-1", ".incoming", "run-2");
+      fs.mkdirSync(path.join(delayed, "data", "ui-surface"), { recursive: true });
+      fs.writeFileSync(path.join(delayed, "manifest.json"), JSON.stringify({ schemaVersion: "2.0", runId: "forecast-2", uiSurface: { files: [{ path: "data/ui-surface/t+0.bin", byteLength: 16 }] } }));
+      assert.throws(() => master.completeUploadedForecast("slave-1", "run-2", "forecast-2"), /missing a complete surface frame/);
+      fs.writeFileSync(path.join(delayed, "data", "ui-surface", "t+0.bin"), Buffer.alloc(16));
+      master.completeUploadedForecast("slave-1", "run-2", "forecast-2", "2026-11-28T19:00:00Z");
+      const latest = master.resolveForecastPath("/node-forecasts/slave-1/models/google-graphcast-small/latest/manifest.json");
+      assert.equal(JSON.parse(fs.readFileSync(latest, "utf8")).runId, "forecast-1");
     } finally {
       master.close();
     }
