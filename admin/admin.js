@@ -92,7 +92,7 @@ const elements = {
 };
 
 const stages = ["download", "preparation", "inference", "publish"];
-const { DAY_MS, REUSE_DAYS, dateAction } = window.snapshotDates;
+const { DAY_MS, REUSE_DAYS, dateAction } = window.snapshotDates || {};
 const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
 const UTC_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const UTC_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
@@ -479,6 +479,12 @@ function snapshotEndpoint(nodeId) {
 }
 
 async function refreshCalendar(force = false) {
+  if (!dateAction) {
+    elements.datePrevious.disabled = true;
+    elements.dateNext.disabled = true;
+    renderDatePreview();
+    return;
+  }
   const node = getSelectedNode();
   const nodeId = node?.id || null;
   const changed = nodeId !== calendarNodeId;
@@ -514,7 +520,8 @@ function selectedDateAction() {
 function renderDatePreview() {
   const action = selectedDateAction();
   const parts = [];
-  if (!calendarInventory) parts.push(calendarError || "Checking saved snapshots…");
+  if (!dateAction) parts.push("Could not load the calendar. Reload this page to try again.");
+  else if (!calendarInventory) parts.push(calendarError || "Checking saved snapshots…");
   else if (!action) parts.push("Choose a date to see which inputs the run will use.");
   else if (action.kind === "pending") parts.push("Data not available yet.");
   else if (action.kind === "outside") parts.push("This date is outside the source archive.");

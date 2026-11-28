@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { isDate } = require("../shared/snapshot-dates.js");
+const { isDate } = require("../admin/snapshot-dates.js");
 
 const PREPARED = "prepared-graphcast-small-1deg.nc";
 const INPUT_FILE = /^(?:pressure|surface|precipitation-hourly)(?:-extracted-\d+)?\.nc$/;

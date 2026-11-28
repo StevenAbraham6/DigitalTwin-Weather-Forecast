@@ -4,7 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { Readable } = require("node:stream");
 const { once } = require("node:events");
-const { dateAction } = require("../shared/snapshot-dates.js");
+const { dateAction } = require("../admin/snapshot-dates.js");
 const {
   defaultRunName,
   AdminService,

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const readline = require("node:readline");
-const { isDate, snapshotForDate } = require("../shared/snapshot-dates.js");
+const { isDate, snapshotForDate } = require("../admin/snapshot-dates.js");
 const { deleteSnapshotFiles, listSnapshots, preparedPath, snapshotTime } = require("./snapshot-service.js");
 
 const EVENT_PREFIX = "@@PIPELINE_EVENT@@";
