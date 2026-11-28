@@ -1,6 +1,8 @@
 const canvas = document.querySelector("#earth-canvas");
 const stage = document.querySelector(".stage");
 const label = document.querySelector("#forecast-label");
+const frameDetails = document.querySelector("#forecast-frame-details");
+const dataStatus = document.querySelector("#forecast-data-status");
 const sampleDateLabel = document.querySelector("#forecast-sample-date");
 const timeLabel = document.querySelector("#forecast-time");
 const textureStatus = document.querySelector("#texture-status");
@@ -1004,7 +1006,7 @@ function activateUnavailablePipeline(source = {}) {
   updateActiveLayerLegend();
   slider.disabled = true;
   forecastSourceLabel.textContent = source.label ?? "Real pipeline unavailable";
-  label.textContent = "--";
+  frameDetails.hidden = true;
   sampleDateLabel.textContent = "";
   timeLabel.textContent = source.message ?? "Published forecast assets could not be loaded.";
   textureStatus.textContent = source.status ?? "Real pipeline mode requires schema 2.0 Float32 UI-surface snapshots in ./forecasts/.";
@@ -1180,11 +1182,15 @@ function updateForecastReadout(index) {
   const frame = forecastFrames[index];
   slider.value = String(index);
   label.textContent = `T+${String(frame.leadHours).padStart(2, "0")}h`;
+  frameDetails.hidden = false;
+  const isActual = frame.leadHours === 0;
+  dataStatus.textContent = isActual ? "Actual data" : "Inferred data";
+  dataStatus.classList.toggle("is-inferred", !isActual);
   const initialization = isNumericPipelineSource()
     ? new Date(pipelineManifest.initializationTime)
     : forecastStart;
-  sampleDateLabel.textContent = `Sample date: ${formatUtcDate(initialization)}`;
-  timeLabel.textContent = `Current time: ${formatUtcDateTime(frame.validTime)}`;
+  sampleDateLabel.textContent = `Input sample date: ${formatUtcDate(initialization)}`;
+  timeLabel.textContent = formatUtcDateTime(frame.validTime);
   updateLighting();
   if (selectedCity) updateLocationForecast(selectedCity, frame);
   publishControlState();
