@@ -462,7 +462,7 @@ body {
   bottom: clamp(16px, 3vw, 44px);
   left: clamp(16px, 3vw, 44px);
   display: grid;
-  grid-template-columns: minmax(190px, 520px) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
   align-items: end;
   gap: 18px;
   min-width: 0;
@@ -470,6 +470,7 @@ body {
 }
 
 .forecast-readout {
+  width: min(300px, 100%);
   display: grid;
   gap: 4px;
   text-shadow: 0 2px 18px rgba(0, 0, 0, 0.75);
@@ -483,16 +484,8 @@ body {
   text-transform: uppercase;
 }
 
-.forecast-readout-heading {
-  color: rgba(247, 251, 255, 0.65);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
 #forecast-time {
-  font-size: clamp(24px, 2.8vw, 36px);
+  font-size: clamp(20px, 1.7vw, 24px);
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
@@ -501,7 +494,7 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 7px 0 5px;
+  margin: 3px 0;
 }
 
 .forecast-frame-details[hidden] {
@@ -530,14 +523,9 @@ body {
   color: #8acfff;
 }
 
-#forecast-source {
-  color: #59b8ff;
-  margin-top: 4px;
-}
-
 #forecast-sample-date {
   color: rgba(247, 251, 255, 0.78);
-  font-size: clamp(13px, 1.5vw, 18px);
+  font-size: 13px;
 }
 
 #texture-status {

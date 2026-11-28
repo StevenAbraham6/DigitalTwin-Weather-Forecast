@@ -6,7 +6,6 @@ const dataStatus = document.querySelector("#forecast-data-status");
 const sampleDateLabel = document.querySelector("#forecast-sample-date");
 const timeLabel = document.querySelector("#forecast-time");
 const textureStatus = document.querySelector("#texture-status");
-const forecastSourceLabel = document.querySelector("#forecast-source");
 const playToggle = document.querySelector("#play-toggle");
 const earthRotationToggle = document.querySelector("#earth-rotation-toggle");
 const weatherToggle = document.querySelector("#weather-toggle");
@@ -945,7 +944,6 @@ function activatePipeline({ manifest, model, manifestUrl, surface, surfaces }, s
   updateTimelineBounds();
   buildPipelineLayers(surface);
   buildLayerControls(pipelineLayerControls(surface), "pipeline");
-  forecastSourceLabel.textContent = source.label ?? "Numeric pipeline sample";
   textureStatus.textContent = source.status ?? "Google GraphCast Small sample data, not live operational weather.";
   updateFrame(0);
 }
@@ -963,7 +961,6 @@ function activateSynthetic() {
     { id: "temperature", label: "Temperature" }, { id: "rain", label: "Rain" },
     { id: "moisture", label: "Moisture" }, { id: "pressure", label: "Pressure" }, { id: "wind", label: "Wind" },
   ], "synthetic");
-  forecastSourceLabel.textContent = "Synthetic demo";
   if (requestedWeatherSource === "synthetic") textureStatus.textContent = "Synthetic demo";
   updateFrame(0);
 }
@@ -1005,7 +1002,6 @@ function activateUnavailablePipeline(source = {}) {
   layerInputs = [];
   updateActiveLayerLegend();
   slider.disabled = true;
-  forecastSourceLabel.textContent = source.label ?? "Real pipeline unavailable";
   frameDetails.hidden = true;
   sampleDateLabel.textContent = "";
   timeLabel.textContent = source.message ?? "Published forecast assets could not be loaded.";
@@ -1189,15 +1185,11 @@ function updateForecastReadout(index) {
   const initialization = isNumericPipelineSource()
     ? new Date(pipelineManifest.initializationTime)
     : forecastStart;
-  sampleDateLabel.textContent = `Input sample date: ${formatUtcDate(initialization)}`;
+  sampleDateLabel.textContent = `Input sample: ${formatUtcDateTime(initialization)}`;
   timeLabel.textContent = formatUtcDateTime(frame.validTime);
   updateLighting();
   if (selectedCity) updateLocationForecast(selectedCity, frame);
   publishControlState();
-}
-
-function formatUtcDate(date) {
-  return date.toUTCString().replace(/^[A-Z][a-z]{2},\s/, "").slice(0, 11);
 }
 
 function formatUtcDateTime(date) {
