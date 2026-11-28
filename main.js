@@ -269,6 +269,14 @@ let pipelineRefreshPromise = null;
 let activeWeatherSource = "synthetic";
 let requestedWeatherSource = localStorage.getItem("digital-twin-earth.node-source") || "";
 let nodeSourcesSignature = "";
+const layerPreferencesKey = "digital-twin-earth.layer-preferences";
+let layerPreferences = {};
+try {
+  const saved = JSON.parse(localStorage.getItem(layerPreferencesKey) || "{}");
+  if (saved && typeof saved === "object" && !Array.isArray(saved)) layerPreferences = saved;
+} catch (error) {
+  console.warn("Could not read saved layer preferences", error);
+}
 
 const stars = makeStars();
 scene.add(stars);
@@ -476,6 +484,7 @@ function setWeatherLayer(layerId, visible) {
   const input = layerInputs.find((candidate) => candidate.dataset.layer === layerId);
   if (!input) return;
   input.checked = Boolean(visible);
+  saveLayerPreferences();
   setLayerVisibility();
   publishControlState();
 }
@@ -1008,8 +1017,9 @@ function buildLayerControls(layers) {
     const input = document.createElement("input");
     input.type = "checkbox";
     input.dataset.layer = layer.id;
-    input.checked = index < 2;
+    input.checked = typeof layerPreferences[layer.id] === "boolean" ? layerPreferences[layer.id] : index < 2;
     input.addEventListener("change", () => {
+      saveLayerPreferences();
       setLayerVisibility();
       publishControlState();
     });
@@ -1017,7 +1027,17 @@ function buildLayerControls(layers) {
     layerControls.append(labelElement);
     return input;
   });
+  saveLayerPreferences();
   setLayerVisibility();
+}
+
+function saveLayerPreferences() {
+  layerInputs.forEach((input) => { layerPreferences[input.dataset.layer] = input.checked; });
+  try {
+    localStorage.setItem(layerPreferencesKey, JSON.stringify(layerPreferences));
+  } catch (error) {
+    console.warn("Could not save layer preferences", error);
+  }
 }
 
 function pipelineLayerControls(surface) {
