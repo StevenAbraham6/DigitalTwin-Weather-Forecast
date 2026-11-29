@@ -2,8 +2,6 @@
 
 Digital Twin Earth is an interactive 3D globe for exploring weather forecasts. It combines a browser-based Earth display, an iPad-friendly remote controller, and an administration dashboard for running and monitoring an experimental forecast pipeline. The pipeline uses ERA5T data and Google GraphCast Small to produce forecast snapshots that can be displayed on the globe.
 
-> The forecast pipeline is experimental. It is not an operational weather service or a source of weather warnings. GraphCast code is Apache-2.0; its published model weights are CC BY-NC-SA 4.0 (non-commercial). Review the applicable terms before using the model or its outputs.
-
 ## What you can do
 
 - Rotate and zoom the globe, search for a city, and explore temperature, precipitation, pressure, and wind layers over a forecast timeline.
