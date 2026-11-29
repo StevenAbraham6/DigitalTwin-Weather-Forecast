@@ -27,12 +27,11 @@
   }
 
   function dateAction(snapshots, date, coverage) {
-    const midnight = Date.parse(date);
-    const sourcePending = Boolean(coverage && midnight > Date.parse(coverage.end));
     const match = snapshotForDate(snapshots, date);
-    if (match) return { ...match, kind: match.age === 0 ? "saved" : "reuse", sourcePending };
+    if (match) return { ...match, kind: match.age === 0 ? "saved" : "reuse" };
     if (!coverage) return { kind: "unknown" };
-    if (sourcePending) return { kind: "pending", sourcePending };
+    const midnight = Date.parse(date);
+    if (midnight > Date.parse(coverage.end)) return { kind: "pending" };
     if (midnight - 12 * 3_600_000 < Date.parse(coverage.start)) return { kind: "outside" };
     return { kind: "download" };
   }

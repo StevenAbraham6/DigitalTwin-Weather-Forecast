@@ -92,8 +92,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .calendar-day[data-kind="reuse"] { background: color-mix(in srgb, var(--green) var(--fade), var(--panel-strong)); }
 .calendar-day[aria-pressed="true"] { outline: 2px solid var(--blue); outline-offset: -2px; }
 .calendar-day:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
-.calendar-day[data-source-pending="true"], .calendar-mark.unavailable { background-image: linear-gradient(135deg, transparent 47%, var(--slash-color, var(--muted)) 49%, var(--slash-color, var(--muted)) 51%, transparent 53%); }
-.calendar-day[data-kind="saved"] { --slash-color: var(--panel-strong); }
+.calendar-day[data-kind="pending"], .calendar-mark.unavailable { background-image: linear-gradient(135deg, transparent 47%, var(--muted) 49%, var(--muted) 51%, transparent 53%); }
 .calendar-day[data-kind="pending"], .calendar-day[data-kind="outside"] { opacity: .48; }
 .calendar-context { align-self: center; }
 .calendar-legend { display: flex; flex-wrap: wrap; gap: 8px 15px; color: var(--muted); font-size: .75rem; }

@@ -539,11 +539,10 @@ function renderDatePreview() {
 
 function renderCalendar() {
   if (!calendarMonth) return;
-  const snapshots = calendarInventory?.snapshots || [];
-  const coverage = calendarCoverage;
+  const { snapshots = [], coverage = null } = calendarInventory || {};
   elements.dateMonth.textContent = MONTH_FORMAT.format(calendarMonth);
-  elements.dateSource.textContent = coverage
-    ? `Source data through ${UTC_DAY_FORMAT.format(new Date(coverage.end))} UTC`
+  elements.dateSource.textContent = calendarCoverage
+    ? `Source data through ${UTC_DAY_FORMAT.format(new Date(calendarCoverage.end))} UTC`
     : calendarInventory ? "Couldn’t check source availability. Saved dates can still run." : "";
   const offset = calendarMonth.getUTCDay();
   const monthLength = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + 1, 0)).getUTCDate();
@@ -566,11 +565,9 @@ function renderCalendar() {
     cell.className = "calendar-day";
     cell.dataset.date = date;
     cell.dataset.kind = action.kind;
-    if (action.sourcePending) cell.dataset.sourcePending = "true";
     cell.textContent = day.getUTCDate();
     cell.disabled = !calendarInventory || ["pending", "outside"].includes(action.kind);
-    const releaseStatus = action.snapshot && action.sourcePending ? ", ERA5T not released" : "";
-    cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}${releaseStatus}`);
+    cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);
     cell.setAttribute("aria-pressed", String(date === selectedDate));
     if (action.kind === "reuse") cell.style.setProperty("--fade", `${5 + (REUSE_DAYS + 1 - action.age) * 5}%`);
     cell.addEventListener("click", () => {
