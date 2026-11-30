@@ -13,7 +13,7 @@ Google provider input + GraphCast inference -> native/forecast.nc ------+-> publ
 
 Every exported UI data product is a global equirectangular numeric grid with -180° to +180° left-to-right and +90° to -90° top-to-bottom. The manifest states dimensions, native-grid facts, units, source variable, value range, no-data policy, and whether each frame is an analysis or prediction. GraphCast output remains prediction-only in `native/forecast.nc`; the prepared T0 state remains in `native/initialization.nc`. The UI should use the shared field-major Float32 file at `data/ui-surface/t+{leadHours}.bin` for both texture generation and location readouts.
 
-The current Three.js UI can be served statically and therefore can load this directory with normal relative HTTP requests once it adds a loader. It currently creates synthetic textures and synthetic city values in the browser. The numeric `ui-surface` product is designed to replace that synthetic sampling function without asking the browser to parse NetCDF.
+The Three.js globe loads the published `ui-surface` product over HTTP. Weather overlays and location readings come from the selected node’s published forecast. When a forecast is unavailable, the base globe remains usable and its forecast timeline is empty.
 
 ## Contract
 

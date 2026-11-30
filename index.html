@@ -105,12 +105,12 @@
             </button>
           </div>
           <label class="slider-wrap" for="frame-slider">
-            <span id="timeline-start">0h</span>
+            <span id="timeline-start">--</span>
             <span class="timeline-track">
-              <input id="frame-slider" type="range" min="0" max="8" value="0" step="1" />
+              <input id="frame-slider" type="range" min="0" max="0" value="0" step="1" disabled />
               <span class="timeline-ticks" id="timeline-ticks" aria-hidden="true"></span>
             </span>
-            <span id="timeline-end">48h</span>
+            <span id="timeline-end">--</span>
           </label>
         </div>
       </section>
@@ -119,6 +119,6 @@
     <script src="./vendor/three/three.min.js"></script>
     <script src="./shared/protocol.js"></script>
     <script src="./shared/forecast-binary.js?v=20260722-float32"></script>
-    <script src="./main.js?v=20261130-globe-search"></script>
+    <script src="./main.js?v=20261130-published-forecasts"></script>
   </body>
 </html>

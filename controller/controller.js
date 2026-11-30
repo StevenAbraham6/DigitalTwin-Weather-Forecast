@@ -28,6 +28,7 @@ const earthRotation = document.querySelector("#earth-rotation-controller");
 const weatherLayers = document.querySelector("#weather-layers-controller");
 const timelineCurrent = document.querySelector("#timeline-current");
 const timelineFirst = document.querySelector("#timeline-first");
+const timelineMiddle = document.querySelector("#timeline-middle");
 const timelineLast = document.querySelector("#timeline-last");
 const timelineSlider = document.querySelector("#timeline-slider-controller");
 const timelineDate = document.querySelector("#timeline-date");
@@ -368,7 +369,7 @@ function applyState(state) {
 
   weatherVisible.querySelector(".button-label").textContent = state.weather.visible ? "Weather on" : "Weather off";
   weatherVisible.setAttribute("aria-pressed", String(state.weather.visible));
-  weatherSource.disabled = !state.weather.visible;
+  weatherSource.disabled = !state.weather.visible && state.timeline.frames.length > 0;
   dayNight.setAttribute("aria-pressed", String(state.earth.dayNight));
   dayNight.querySelector(".button-label").textContent = "Day / night";
   dayNight.setAttribute("aria-label", `Day and night ${state.earth.dayNight ? "on" : "off"}`);
@@ -400,17 +401,17 @@ function applyState(state) {
   const frames = state.timeline.frames;
   timelineSlider.max = String(Math.max(0, frames.length - 1));
   timelineSlider.value = String(state.timeline.activeFrame);
+  timelineSlider.disabled = frames.length <= 1;
   const progress = frames.length > 1 ? state.timeline.activeFrame / (frames.length - 1) : 0;
   timelineSlider.style.setProperty("--timeline-progress", `${progress * 100}%`);
   const active = frames[state.timeline.activeFrame];
-  if (active) {
-    timelineCurrent.textContent = `T+${String(active.leadHours).padStart(2, "0")}h`;
-    timelineDate.textContent = new Date(active.validTime).toLocaleString([], { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC";
-  }
-  if (frames.length) {
-    timelineFirst.textContent = `T+${frames[0].leadHours}h`;
-    timelineLast.textContent = `T+${frames.at(-1).leadHours}h`;
-  }
+  timelineCurrent.textContent = active ? `T+${String(active.leadHours).padStart(2, "0")}h` : "--";
+  timelineDate.textContent = active
+    ? new Date(active.validTime).toLocaleString([], { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC"
+    : "No forecast available";
+  timelineFirst.textContent = frames.length ? `T+${frames[0].leadHours}h` : "--";
+  timelineMiddle.textContent = frames.length > 2 ? `T+${frames[Math.floor((frames.length - 1) / 2)].leadHours}h` : "";
+  timelineLast.textContent = frames.length ? `T+${frames.at(-1).leadHours}h` : "--";
 }
 
 connect();

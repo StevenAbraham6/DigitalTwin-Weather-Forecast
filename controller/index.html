@@ -119,7 +119,7 @@
 
           <section class="panel timeline-panel-controller">
             <div class="panel-heading">
-              <div><span class="eyebrow">Forecast Snapshots</span><h2 id="timeline-current">T+00h</h2></div>
+              <div><span class="eyebrow">Forecast Snapshots</span><h2 id="timeline-current">--</h2></div>
               <button id="playback-controller" class="state-button icon-label-button is-playing" type="button" aria-pressed="true">
                 <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="icon-fill" d="M8 5.5v13l10-6.5z"/></svg>
                 <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="icon-fill" d="M7 5h4v14H7zM14 5h4v14h-4z"/></svg>
@@ -127,9 +127,9 @@
               </button>
             </div>
             <label class="timeline-control">
-              <input id="timeline-slider-controller" type="range" min="0" max="0" value="0" step="1" />
+              <input id="timeline-slider-controller" type="range" min="0" max="0" value="0" step="1" disabled />
             </label>
-            <div class="timeline-labels"><span id="timeline-first">T+00h</span><span>T+48h</span><span id="timeline-last">T+00h</span></div>
+            <div class="timeline-labels"><span id="timeline-first">--</span><span id="timeline-middle"></span><span id="timeline-last">--</span></div>
             <div id="timeline-date" class="timeline-date">Waiting for forecast state…</div>
           </section>
         </aside>
@@ -137,6 +137,6 @@
     </main>
 
     <script src="../shared/protocol.js"></script>
-    <script src="./controller.js?v=20260721-blue-marble-default"></script>
+    <script src="./controller.js?v=20261130-published-forecasts"></script>
   </body>
 </html>

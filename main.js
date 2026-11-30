@@ -50,34 +50,27 @@ const controllerConnectionStatus = document.querySelector("#controller-connectio
 const controllerProtocol = window.DigitalTwinProtocol;
 const forecastBinary = window.DigitalTwinForecastBinary;
 
-const forecastStart = new Date("2026-07-08T00:00:00Z");
-let forecastFrames = Array.from({ length: 9 }, (_, index) => ({
-  index,
-  leadHours: index * 6,
-  validTime: new Date(forecastStart.getTime() + index * 6 * 60 * 60 * 1000),
-}));
-
 // A compact built-in gazetteer keeps the MVP usable without a geocoding service.
 const cities = [
-  { name: "New York", country: "United States", lat: 40.713, lon: -74.006, timeZone: "America/New_York", temp: 20, wind: 17, rain: 2 },
-  { name: "London", country: "United Kingdom", lat: 51.507, lon: -0.128, timeZone: "Europe/London", temp: 14, wind: 20, rain: 3 },
-  { name: "San Francisco", country: "United States", lat: 37.775, lon: -122.419, timeZone: "America/Los_Angeles", temp: 17, wind: 18, rain: 0 },
-  { name: "Los Angeles", country: "United States", lat: 34.052, lon: -118.244, timeZone: "America/Los_Angeles", temp: 24, wind: 12, rain: 0 },
-  { name: "Chicago", country: "United States", lat: 41.878, lon: -87.630, timeZone: "America/Chicago", temp: 18, wind: 23, rain: 1 },
-  { name: "Miami", country: "United States", lat: 25.762, lon: -80.192, timeZone: "America/New_York", temp: 28, wind: 16, rain: 4 },
-  { name: "Mexico City", country: "Mexico", lat: 19.433, lon: -99.133, timeZone: "America/Mexico_City", temp: 21, wind: 11, rain: 6 },
-  { name: "Sao Paulo", country: "Brazil", lat: -23.551, lon: -46.633, timeZone: "America/Sao_Paulo", temp: 23, wind: 14, rain: 5 },
-  { name: "Reykjavik", country: "Iceland", lat: 64.147, lon: -21.942, timeZone: "Atlantic/Reykjavik", temp: 7, wind: 27, rain: 2 },
-  { name: "Paris", country: "France", lat: 48.857, lon: 2.352, timeZone: "Europe/Paris", temp: 16, wind: 13, rain: 1 },
-  { name: "Cairo", country: "Egypt", lat: 30.044, lon: 31.236, timeZone: "Africa/Cairo", temp: 31, wind: 15, rain: 0 },
-  { name: "Nairobi", country: "Kenya", lat: -1.292, lon: 36.822, timeZone: "Africa/Nairobi", temp: 23, wind: 13, rain: 4 },
-  { name: "Cape Town", country: "South Africa", lat: -33.925, lon: 18.424, timeZone: "Africa/Johannesburg", temp: 16, wind: 24, rain: 1 },
-  { name: "Dubai", country: "United Arab Emirates", lat: 25.205, lon: 55.271, timeZone: "Asia/Dubai", temp: 35, wind: 19, rain: 0 },
-  { name: "Mumbai", country: "India", lat: 19.076, lon: 72.878, timeZone: "Asia/Kolkata", temp: 30, wind: 21, rain: 8 },
-  { name: "Singapore", country: "Singapore", lat: 1.352, lon: 103.820, timeZone: "Asia/Singapore", temp: 29, wind: 12, rain: 11 },
-  { name: "Tokyo", country: "Japan", lat: 35.676, lon: 139.650, timeZone: "Asia/Tokyo", temp: 25, wind: 19, rain: 2 },
-  { name: "Sydney", country: "Australia", lat: -33.869, lon: 151.209, timeZone: "Australia/Sydney", temp: 18, wind: 17, rain: 1 },
-  { name: "Auckland", country: "New Zealand", lat: -36.851, lon: 174.764, timeZone: "Pacific/Auckland", temp: 16, wind: 16, rain: 3 },
+  { name: "New York", country: "United States", lat: 40.713, lon: -74.006, timeZone: "America/New_York" },
+  { name: "London", country: "United Kingdom", lat: 51.507, lon: -0.128, timeZone: "Europe/London" },
+  { name: "San Francisco", country: "United States", lat: 37.775, lon: -122.419, timeZone: "America/Los_Angeles" },
+  { name: "Los Angeles", country: "United States", lat: 34.052, lon: -118.244, timeZone: "America/Los_Angeles" },
+  { name: "Chicago", country: "United States", lat: 41.878, lon: -87.630, timeZone: "America/Chicago" },
+  { name: "Miami", country: "United States", lat: 25.762, lon: -80.192, timeZone: "America/New_York" },
+  { name: "Mexico City", country: "Mexico", lat: 19.433, lon: -99.133, timeZone: "America/Mexico_City" },
+  { name: "Sao Paulo", country: "Brazil", lat: -23.551, lon: -46.633, timeZone: "America/Sao_Paulo" },
+  { name: "Reykjavik", country: "Iceland", lat: 64.147, lon: -21.942, timeZone: "Atlantic/Reykjavik" },
+  { name: "Paris", country: "France", lat: 48.857, lon: 2.352, timeZone: "Europe/Paris" },
+  { name: "Cairo", country: "Egypt", lat: 30.044, lon: 31.236, timeZone: "Africa/Cairo" },
+  { name: "Nairobi", country: "Kenya", lat: -1.292, lon: 36.822, timeZone: "Africa/Nairobi" },
+  { name: "Cape Town", country: "South Africa", lat: -33.925, lon: 18.424, timeZone: "Africa/Johannesburg" },
+  { name: "Dubai", country: "United Arab Emirates", lat: 25.205, lon: 55.271, timeZone: "Asia/Dubai" },
+  { name: "Mumbai", country: "India", lat: 19.076, lon: 72.878, timeZone: "Asia/Kolkata" },
+  { name: "Singapore", country: "Singapore", lat: 1.352, lon: 103.820, timeZone: "Asia/Singapore" },
+  { name: "Tokyo", country: "Japan", lat: 35.676, lon: 139.650, timeZone: "Asia/Tokyo" },
+  { name: "Sydney", country: "Australia", lat: -33.869, lon: 151.209, timeZone: "Australia/Sydney" },
+  { name: "Auckland", country: "New Zealand", lat: -36.851, lon: 174.764, timeZone: "Pacific/Auckland" },
 ];
 
 const localNasaTextures = {
@@ -178,61 +171,6 @@ const cityLightLayer = makeEarthLayer(1.558, cityLightMaterial);
 root.add(cityLightLayer);
 loadNasaCityLights();
 
-// Matches a common FourCastNet-style global surface grid: 0.25 degrees.
-const modelGrid = { width: 1440, height: 721 };
-const forecastTextureLayers = ["temperature", "rain", "moisture", "pressure"];
-const syntheticFrameCache = new Map();
-const syntheticFrameRequests = new Map();
-const workerFrameRequests = new Map();
-let syntheticFrameRequestId = 0;
-let frameTransitionRequest = 0;
-let forecastWorker = createForecastWorker();
-const initialSyntheticFrame = getSyntheticFrame(0);
-const temperatureMaterial = new THREE.MeshBasicMaterial({
-  map: initialSyntheticFrame.temperature,
-  transparent: true,
-  // Temperature is the primary surface layer, so keep it vivid enough to
-  // read over the base Earth imagery and independent of day/night lighting.
-  opacity: 0.82,
-  depthWrite: false,
-});
-const temperatureLayer = makeEarthLayer(1.568, temperatureMaterial);
-temperatureLayer.renderOrder = 10;
-root.add(temperatureLayer);
-
-const rainMaterial = new THREE.MeshBasicMaterial({
-  map: initialSyntheticFrame.rain,
-  transparent: true,
-  opacity: 0.72,
-  blending: THREE.NormalBlending,
-  depthWrite: false,
-});
-const rainLayer = makeEarthLayer(1.58, rainMaterial);
-rainLayer.renderOrder = 11;
-root.add(rainLayer);
-
-const moistureMaterial = new THREE.MeshLambertMaterial({
-  map: initialSyntheticFrame.moisture,
-  transparent: true,
-  opacity: 0.26,
-  depthWrite: false,
-});
-const moistureLayer = makeEarthLayer(1.593, moistureMaterial);
-moistureLayer.renderOrder = 12;
-root.add(moistureLayer);
-
-const pressureMaterial = new THREE.MeshLambertMaterial({
-  map: initialSyntheticFrame.pressure,
-  transparent: true,
-  opacity: 0.58,
-  depthWrite: false,
-});
-const pressureLayer = makeEarthLayer(1.606, pressureMaterial);
-pressureLayer.renderOrder = 13;
-root.add(pressureLayer);
-
-const transitionLayers = makeTransitionLayers();
-
 // Windy-style flow fields read as a continuous layer because they keep a short
 // history for thousands of moving particles. Scale the count to the display,
 // while keeping a ceiling that remains comfortable for integrated GPUs.
@@ -240,18 +178,12 @@ const windParticleCount = clamp(Math.round((window.innerWidth * window.innerHeig
 const windStreamlines = makeWindStreamlines(windParticleCount, 6);
 root.add(windStreamlines.lines);
 
-const forecastLayers = {
-  temperature: temperatureLayer,
-  rain: rainLayer,
-  moisture: moistureLayer,
-  pressure: pressureLayer,
-  wind: windStreamlines.lines,
-};
 const pipelineLayers = new Map();
 const pipelineSurfaceCache = new Map();
 let pipelineManifest = null;
 let pipelineRefreshPromise = null;
-let activeWeatherSource = "synthetic";
+let forecastFrames = [];
+let activeWeatherSource = "pipeline-unavailable";
 let requestedWeatherSource = localStorage.getItem("digital-twin-earth.node-source") || "";
 let nodeSourcesSignature = "";
 const layerPreferencesKey = "digital-twin-earth.layer-preferences";
@@ -280,7 +212,6 @@ let selectedCity = null;
 let locationLookupRequest = 0;
 let targetRotation = null;
 let dayNightEnabled = true;
-let frameTransition = null;
 let suggestedCities = [];
 let citySuggestionQuery = "";
 let citySuggestionTimer = null;
@@ -782,11 +713,12 @@ async function loadPipelineForecast(source = requestedWeatherSource) {
 
 async function refreshLatestPipeline() {
   if (!requestedWeatherSource || document.hidden || pipelineRefreshPromise) return;
-  const request = loadPipelineForecast(requestedWeatherSource);
+  const source = requestedWeatherSource;
+  const request = loadPipelineForecast(source);
   pipelineRefreshPromise = request;
   try {
     const pipeline = await request;
-    if (pipeline.manifest.runId === pipelineManifest?.runId) return;
+    if (source !== requestedWeatherSource || pipeline.manifest.runId === pipelineManifest?.runId) return;
     const option = weatherSourceSelect.selectedOptions[0];
     activatePipeline(pipeline, {
       mode: "pipeline",
@@ -971,27 +903,11 @@ function activatePipeline({ manifest, model, manifestUrl, surface, surfaces }, s
     leadHours,
     validTime: new Date(new Date(manifest.initializationTime).getTime() + leadHours * 3_600_000),
   }));
+  frameTimer = 0;
   updateTimelineBounds();
   buildPipelineLayers(surface);
-  buildLayerControls(pipelineLayerControls(surface), "pipeline");
+  buildLayerControls(pipelineLayerControls(surface));
   textureStatus.textContent = source.status ?? "Google GraphCast Small sample data, not live operational weather.";
-  updateFrame(0);
-}
-
-function activateSynthetic() {
-  activeWeatherSource = "synthetic";
-  pipelineManifest = null;
-  resetWindTrailsForCurrentSource(0);
-  forecastFrames = Array.from({ length: 9 }, (_, index) => ({
-    index, leadHours: index * 6, validTime: new Date(forecastStart.getTime() + index * 6 * 3_600_000),
-  }));
-  updateTimelineBounds();
-  pipelineLayers.forEach((mesh) => { mesh.visible = false; });
-  buildLayerControls([
-    { id: "temperature", label: "Temperature" }, { id: "rain", label: "Rain" },
-    { id: "moisture", label: "Moisture" }, { id: "pressure", label: "Pressure" }, { id: "wind", label: "Wind" },
-  ], "synthetic");
-  if (requestedWeatherSource === "synthetic") textureStatus.textContent = "Synthetic demo";
   updateFrame(0);
 }
 
@@ -1000,6 +916,7 @@ function updateTimelineBounds() {
   const lastFrame = forecastFrames.at(-1);
   slider.min = "0";
   slider.max = String(Math.max(0, forecastFrames.length - 1));
+  if (!firstFrame) slider.value = "0";
   slider.disabled = forecastFrames.length <= 1;
   timelineStart.textContent = firstFrame ? `${firstFrame.leadHours}h` : "--";
   timelineEnd.textContent = lastFrame ? `${lastFrame.leadHours}h` : "--";
@@ -1025,17 +942,21 @@ function setControlState(control, isActive, description) {
 function activateUnavailablePipeline(source = {}) {
   activeWeatherSource = "pipeline-unavailable";
   pipelineManifest = null;
-  pipelineLayers.forEach((mesh) => { mesh.visible = false; });
-  Object.values(forecastLayers).forEach((layer) => { layer.visible = false; });
-  Object.values(transitionLayers).forEach((layer) => { layer.mesh.visible = false; });
+  pipelineSurfaceCache.clear();
+  forecastFrames = [];
+  activeFrame = 0;
+  weatherVisible = false;
   layerControls.replaceChildren();
   layerInputs = [];
-  updateActiveLayerLegend();
-  slider.disabled = true;
+  setLayerVisibility();
+  setControlState(weatherToggle, false, "Forecast layers off");
+  updateTimelineBounds();
   frameDetails.hidden = true;
   sampleDateLabel.textContent = "";
   timeLabel.textContent = source.message ?? "Published forecast assets could not be loaded.";
   textureStatus.textContent = source.status ?? "Real pipeline mode requires schema 2.0 Float32 UI-surface snapshots in ./forecasts/.";
+  if (selectedCity) updateLocationForecast(selectedCity);
+  publishControlState();
 }
 
 function buildLayerControls(layers) {
@@ -1079,10 +1000,6 @@ function pipelineLayerControls(surface) {
   ].filter(Boolean);
 }
 
-function isNumericPipelineSource() {
-  return activeWeatherSource === "pipeline" || activeWeatherSource === "graphcast-era5t";
-}
-
 function buildPipelineLayers(surface) {
   pipelineLayers.forEach((mesh) => {
     root.remove(mesh);
@@ -1105,12 +1022,14 @@ function buildPipelineLayers(surface) {
   });
 }
 
-function applyPipelineFrame(index) {
+function updateFrame(index) {
+  const manifest = pipelineManifest;
+  if (!manifest || !forecastFrames[index]) return;
   activeFrame = index;
   updateForecastReadout(index);
   setLayerVisibility();
-  loadPipelineSurfaceFrame(index).then((surface) => {
-    if (!isNumericPipelineSource() || activeFrame !== index) return;
+  loadPipelineSurfaceFrame(index, manifest).then((surface) => {
+    if (manifest !== pipelineManifest || activeFrame !== index) return;
     ["temperature", "rain", "pressure", "moisture"].forEach((field) => {
       const mesh = pipelineLayers.get(field);
       if (mesh && surface.fields[field]) {
@@ -1123,6 +1042,7 @@ function applyPipelineFrame(index) {
     refreshWindTrailsForFrame(index);
     if (selectedCity) updateLocationForecast(selectedCity, forecastFrames[index]);
   }).catch(() => {
+    if (manifest !== pipelineManifest || activeFrame !== index) return;
     textureStatus.textContent = activeWeatherSource === "graphcast-era5t"
       ? `Google GraphCast Small — ERA5T frame t+${forecastFrames[index].leadHours}.bin could not be loaded.`
       : "Selected pipeline frame could not load.";
@@ -1145,18 +1065,9 @@ renderer.setAnimationLoop(() => {
     zoomCamera(remoteCameraIntent.zoom, delta);
   }
 
-  if (isPlaying) {
-    if (frameTransition) {
-      frameTransition.progress = Math.min(1, frameTransition.progress + delta / 0.75);
-      updateTransitionOpacity(frameTransition.progress);
-      if (frameTransition.progress === 1) {
-        applyFrameTextures(frameTransition.index, frameTransition.syntheticFrame);
-        frameTransition = null;
-      }
-    } else if (forecastFrames.length > 1 && frameTimer > 0.35) {
-      queueFrameTransition((activeFrame + 1) % forecastFrames.length);
-      frameTimer = 0;
-    }
+  if (isPlaying && forecastFrames.length > 1 && frameTimer > 0.35) {
+    updateFrame((activeFrame + 1) % forecastFrames.length);
+    frameTimer = 0;
   }
 
   if (targetRotation) {
@@ -1184,28 +1095,6 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 
-function updateFrame(index) {
-  activeFrame = index;
-  frameTransition = null;
-  frameTransitionRequest++;
-  updateForecastReadout(index);
-  if (isNumericPipelineSource()) {
-    applyPipelineFrame(index);
-    return;
-  }
-  const cachedFrame = syntheticFrameCache.get(index);
-  if (cachedFrame) {
-    applyFrameTextures(index, cachedFrame);
-    return;
-  }
-
-  const requestId = frameTransitionRequest;
-  requestSyntheticFrame(index).then((syntheticFrame) => {
-    if (requestId !== frameTransitionRequest || activeFrame !== index || frameTransition) return;
-    applyFrameTextures(index, syntheticFrame);
-  });
-}
-
 function updateForecastReadout(index) {
   const frame = forecastFrames[index];
   slider.value = String(index);
@@ -1214,9 +1103,7 @@ function updateForecastReadout(index) {
   const isActual = frame.leadHours === 0;
   dataStatus.textContent = isActual ? "Actual data" : "Inferred data";
   dataStatus.classList.toggle("is-inferred", !isActual);
-  const initialization = isNumericPipelineSource()
-    ? new Date(pipelineManifest.initializationTime)
-    : forecastStart;
+  const initialization = new Date(pipelineManifest.initializationTime);
   sampleDateLabel.textContent = `Input sample: ${formatUtcDateTime(initialization)}`;
   timeLabel.textContent = formatUtcDateTime(frame.validTime);
   updateLighting();
@@ -1228,115 +1115,15 @@ function formatUtcDateTime(date) {
   return date.toUTCString().replace(/^[A-Z][a-z]{2},\s/, "").replace(":00 GMT", " UTC");
 }
 
-function applyFrameTextures(index, syntheticFrame = getSyntheticFrame(index)) {
-  forecastTextureLayers.forEach((layer) => {
-    const material = forecastLayers[layer].material;
-    material.map = syntheticFrame[layer];
-    material.opacity = transitionLayers[layer].baseOpacity;
-    material.needsUpdate = true;
-    transitionLayers[layer].material.opacity = 0;
-  });
-  refreshWindTrailsForFrame(index);
-  prewarmForecastFrame((index + 1) % forecastFrames.length);
-}
-
-function prewarmForecastFrame(index) {
-  if (syntheticFrameCache.has(index) || syntheticFrameRequests.has(index)) return;
-  const build = () => requestSyntheticFrame(index);
-  if (forecastWorker) {
-    build();
-    return;
-  }
-
-  if ("requestIdleCallback" in window) {
-    window.requestIdleCallback(build, { timeout: 900 });
-  } else {
-    window.setTimeout(build, 120);
-  }
-}
-
-function queueFrameTransition(index) {
-  if (isNumericPipelineSource()) {
-    activeFrame = index;
-    updateForecastReadout(index);
-    applyPipelineFrame(index);
-    return;
-  }
-  const requestId = ++frameTransitionRequest;
-  const cachedFrame = syntheticFrameCache.get(index);
-  if (cachedFrame) {
-    beginFrameTransition(index, cachedFrame);
-    return;
-  }
-
-  requestSyntheticFrame(index).then((syntheticFrame) => {
-    if (requestId !== frameTransitionRequest || !isPlaying || frameTransition) return;
-    beginFrameTransition(index, syntheticFrame);
-  });
-}
-
-function beginFrameTransition(index, syntheticFrame) {
-  forecastTextureLayers.forEach((layer) => {
-    transitionLayers[layer].material.map = syntheticFrame[layer];
-    transitionLayers[layer].material.opacity = 0;
-    transitionLayers[layer].material.needsUpdate = true;
-  });
-  activeFrame = index;
-  updateForecastReadout(index);
-  frameTransition = { index, syntheticFrame, progress: 0 };
-}
-
-function updateTransitionOpacity(progress) {
-  forecastTextureLayers.forEach((layer) => {
-    const transition = transitionLayers[layer];
-    forecastLayers[layer].material.opacity = transition.baseOpacity * (1 - progress);
-    transition.material.opacity = transition.baseOpacity * progress;
-  });
-}
-
-function makeTransitionLayers() {
-  const layers = {};
-  const definitions = [
-    ["temperature", temperatureMaterial, 1.568],
-    ["rain", rainMaterial, 1.58],
-    ["moisture", moistureMaterial, 1.593],
-    ["pressure", pressureMaterial, 1.606],
-  ];
-  definitions.forEach(([name, sourceMaterial, radius]) => {
-    const material = sourceMaterial.clone();
-    material.opacity = 0;
-    material.depthWrite = false;
-    const mesh = makeEarthLayer(radius + 0.0015, material);
-    mesh.renderOrder = 20 + Object.keys(layers).length;
-    root.add(mesh);
-    layers[name] = { mesh, material, baseOpacity: sourceMaterial.opacity };
-  });
-  return layers;
-}
-
 function setLayerVisibility() {
-  // Reset every forecast mesh first. A prior numeric-pipeline selection leaves
-  // pipeline meshes in the scene, so per-control updates alone can otherwise
-  // leave a synthetic or transition texture visible after its checkbox is off.
-  Object.values(forecastLayers).forEach((layer) => { layer.visible = false; });
+  windStreamlines.lines.visible = false;
   pipelineLayers.forEach((mesh) => { mesh.visible = false; });
-  Object.values(transitionLayers).forEach((layer) => { layer.mesh.visible = false; });
-
-  layerInputs.forEach((input) => {
-    if (input.dataset.layer === "wind") {
-      forecastLayers.wind.visible = (isNumericPipelineSource() || activeWeatherSource === "synthetic") && weatherVisible && input.checked;
-      return;
-    }
-    const pipelineLayer = pipelineLayers.get(input.dataset.layer);
-    if (pipelineLayer) {
-      pipelineLayer.visible = isNumericPipelineSource() && weatherVisible && input.checked;
-      return;
-    }
-    forecastLayers[input.dataset.layer].visible = activeWeatherSource === "synthetic" && weatherVisible && input.checked;
-    if (transitionLayers[input.dataset.layer]) {
-      transitionLayers[input.dataset.layer].mesh.visible = activeWeatherSource === "synthetic" && weatherVisible && input.checked;
-    }
-  });
+  if (pipelineManifest && weatherVisible) {
+    layerInputs.forEach((input) => {
+      const layer = input.dataset.layer === "wind" ? windStreamlines.lines : pipelineLayers.get(input.dataset.layer);
+      if (layer) layer.visible = input.checked;
+    });
+  }
   updateActiveLayerLegend();
 }
 
@@ -1416,7 +1203,7 @@ function updateLighting() {
     return;
   }
 
-  const sunPosition = solarPosition(forecastFrames[activeFrame].validTime);
+  const sunPosition = solarPosition(forecastFrames[activeFrame]?.validTime ?? new Date());
   const localSun = lonLatToVector3(sunPosition.lon, sunPosition.lat, 12);
   root.updateMatrixWorld();
   root.localToWorld(localSun);
@@ -1488,7 +1275,6 @@ async function selectGlobeLocation(event) {
     country: "Looking up location name",
     lat,
     lon,
-    ...makeSyntheticBaseline(lat, lon),
   };
 
   focusCity(city, { rotateToLocation: false });
@@ -1820,20 +1606,12 @@ async function lookupLocationTimeZone(lat, lon) {
 }
 
 function updateLocationForecast(city, frame) {
-  locationLocalTime.textContent = formatLocationLocalTime(frame.validTime, city);
-  if (isNumericPipelineSource()) {
-    const output = samplePipelineForecast(city.lon, city.lat, frame.index);
-    locationTemperature.textContent = output.temperature === null ? "Unavailable" : formatTemperaturePair(output.temperature);
-    const windSpeed = output.windU === null || output.windV === null ? null : Math.hypot(output.windU, output.windV);
-    locationWind.textContent = windSpeed === null ? "Unavailable" : formatWindSpeedPair(windSpeed * 3.6);
-    locationPrecipitation.textContent = output.rain === null ? "Unavailable" : `${output.rain.toFixed(1)} mm`;
-    return;
-  }
-  const output = sampleForecast(city.lon, city.lat, frame.index);
-  const wind = Math.hypot(output.windU, output.windV);
-  locationTemperature.textContent = formatTemperaturePair(output.temperature);
-  locationWind.textContent = formatWindSpeedPair(wind, 0);
-  locationPrecipitation.textContent = `${output.rain.toFixed(1)} mm`;
+  locationLocalTime.textContent = frame ? formatLocationLocalTime(frame.validTime, city) : "Unavailable";
+  const output = samplePipelineForecast(city.lon, city.lat, frame?.index);
+  locationTemperature.textContent = output.temperature === null ? "Unavailable" : formatTemperaturePair(output.temperature);
+  const windSpeed = output.windU === null || output.windV === null ? null : Math.hypot(output.windU, output.windV);
+  locationWind.textContent = windSpeed === null ? "Unavailable" : formatWindSpeedPair(windSpeed * 3.6);
+  locationPrecipitation.textContent = output.rain === null ? "Unavailable" : `${output.rain.toFixed(1)} mm`;
 }
 
 async function findCity(query) {
@@ -1854,7 +1632,6 @@ async function findCities(query, count = 6) {
       lat: result.latitude,
       lon: result.longitude,
       timeZone: isValidTimeZone(result.timezone) ? result.timezone : undefined,
-      ...makeSyntheticBaseline(result.latitude, result.longitude),
     }));
   } catch {
     return [];
@@ -1906,15 +1683,6 @@ function renderCitySuggestions() {
 function hideCityResults() {
   cityResults.hidden = true;
   cityInput.setAttribute("aria-expanded", "false");
-}
-
-function makeSyntheticBaseline(lat, lon) {
-  const latitudeFactor = Math.abs(lat) / 90;
-  return {
-    temp: Math.round(30 - latitudeFactor * 25 + Math.sin(THREE.MathUtils.degToRad(lon)) * 3),
-    wind: Math.round(10 + latitudeFactor * 13 + Math.abs(Math.cos(THREE.MathUtils.degToRad(lon))) * 5),
-    rain: Math.max(0, Math.round((5 - latitudeFactor * 4 + Math.sin(THREE.MathUtils.degToRad(lat + lon)) * 3) * 10) / 10),
-  };
 }
 
 function lonLatToVector3(lon, lat, radius) {
@@ -2262,322 +2030,6 @@ function landPolygons() {
   ];
 }
 
-function createForecastWorker() {
-  if (!("Worker" in window) || !("Blob" in window) || !window.URL?.createObjectURL) return null;
-
-  const workerSource = `
-    const modelGrid = ${JSON.stringify(modelGrid)};
-
-    self.onmessage = (event) => {
-      const { id, frameIndex } = event.data;
-      try {
-        const frame = makeForecastFramePixels(frameIndex);
-        self.postMessage(
-          { id, frameIndex, frame },
-          Object.values(frame).map((pixels) => pixels.buffer),
-        );
-      } catch (error) {
-        self.postMessage({
-          id,
-          frameIndex,
-          error: error?.message ?? String(error),
-        });
-      }
-    };
-
-    ${makeForecastFramePixels.toString()}
-    ${makeScalarPixels.toString()}
-    ${forecastSystems.toString()}
-    ${forecastRainClouds.toString()}
-    ${sampleForecast.toString()}
-    ${influence.toString()}
-    ${ellipticalInfluence.toString()}
-    ${precipitationClimateBias.toString()}
-    ${convectiveCell.toString()}
-    ${temperatureColor.toString()}
-    ${rainColor.toString()}
-    ${rainAlpha.toString()}
-    ${interpolateStops.toString()}
-    ${clamp.toString()}
-    ${degToRad.toString()}
-    ${wrapLon.toString()}
-  `;
-
-  try {
-    const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
-    const worker = new Worker(workerUrl);
-
-    worker.addEventListener("message", (event) => {
-      const request = workerFrameRequests.get(event.data.id);
-      if (!request) return;
-      workerFrameRequests.delete(event.data.id);
-      request.resolve(event.data);
-    });
-
-    worker.addEventListener("error", (event) => {
-      console.warn("Forecast worker error", event.message);
-      forecastWorker = null;
-      workerFrameRequests.forEach((request) => request.resolve({
-        frameIndex: request.frameIndex,
-        error: event.message || "Worker error",
-      }));
-      workerFrameRequests.clear();
-    });
-
-    return worker;
-  } catch (error) {
-    console.warn("Forecast worker could not start", error);
-    return null;
-  }
-}
-
-function getSyntheticFrame(frameIndex) {
-  const cached = syntheticFrameCache.get(frameIndex);
-  if (cached) return cached;
-
-  return cacheSyntheticFrame(frameIndex, makeForecastFrame(frameIndex));
-}
-
-function requestSyntheticFrame(frameIndex) {
-  const cached = syntheticFrameCache.get(frameIndex);
-  if (cached) return Promise.resolve(cached);
-
-  const pending = syntheticFrameRequests.get(frameIndex);
-  if (pending) return pending;
-
-  if (!forecastWorker) {
-    const promise = Promise.resolve().then(() => getSyntheticFrame(frameIndex));
-    syntheticFrameRequests.set(frameIndex, promise);
-    promise.finally(() => syntheticFrameRequests.delete(frameIndex));
-    return promise;
-  }
-
-  const requestId = ++syntheticFrameRequestId;
-  const promise = new Promise((resolve, reject) => {
-    workerFrameRequests.set(requestId, { frameIndex, resolve });
-    try {
-      forecastWorker.postMessage({ id: requestId, frameIndex });
-    } catch (error) {
-      workerFrameRequests.delete(requestId);
-      reject(error);
-    }
-  }).then((message) => {
-    if (message.error) {
-      console.warn(`Forecast worker failed for frame ${frameIndex}: ${message.error}`);
-      return getSyntheticFrame(frameIndex);
-    }
-    return cacheSyntheticFrame(frameIndex, makeForecastFrameFromPixels(message.frame));
-  }).catch((error) => {
-    console.warn(`Forecast worker unavailable for frame ${frameIndex}`, error);
-    forecastWorker = null;
-    return getSyntheticFrame(frameIndex);
-  }).finally(() => {
-    syntheticFrameRequests.delete(frameIndex);
-  });
-
-  syntheticFrameRequests.set(frameIndex, promise);
-  return promise;
-}
-
-function cacheSyntheticFrame(frameIndex, frame) {
-  const cached = syntheticFrameCache.get(frameIndex);
-  if (cached) {
-    disposeForecastFrame(frame);
-    return cached;
-  }
-
-  syntheticFrameCache.set(frameIndex, frame);
-  if (syntheticFrameCache.size > 3) {
-    const oldestIndex = syntheticFrameCache.keys().next().value;
-    const oldest = syntheticFrameCache.get(oldestIndex);
-    disposeForecastFrame(oldest);
-    syntheticFrameCache.delete(oldestIndex);
-  }
-  return frame;
-}
-
-function disposeForecastFrame(frame) {
-  Object.values(frame).forEach((texture) => texture.dispose());
-}
-
-function makeForecastFrame(frameIndex) {
-  return {
-    temperature: makeScalarTexture(frameIndex, "temperature"),
-    rain: makeScalarTexture(frameIndex, "rain"),
-    moisture: makeScalarTexture(frameIndex, "moisture"),
-    pressure: makeScalarTexture(frameIndex, "pressure"),
-  };
-}
-
-function makeScalarTexture(frameIndex, layer) {
-  return makeTextureFromPixels(makeScalarPixels(frameIndex, layer));
-}
-
-function makeForecastFrameFromPixels(framePixels) {
-  return {
-    temperature: makeTextureFromPixels(framePixels.temperature),
-    rain: makeTextureFromPixels(framePixels.rain),
-    moisture: makeTextureFromPixels(framePixels.moisture),
-    pressure: makeTextureFromPixels(framePixels.pressure),
-  };
-}
-
-function makeTextureFromPixels(pixels) {
-  const { width, height } = modelGrid;
-  const ctx = createCanvas(width, height);
-  const image = ctx.createImageData(width, height);
-  image.data.set(pixels);
-  ctx.putImageData(image, 0, 0);
-  const texture = new THREE.CanvasTexture(ctx.canvas);
-  texture.encoding = THREE.sRGBEncoding;
-  texture.anisotropy = 8;
-  return texture;
-}
-
-function makeForecastFramePixels(frameIndex) {
-  return {
-    temperature: makeScalarPixels(frameIndex, "temperature"),
-    rain: makeScalarPixels(frameIndex, "rain"),
-    moisture: makeScalarPixels(frameIndex, "moisture"),
-    pressure: makeScalarPixels(frameIndex, "pressure"),
-  };
-}
-
-function makeScalarPixels(frameIndex, layer) {
-  const { width, height } = modelGrid;
-  const data = new Uint8ClampedArray(width * height * 4);
-  const systems = forecastSystems(frameIndex);
-  const rainClouds = layer === "rain" ? forecastRainClouds(frameIndex) : [];
-
-  for (let y = 0; y < height; y++) {
-    const lat = 90 - (y / (height - 1)) * 180;
-    for (let x = 0; x < width; x++) {
-      const lon = (x / (width - 1)) * 360 - 180;
-      const output = sampleForecast(lon, lat, frameIndex, systems, rainClouds);
-      const index = (y * width + x) * 4;
-      let color;
-      let alpha;
-
-      if (layer === "temperature") {
-        color = temperatureColor(output.temperature);
-        alpha = 224;
-      } else if (layer === "rain") {
-        const intensity = clamp(output.rain / 20, 0, 1);
-        color = rainColor(intensity);
-        alpha = rainAlpha(intensity);
-      } else if (layer === "moisture") {
-        const intensity = clamp(output.moisture, 0, 1);
-        color = [190, 226, 255];
-        alpha = Math.round(Math.pow(intensity, 1.9) * 132);
-      } else {
-        const intensity = clamp((output.pressure - 970) / 75, 0, 1);
-        color = interpolateStops([[69, 126, 255], [133, 215, 231], [250, 241, 183], [255, 145, 101]], intensity);
-        alpha = 126;
-      }
-
-      data[index] = color[0];
-      data[index + 1] = color[1];
-      data[index + 2] = color[2];
-      data[index + 3] = alpha;
-    }
-  }
-
-  return data;
-}
-
-function forecastSystems(frameIndex) {
-  const phase = frameIndex * 0.28;
-  return [
-    { kind: "L", lon: wrapLon(-62 + frameIndex * 3.2), lat: 32 + Math.sin(phase) * 4.5, strength: 1 },
-    { kind: "L", lon: wrapLon(96 - frameIndex * 2.6), lat: -17 + Math.cos(phase) * 4, strength: 0.75 },
-    { kind: "H", lon: wrapLon(21 + frameIndex * 1.5), lat: 47 + Math.cos(phase * 0.7) * 3.5, strength: 0.45 },
-  ];
-}
-
-function forecastRainClouds(frameIndex) {
-  const phase = frameIndex * 0.5;
-  return [
-    { lon: wrapLon(-72 + frameIndex * 4.8), lat: 39 + Math.sin(phase) * 4, width: 34, height: 5.6, intensity: 9.5, angle: -0.34 },
-    { lon: wrapLon(-55 + frameIndex * 4.1), lat: -27 + Math.cos(phase * 0.9) * 4, width: 30, height: 6.2, intensity: 8.4, angle: 0.31 },
-    { lon: wrapLon(20 + frameIndex * 5.7), lat: -44 + Math.sin(phase * 0.7) * 3, width: 42, height: 5.2, intensity: 7.2, angle: -0.14 },
-    { lon: wrapLon(78 + frameIndex * 2.8), lat: 17 + Math.cos(phase * 0.8) * 4, width: 17, height: 11, intensity: 14.8, angle: 0.12 },
-    { lon: wrapLon(126 + frameIndex * 3.7), lat: 8 + Math.sin(phase * 1.3) * 5, width: 15, height: 10, intensity: 16.5, angle: -0.28 },
-    { lon: wrapLon(-61 + frameIndex * 2.1), lat: -7 + Math.sin(phase * 0.6) * 4, width: 14, height: 9, intensity: 11.5, angle: 0.2 },
-    { lon: wrapLon(102 + frameIndex * 1.9), lat: -3 + Math.cos(phase * 1.1) * 5, width: 13, height: 9, intensity: 12.8, angle: -0.18 },
-  ];
-}
-
-function sampleForecast(
-  lon,
-  lat,
-  frameIndex,
-  systems = forecastSystems(frameIndex),
-  rainClouds = forecastRainClouds(frameIndex),
-) {
-  const phase = frameIndex * 0.28;
-  const lowNorthSystem = systems[0];
-  const lowTropicalSystem = systems[1];
-  const highSystem = systems[2];
-  const lowNorth = influence(lon, lat, lowNorthSystem.lon, lowNorthSystem.lat, 26);
-  const lowTropical = influence(lon, lat, lowTropicalSystem.lon, lowTropicalSystem.lat, 32);
-  const high = influence(lon, lat, highSystem.lon, highSystem.lat, 36);
-  const latRadians = degToRad(lat);
-  const lonRadians = degToRad(lon);
-  const jetNorth = Math.exp(-Math.pow((lat - (42 + Math.sin(lonRadians * 2.1 + phase) * 7)) / 10, 2));
-  const jetSouth = Math.exp(-Math.pow((lat + (41 + Math.cos(lonRadians * 1.8 - phase) * 8)) / 11, 2));
-  const climate = precipitationClimateBias(lon, lat);
-  const tropicalWaveLat = 3.5 + Math.sin(lonRadians * 1.25 + phase * 0.9) * 5.5;
-  const tropicalBelt = Math.exp(-Math.pow((lat - tropicalWaveLat) / 8.5, 2));
-  const cellular = convectiveCell(lon, lat, phase);
-  const rainTexture = 0.58 + 0.42 * cellular;
-  const movingRain = rainClouds.reduce((total, cloud) => {
-    const core = ellipticalInfluence(lon, lat, cloud);
-    const shield = ellipticalInfluence(lon, lat, {
-      ...cloud,
-      width: cloud.width * 1.8,
-      height: cloud.height * 1.75,
-    });
-    return total + (core * rainTexture + shield * 0.16) * cloud.intensity;
-  }, 0);
-  const frontalLift = (jetNorth * (0.72 + lowNorth * 1.15) + jetSouth * 0.78)
-    * (0.45 + convectiveCell(lon + 8, lat - 3, phase + 0.7) * 0.55);
-  const tropicalConvection = tropicalBelt * (0.8 + climate.wet * 0.55) * (0.5 + cellular * 1.15);
-  const drySuppression = climate.dry * (7.5 + high * 5.5);
-  const moisture = clamp(
-    0.16 + climate.wet * 0.34 + tropicalBelt * 0.32 + lowNorth * 0.48 + lowTropical * 0.62
-      + jetNorth * 0.18 + jetSouth * 0.16 - high * 0.28 - climate.dry * 0.42
-      + (Math.sin(lonRadians * 4 - latRadians * 2 + phase) + 1) * 0.055,
-    0,
-    1,
-  );
-  const rain = clamp(
-    movingRain + frontalLift * 4.8 + tropicalConvection * 7.2 + climate.orographic * moisture * 5.4
-      + lowNorth * 3.8 + lowTropical * 4.2 + (moisture - 0.52) * 7.2 - drySuppression,
-    0,
-    32,
-  );
-  const temperature = 29 - Math.abs(lat) * 0.36 + Math.sin(lonRadians * 1.3 + phase) * 4
-    - lowNorth * 4 - lowTropical * 2.5 + Math.sin(latRadians * 3 - phase) * 1.6;
-  const pressure = 1018 + Math.sin(lonRadians * 1.5 - phase) * 5 + Math.cos(latRadians * 2.5) * 3
-    - lowNorth * 34 - lowTropical * 25 + high * 17;
-  let windU = (jetNorth - jetSouth) * 38 + Math.cos(latRadians * 3 + phase) * 6;
-  let windV = Math.sin(lonRadians * 2 - phase) * 5;
-
-  const northDx = wrapLon(lon - lowNorthSystem.lon);
-  const northDy = lat - lowNorthSystem.lat;
-  const northDistance = Math.max(8, Math.hypot(northDx, northDy));
-  windU += (-northDy / northDistance) * lowNorth * 28;
-  windV += (northDx / northDistance) * lowNorth * 28;
-
-  const tropicalDx = wrapLon(lon - lowTropicalSystem.lon);
-  const tropicalDy = lat - lowTropicalSystem.lat;
-  const tropicalDistance = Math.max(8, Math.hypot(tropicalDx, tropicalDy));
-  windU += (-tropicalDy / tropicalDistance) * lowTropical * 28;
-  windV += (tropicalDx / tropicalDistance) * lowTropical * 28;
-
-  return { temperature, rain, moisture, pressure, windU, windV };
-}
-
 function makeWindStreamlines(count, trailSegmentCount = 6) {
   const seeds = [];
   const pointsPerTrail = trailSegmentCount + 1;
@@ -2596,10 +2048,7 @@ function makeWindStreamlines(count, trailSegmentCount = 6) {
     };
     resetWindParticle(seed, index, count, trailLons, trailLats, pointsPerTrail);
     seed.age = ((index * 0.071) % seed.maxAge);
-    traceWindTrail(index, seed, 0, trailLons, trailLats, pointsPerTrail, sampleForecast);
-    const wind = sampleForecast(seed.lon, seed.lat, 0);
     seeds.push(seed);
-    writeWindTrail(index, seed, wind, positions, colors, trailLons, trailLats, trailSegmentCount, pointsPerTrail);
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -2620,6 +2069,7 @@ function makeWindStreamlines(count, trailSegmentCount = 6) {
     }),
   );
   lines.renderOrder = 30;
+  lines.visible = false;
   return {
     lines,
     seeds,
@@ -2658,7 +2108,7 @@ function advectWindStreamlines(delta) {
         windStreamlines.pointsPerTrail,
       );
     }
-    const wind = sampleActiveWind(seed.lon, seed.lat, activeFrame);
+    const wind = samplePipelineForecast(seed.lon, seed.lat, activeFrame);
     if (wind.windU === null || wind.windV === null) continue;
 
     // u/v are eastward/northward components. Correct longitude movement for
@@ -2679,7 +2129,6 @@ function advectWindStreamlines(delta) {
         windStreamlines.trailLons,
         windStreamlines.trailLats,
         windStreamlines.pointsPerTrail,
-        sampleActiveWind,
       );
     } else {
       const trailOffset = index * windStreamlines.pointsPerTrail;
@@ -2748,9 +2197,8 @@ function refreshWindTrailsForFrame(frameIndex) {
       windStreamlines.trailLons,
       windStreamlines.trailLats,
       windStreamlines.pointsPerTrail,
-      sampleActiveWind,
     );
-    const wind = sampleActiveWind(seed.lon, seed.lat, frameIndex);
+    const wind = samplePipelineForecast(seed.lon, seed.lat, frameIndex);
     writeWindTrail(
       index,
       seed,
@@ -2767,24 +2215,18 @@ function refreshWindTrailsForFrame(frameIndex) {
   windStreamlines.lines.geometry.attributes.color.needsUpdate = true;
 }
 
-function sampleActiveWind(lon, lat, frameIndex) {
-  return isNumericPipelineSource()
-    ? samplePipelineForecast(lon, lat, frameIndex)
-    : sampleForecast(lon, lat, frameIndex);
-}
-
 function windParticleDegreesPerSecond(speed) {
   return clamp(0.025 * speed ** 1.8, 0.06, 4.2);
 }
 
-function traceWindTrail(index, seed, frameIndex, trailLons, trailLats, pointsPerTrail, sampleWind) {
+function traceWindTrail(index, seed, frameIndex, trailLons, trailLats, pointsPerTrail) {
   const trailOffset = index * pointsPerTrail;
   let lon = seed.lon;
   let lat = seed.lat;
   trailLons[trailOffset] = lon;
   trailLats[trailOffset] = lat;
   for (let point = 1; point < pointsPerTrail; point++) {
-    const wind = sampleWind(lon, lat, frameIndex);
+    const wind = samplePipelineForecast(lon, lat, frameIndex);
     if (wind.windU === null || wind.windV === null) {
       trailLons[trailOffset + point] = lon;
       trailLats[trailOffset + point] = lat;
@@ -2846,72 +2288,12 @@ function windColor(speed) {
   ).map((channel) => channel / 255);
 }
 
-function influence(lon, lat, centerLon, centerLat, radius) {
-  const dx = wrapLon(lon - centerLon);
-  const dy = lat - centerLat;
-  return Math.exp(-(dx * dx + dy * dy) / (radius * radius));
-}
-
-function ellipticalInfluence(lon, lat, cloud) {
-  const dx = wrapLon(lon - cloud.lon);
-  const dy = lat - cloud.lat;
-  const cosine = Math.cos(cloud.angle);
-  const sine = Math.sin(cloud.angle);
-  const rotatedX = dx * cosine + dy * sine;
-  const rotatedY = -dx * sine + dy * cosine;
-  return Math.exp(-((rotatedX / cloud.width) ** 2 + (rotatedY / cloud.height) ** 2));
-}
-
-function precipitationClimateBias(lon, lat) {
-  const amazon = ellipticalInfluence(lon, lat, { lon: -62, lat: -5, width: 34, height: 18, angle: 0.12 });
-  const maritimeContinent = ellipticalInfluence(lon, lat, { lon: 118, lat: -2, width: 30, height: 15, angle: -0.18 });
-  const westPacific = ellipticalInfluence(lon, lat, { lon: 143, lat: 12, width: 32, height: 16, angle: -0.22 });
-  const indiaMonsoon = ellipticalInfluence(lon, lat, { lon: 78, lat: 21, width: 20, height: 12, angle: 0.12 });
-  const centralAfrica = ellipticalInfluence(lon, lat, { lon: 22, lat: 0, width: 28, height: 14, angle: 0.04 });
-  const andes = ellipticalInfluence(lon, lat, { lon: -74, lat: -16, width: 5.5, height: 30, angle: -0.08 });
-  const himalaya = ellipticalInfluence(lon, lat, { lon: 86, lat: 29, width: 22, height: 5, angle: 0.08 });
-  const pacificNorthwest = ellipticalInfluence(lon, lat, { lon: -126, lat: 48, width: 12, height: 8, angle: -0.22 });
-  const sahara = ellipticalInfluence(lon, lat, { lon: 16, lat: 23, width: 43, height: 15, angle: 0.02 });
-  const arabia = ellipticalInfluence(lon, lat, { lon: 48, lat: 24, width: 23, height: 11, angle: -0.12 });
-  const australia = ellipticalInfluence(lon, lat, { lon: 134, lat: -25, width: 33, height: 17, angle: 0.06 });
-  const atacama = ellipticalInfluence(lon, lat, { lon: -70, lat: -24, width: 5, height: 13, angle: -0.04 });
-  const southwestUs = ellipticalInfluence(lon, lat, { lon: -112, lat: 34, width: 17, height: 10, angle: 0.1 });
-
-  return {
-    wet: clamp(amazon * 0.72 + maritimeContinent * 0.8 + westPacific * 0.62 + indiaMonsoon * 0.58
-      + centralAfrica * 0.52 + pacificNorthwest * 0.28, 0, 1.35),
-    dry: clamp(sahara * 0.92 + arabia * 0.74 + australia * 0.68 + atacama * 0.9 + southwestUs * 0.34, 0, 1.15),
-    orographic: clamp(andes * 0.82 + himalaya * 0.72 + pacificNorthwest * 0.45, 0, 1.15),
-  };
-}
-
-function convectiveCell(lon, lat, phase) {
-  const lonRadians = degToRad(lon);
-  const latRadians = degToRad(lat);
-  const smallCells = Math.sin(lonRadians * 17.2 + latRadians * 5.3 + phase * 2.7);
-  const mediumCells = Math.sin(lonRadians * 8.4 - latRadians * 13.1 - phase * 2.1);
-  const streaks = Math.sin((lonRadians + latRadians) * 11.6 + phase * 1.6);
-  const blended = (smallCells + mediumCells + streaks) / 3;
-  return Math.pow(clamp((blended + 0.74) / 1.74, 0, 1), 2.1);
-}
-
 function temperatureColor(value) {
   const stops = [
     [91, 26, 152], [49, 92, 255], [18, 199, 255], [62, 229, 155],
     [246, 235, 91], [255, 155, 47], [241, 59, 43], [169, 11, 78],
   ];
   return interpolateStops(stops, clamp((value + 30) / 72, 0, 1));
-}
-
-function rainColor(value) {
-  if (value < 0.12) return [9, 72, 178];
-  if (value < 0.25) return [0, 132, 229];
-  if (value < 0.4) return [0, 134, 80];
-  if (value < 0.55) return [62, 176, 41];
-  if (value < 0.7) return [235, 190, 10];
-  if (value < 0.82) return [235, 96, 10];
-  if (value < 0.92) return [210, 20, 36];
-  return [148, 20, 165];
 }
 
 function pipelineRainColor(sixHourMillimeters) {
@@ -2972,22 +2354,6 @@ function createCanvas(width, height) {
   return canvasElement.getContext("2d", { willReadFrequently: true });
 }
 
-function swirl(lon, lat, centerLon, centerLat, scale) {
-  const dx = wrapLon(lon - centerLon);
-  const dy = lat - centerLat;
-  const distance = Math.sqrt(dx * dx + dy * dy);
-  const ring = Math.exp(-Math.pow(distance / scale, 2));
-  const spiral = 0.5 + 0.5 * Math.sin(Math.atan2(dy, dx) * 4 + distance * 0.35);
-  return ring * spiral;
-}
-
 function wrapLon(value) {
   return ((value + 540) % 360) - 180;
-}
-
-function weatherColor(value) {
-  if (value < 0.34) return [30, 121, 230];
-  if (value < 0.58) return [58, 220, 160];
-  if (value < 0.78) return [220, 246, 91];
-  return [255, 120, 80];
 }
