@@ -65,6 +65,8 @@ const elements = {
   history: document.querySelector("#run-history"),
   historyMessage: document.querySelector("#history-message"),
   historyOptions: document.querySelector("#history-options"),
+  historyPinAction: document.querySelector("#set-history-pin"),
+  historyPinIcon: document.querySelector("#history-pin-icon"),
   deleteHistoryEntry: document.querySelector("#delete-history-entry"),
   historyPagination: document.querySelector("#history-pagination"),
   historyPageSummary: document.querySelector("#history-page-summary"),
@@ -727,7 +729,10 @@ function renderHistory(runs) {
   const pageCount = Math.max(1, Math.ceil(runs.length / historyPageSize));
   historyPage = Math.min(historyPage, pageCount - 1);
   const start = historyPage * historyPageSize;
-  const pageRuns = runs.slice(start, start + historyPageSize);
+  const historyTime = (run) => Date.parse(run.startedAt || run.queuedAt || run.endedAt) || 0;
+  const pageRuns = [...runs].sort((left, right) =>
+    (right.historyPin || 0) - (left.historyPin || 0) || historyTime(right) - historyTime(left))
+    .slice(start, start + historyPageSize);
   elements.history.replaceChildren(...pageRuns.map((run) => {
     const row = document.createElement("tr");
     const nameCell = document.createElement("td");
@@ -747,7 +752,11 @@ function renderHistory(runs) {
         nameInput.blur();
       }
     });
-    nameCell.append(nameInput);
+    const nameControl = document.createElement("div");
+    nameControl.className = "history-name-control";
+    if (run.historyPin) nameControl.append(elements.historyPinIcon.content.cloneNode(true));
+    nameControl.append(nameInput);
+    nameCell.append(nameControl);
     row.append(nameCell);
     const computeCell = document.createElement("td");
     computeCell.textContent = computeLabel(run.computeConfig || run.computeDevice);
@@ -782,12 +791,11 @@ function renderHistory(runs) {
     actions.append(button);
 
     const options = document.createElement("button");
-    const finished = ["complete", "failed", "canceled"].includes(run.status);
     options.className = "quiet-button history-options-button";
     options.type = "button";
     options.textContent = "⋯";
-    options.disabled = !finished || run.historyDeletionPending || pendingRunActions.has(run.id);
-    options.title = run.historyDeletionPending ? "Deletion is pending." : finished ? "Execution options" : "Finish or cancel the execution before deleting its history entry.";
+    options.disabled = run.historyDeletionPending || pendingRunActions.has(run.id);
+    options.title = run.historyDeletionPending ? "Deletion is pending." : "Execution options";
     options.setAttribute("aria-label", `Options for ${nameInput.value}`);
     options.setAttribute("aria-controls", elements.historyOptions.id);
     options.setAttribute("aria-expanded", "false");
@@ -839,6 +847,8 @@ function toggleHistoryOptions(run, button) {
   closeHistoryOptions();
   const panel = elements.historyOptions;
   const bounds = button.getBoundingClientRect();
+  elements.historyPinAction.textContent = run.historyPin ? "Unpin" : "Pin";
+  elements.deleteHistoryEntry.hidden = !["complete", "failed", "canceled"].includes(run.status);
   panel.hidden = false;
   const left = Math.max(8, Math.min(bounds.right - panel.offsetWidth, window.innerWidth - panel.offsetWidth - 8));
   const below = bounds.bottom + 6;
@@ -847,7 +857,48 @@ function toggleHistoryOptions(run, button) {
   panel.style.top = `${top}px`;
   openHistoryOptions = { run, button };
   button.setAttribute("aria-expanded", "true");
-  elements.deleteHistoryEntry.focus({ preventScroll: true });
+  elements.historyPinAction.focus({ preventScroll: true });
+}
+
+async function changeHistoryPin() {
+  if (!openHistoryOptions) return;
+  const { run, button } = openHistoryOptions;
+  closeHistoryOptions(true);
+  if (pendingRunActions.has(run.id)) return;
+  const pinned = !run.historyPin;
+  pendingRunActions.add(run.id);
+  button.disabled = true;
+  try {
+    const save = (confirmedDeletion) => api(`/api/admin/runs/${encodeURIComponent(run.id)}/pin`, {
+      method: "PUT", body: JSON.stringify({ pinned, confirmedDeletion }),
+    });
+    let result = await save();
+    while (result.unpinConfirmation) {
+      const { deletionId } = result.unpinConfirmation;
+      const deletionName = latestState.runs.find((candidate) => candidate.id === deletionId)?.name;
+      const execution = deletionName ? `“${deletionName}”` : deletionId === run.id ? "this execution" : "another older execution";
+      if (!window.confirm(`Unpinning will delete ${execution}, its logs, and its telemetry. Published forecasts and saved snapshots are kept. Are you sure you want to unpin?`)) {
+        button.disabled = false;
+        button.focus({ preventScroll: true });
+        return;
+      }
+      result = await save(deletionId);
+    }
+    if (document.activeElement === document.body || document.activeElement === button) {
+      elements.refresh.focus({ preventScroll: true });
+    }
+    latestState.runs = latestState.runs.map((candidate) =>
+      candidate.id === run.id ? { ...candidate, historyPin: result.historyPin } : candidate);
+    if (pinned) historyPage = 0;
+    if (!elements.history.contains(document.activeElement)) renderHistory(latestState.runs);
+    setMessage(elements.historyMessage, pinned ? "Execution pinned." : "Execution unpinned.");
+  } catch (error) {
+    setMessage(elements.historyMessage, error.message, true);
+  } finally {
+    pendingRunActions.delete(run.id);
+    button.disabled = false;
+  }
+  await refresh();
 }
 
 async function deleteHistoryEntry() {
@@ -857,7 +908,7 @@ async function deleteHistoryEntry() {
   if (pendingRunActions.has(run.id)) return;
   const name = run.name || `Execution ${run.id.slice(0, 8)}`;
   const node = latestState.node;
-  const remote = node.role === "master" && run.nodeId && run.nodeId !== node.id;
+  const remote = node.role === "slave" || (run.nodeId && run.nodeId !== node.id);
   const location = remote ? "the master and the node that ran it" : "this node";
   if (!window.confirm(`Delete “${name}”, its logs, and its telemetry from ${location}? Published forecasts and saved snapshots are kept.`)) return;
   pendingRunActions.add(run.id);
@@ -1447,6 +1498,7 @@ for (const [index, [tab]] of dashboardTabs.entries()) {
 elements.dataNode.addEventListener("change", loadData);
 elements.dataRefresh.addEventListener("click", loadData);
 elements.deleteHistoryEntry.addEventListener("click", deleteHistoryEntry);
+elements.historyPinAction.addEventListener("click", changeHistoryPin);
 function dismissHistoryOptionsOutside(event) {
   if (openHistoryOptions && event.target !== openHistoryOptions.button && !elements.historyOptions.contains(event.target)) {
     closeHistoryOptions();

@@ -232,12 +232,16 @@ tbody tr:not(:has(.empty-state)):hover { background: var(--accent-wash); }
   border: 0;
   border-radius: var(--control-radius);
   background: transparent;
-  color: var(--danger);
+  color: var(--text);
   font-size: .875rem;
   text-align: left;
 }
-.history-options button:is(:hover, :focus-visible) { background: var(--danger-tint); outline-offset: -2px; }
-.history-name { width: 220px; min-height: 34px !important; border-color: transparent !important; background: transparent !important; padding: 0 7px !important; font-size: .79rem !important; }
+.history-options button:is(:hover, :focus-visible) { background: var(--control-hover); outline-offset: -2px; }
+#delete-history-entry { color: var(--danger); }
+#delete-history-entry:is(:hover, :focus-visible) { background: var(--danger-tint); }
+.history-name-control { display: flex; align-items: center; width: 220px; gap: 4px; }
+.history-pin-icon { width: 18px; height: 18px; flex: none; color: var(--accent); }
+.history-name { width: 100%; min-width: 0; min-height: 34px !important; border-color: transparent !important; background: transparent !important; padding: 0 7px !important; font-size: .79rem !important; }
 .history-name:hover, .history-name:focus { border-color: var(--control-border) !important; background: var(--surface-inset) !important; }
 .run-status { display: inline-flex; gap: 7px; align-items: center; text-transform: capitalize; }
 .run-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }

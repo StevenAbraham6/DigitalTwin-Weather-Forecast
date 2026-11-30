@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=28" />
+  <link rel="stylesheet" href="/admin/admin.css?v=29" />
   <link rel="stylesheet" href="/admin/chassis.css?v=8" />
 </head>
 <body>
@@ -255,8 +255,16 @@
         <div id="empty-history" class="empty-state">No executions in History.</div>
       </div>
       <div id="history-options" class="history-options" hidden>
+        <button id="set-history-pin" type="button">Pin</button>
         <button id="delete-history-entry" type="button">Delete entry</button>
       </div>
+      <template id="history-pin-icon">
+        <svg class="history-pin-icon" viewBox="0 0 16 16" role="img" aria-label="Pinned">
+          <path d="M5 2.25h6v2.5l-1.15.85v2.25l1.9 1.55v1.1h-7.5V9.4l1.9-1.55V5.6L5 4.75zM8 10.5v3.7"
+            transform="rotate(42 8 8)"
+            fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </template>
       <nav id="history-pagination" class="history-pagination" aria-label="History pages" hidden>
         <span id="history-page-summary" aria-live="polite"></span>
         <div class="history-page-actions">
@@ -329,6 +337,6 @@
   <script src="/admin/chassis.js?v=5"></script>
   <script src="/admin/snapshot-dates.js?v=3"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
-  <script src="/admin/admin.js?v=28"></script>
+  <script src="/admin/admin.js?v=29"></script>
 </body>
 </html>

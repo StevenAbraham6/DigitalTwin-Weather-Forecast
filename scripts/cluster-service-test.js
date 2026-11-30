@@ -21,7 +21,11 @@ class FakeAdminService {
   }
   setCallbacks(callbacks) { this.callbacks = callbacks; }
   historyDeletion() { return null; }
+  historyOverflow() { return []; }
   pendingHistoryDeletions() { return []; }
+  historyPinSnapshot() { return { revision: 0, pins: {} }; }
+  missingFinishedHistory() { return []; }
+  syncHistoryPins() {}
   runningElapsedMs(runId) {
     return this.runs.some((run) => run.id === runId && run.status === "running") ? 700 : null;
   }
@@ -188,6 +192,76 @@ async function testHistoryDeletion() {
     })).status, 200);
     assert.equal(master.cluster.telemetry.has(remoteRun.id), false);
     assert.ok(!(await master.cluster.status()).runs.some(({ id }) => id === remoteRun.id));
+    for (const file of retainedPaths) assert.equal(fs.readFileSync(file, "utf8"), "retained");
+
+    const oldWorkerRun = { ...remoteRun, id: "older-worker-run", startedAt: "2026-01-01T00:00:00Z" };
+    const pinnedWorkerRun = { ...remoteRun, id: "pinned-worker-run", startedAt: "2025-12-01T00:00:00Z" };
+    slave.admin.upsertExternalRun(oldWorkerRun);
+    slave.admin.upsertExternalRun(pinnedWorkerRun);
+    await Promise.all([master, slave].map((node) =>
+      node.cluster.telemetry.writeCompressed(oldWorkerRun.id, zlib.gzipSync(JSON.stringify({ runId: oldWorkerRun.id })))));
+    for (let index = 0; index < 100; index += 1) {
+      master.admin.upsertExternalRun({
+        ...localRun, id: `retained-${index}`, startedAt: new Date(Date.UTC(2026, 1, index + 1)).toISOString(),
+      });
+    }
+
+    await slave.cluster.registerWithMaster();
+    assert.ok(master.admin.historyRun(oldWorkerRun.id), "existing worker-only runs are reconciled");
+    assert.equal(master.admin.state.historyRetentionActive, false, "existing history never starts cleanup at rollout");
+    assert.equal((await master.cluster.status()).runs.length, 103);
+    const pinPath = "/api/admin/runs/pinned-worker-run/pin";
+    const pin = await call(slave.cluster, "PUT", pinPath, { pinned: true });
+    assert.equal(pin.status, 200);
+    assert.ok(Number.isSafeInteger(pin.body.historyPin));
+    assert.equal((await master.cluster.status()).runs.find(({ id }) => id === pinnedWorkerRun.id).historyPin, pin.body.historyPin);
+    assert.equal((await slave.cluster.status()).runs.find(({ id }) => id === pinnedWorkerRun.id).historyPin, pin.body.historyPin);
+    await call(master.cluster, "PUT", pinPath, { pinned: false });
+    await slave.cluster.registerWithMaster();
+    assert.equal((await slave.cluster.status()).runs.find(({ id }) => id === pinnedWorkerRun.id).historyPin, null);
+    await call(master.cluster, "PUT", pinPath, { pinned: true });
+    await slave.cluster.registerWithMaster();
+    assert.ok((await slave.cluster.status()).runs.find(({ id }) => id === pinnedWorkerRun.id).historyPin);
+
+    const nextRun = master.admin.upsertExternalRun({
+      ...localRun, id: "first-new-finish", status: "running", startedAt: "2026-11-30T00:00:00Z",
+    });
+    master.admin._finishRun(nextRun, 0, null);
+    await master.cluster.status();
+    assert.equal(master.admin.state.historyRetentionActive, true);
+    assert.equal(master.admin.historyDeletion(oldWorkerRun.id).workerId, slaveProfile.id);
+    assert.equal(master.admin.historyDeletion("retained-0"), true);
+    assert.ok(master.admin.historyRun(pinnedWorkerRun.id), "pins survive over the limit");
+    assert.ok(master.admin.historyRun("active-run"), "queued jobs are outside the retention limit");
+    assert.ok(slave.admin.historyRun(oldWorkerRun.id), "offline worker entries remain until cleanup is delivered");
+    await slave.cluster.registerWithMaster();
+    assert.equal(master.admin.historyDeletion(oldWorkerRun.id), true);
+    assert.equal(slave.admin.historyDeletion(oldWorkerRun.id), true);
+    assert.equal(master.cluster.telemetry.has(oldWorkerRun.id), false);
+    assert.equal(slave.cluster.telemetry.has(oldWorkerRun.id), false);
+    assert.equal((await master.cluster.status()).runs.filter((run) => run.status === "complete" && !run.historyPin).length, 100);
+
+    const warning = { status: 200, body: { unpinConfirmation: { deletionId: pinnedWorkerRun.id } } };
+    assert.deepEqual(await call(slave.cluster, "PUT", pinPath, { pinned: false }), warning);
+    assert.deepEqual(await call(slave.cluster, "PUT", pinPath, { pinned: false, confirmedDeletion: "different-run" }), warning);
+    assert.ok((await master.cluster.status()).runs.find(({ id }) => id === pinnedWorkerRun.id).historyPin);
+    assert.ok((await slave.cluster.status()).runs.find(({ id }) => id === pinnedWorkerRun.id).historyPin);
+    assert.equal(master.admin.historyDeletion(pinnedWorkerRun.id), null);
+    const unpin = await call(slave.cluster, "PUT", pinPath, { pinned: false, confirmedDeletion: pinnedWorkerRun.id });
+    assert.deepEqual(unpin, { status: 200, body: { historyPin: null } });
+    assert.equal(master.admin.historyDeletion(pinnedWorkerRun.id).workerId, slaveProfile.id);
+    await slave.cluster.registerWithMaster();
+    assert.equal(master.admin.historyDeletion(pinnedWorkerRun.id), true);
+    assert.equal(slave.admin.historyDeletion(pinnedWorkerRun.id), true);
+    const recentPin = "/api/admin/runs/first-new-finish/pin";
+    assert.equal((await call(master.cluster, "PUT", recentPin, { pinned: true })).status, 200);
+    master.admin.upsertExternalRun({ ...localRun, id: "another-finish", startedAt: "2026-12-01T00:00:00Z" });
+    const displaced = await call(master.cluster, "PUT", recentPin, { pinned: false });
+    assert.deepEqual(displaced.body, { unpinConfirmation: { deletionId: "retained-1" } });
+    assert.equal(master.admin.historyDeletion("retained-1"), null);
+    assert.deepEqual((await call(master.cluster, "PUT", recentPin, { pinned: false, confirmedDeletion: "retained-1" })).body, { historyPin: null });
+    assert.equal(master.admin.historyDeletion("retained-1"), true);
+    assert.ok(master.admin.historyRun(nextRun.id));
     for (const file of retainedPaths) assert.equal(fs.readFileSync(file, "utf8"), "retained");
   } finally {
     global.fetch = originalFetch;
@@ -459,7 +533,7 @@ async function main() {
     fs.rmSync(root, { recursive: true, force: true });
   }
   await testHistoryDeletion();
-  console.log("Node profile, concurrent execution, cancellation routing, distributed history deletion, progress ingestion, compute mapping, and forecast transfer passed.");
+  console.log("Node profile, concurrent execution, cancellation routing, shared history pins and retention, progress ingestion, compute mapping, and forecast transfer passed.");
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

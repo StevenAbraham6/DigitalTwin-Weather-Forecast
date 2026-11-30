@@ -7,7 +7,7 @@ const { isDate, snapshotForDate } = require("../admin/snapshot-dates.js");
 const { deleteSnapshotFiles, listSnapshots, preparedPath, snapshotTime } = require("./snapshot-service.js");
 
 const EVENT_PREFIX = "@@PIPELINE_EVENT@@";
-const MAX_RUNS = 100;
+const HISTORY_LIMIT = 100;
 const MAX_LOG_LINES = 500;
 const PERIOD_MS = {
   day: 24 * 60 * 60 * 1000,
@@ -31,7 +31,19 @@ function defaultState() {
     },
     runs: [],
     historyDeletions: {},
+    historyPins: {},
+    historyPinRevision: 0,
+    historyPinMaster: null,
+    historyRetentionActive: false,
   };
+}
+
+function isFinishedRun(run) {
+  return ["complete", "failed", "canceled"].includes(run?.status);
+}
+
+function historyTime(run) {
+  return Date.parse(run.startedAt || run.queuedAt || run.endedAt) || 0;
 }
 
 function defaultRunName(mode, trigger, timestamp = new Date().toISOString()) {
@@ -251,6 +263,7 @@ class AdminService {
       schedule: { ...defaultState().schedule, ...loadedState.schedule },
       runs: Array.isArray(loadedState.runs) ? loadedState.runs : [],
       historyDeletions: { ...loadedState.historyDeletions },
+      historyPins: { ...loadedState.historyPins },
     };
     this.state.schedule.computeDevice = validateComputeDevice(this.state.schedule.computeDevice);
     for (const run of this.state.runs) {
@@ -293,7 +306,6 @@ class AdminService {
   }
 
   _save() {
-    this.state.runs = this.state.runs.filter((run, index) => index < MAX_RUNS || this.historyDeletion(run.id)?.workerId !== undefined);
     atomicWriteJson(this.statePath, this.state);
   }
 
@@ -319,9 +331,13 @@ class AdminService {
   upsertExternalRun(run) {
     const existingIndex = this.state.runs.findIndex((candidate) => candidate.id === run.id);
     const existing = this.state.runs[existingIndex];
-    if (this.historyDeletion(run.id) || existing?.removedFromHistory) return existing || run;
+    if (this.historyDeletion(run.id) || existing?.removedFromHistory || (isFinishedRun(existing) && !isFinishedRun(run))) {
+      return existing || run;
+    }
     const copy = JSON.parse(JSON.stringify(run));
     delete copy.removedFromHistory;
+    delete copy.historyPin;
+    delete copy.historyDeletionPending;
     if (existingIndex === -1) this.state.runs.unshift(copy);
     else this.state.runs[existingIndex] = copy;
     this._save();
@@ -358,7 +374,11 @@ class AdminService {
       activeRuns,
       runs: this.state.runs
         .filter((run) => !run.removedFromHistory)
-        .map((run) => this.historyDeletion(run.id) ? { ...run, historyDeletionPending: true } : run),
+        .map((run) => ({
+          ...run,
+          historyPin: this.state.historyPins[run.id] || null,
+          historyDeletionPending: Boolean(this.historyDeletion(run.id)),
+        })),
     };
   }
 
@@ -372,6 +392,82 @@ class AdminService {
       .map(([id]) => id);
   }
 
+  historyRun(id) {
+    return this.state.runs.find((run) => run.id === id && !run.removedFromHistory);
+  }
+
+  missingFinishedHistory(ids) {
+    const known = new Set(this.state.runs.filter((run) => isFinishedRun(run) || run.removedFromHistory).map((run) => run.id));
+    return ids.filter((id) => typeof id === "string" && !known.has(id) && !this.historyDeletion(id)).slice(0, 10);
+  }
+
+  historyPinSnapshot(workerId) {
+    const pins = Object.fromEntries(this.state.runs
+      .filter((run) => run.nodeId === workerId && this.state.historyPins[run.id])
+      .map((run) => [run.id, this.state.historyPins[run.id]]));
+    return { revision: this.state.historyPinRevision, pins };
+  }
+
+  syncHistoryPins(masterId, snapshot) {
+    if (!masterId || !Number.isSafeInteger(snapshot?.revision)) return;
+    if (this.state.historyPinMaster === masterId && this.state.historyPinRevision >= snapshot.revision) return;
+    const pins = Object.fromEntries(Object.entries(snapshot.pins || {}).filter(([id, rank]) =>
+      Number.isSafeInteger(rank) && rank > 0 && this.historyRun(id) && !this.historyDeletion(id)));
+    const next = { ...this.state, historyPinMaster: masterId, historyPinRevision: snapshot.revision, historyPins: pins };
+    atomicWriteJson(this.statePath, next);
+    this.state = next;
+  }
+
+  setHistoryPin(id, pinned, confirmedDeletion) {
+    if (typeof pinned !== "boolean") throw new Error("Choose whether to pin the execution.");
+    const run = this.historyRun(id);
+    if (!run) {
+      const error = new Error("Execution not found.");
+      error.code = "RUN_NOT_FOUND";
+      throw error;
+    }
+    if (this.historyDeletion(id)) throw new Error("Execution deletion is pending.");
+    const current = this.state.historyPins[id] || null;
+    if (Boolean(current) === pinned) return { historyPin: current };
+    const historyPinRevision = this.state.historyPinRevision + 1;
+    const historyPins = { ...this.state.historyPins };
+    if (pinned) historyPins[id] = historyPinRevision;
+    else {
+      delete historyPins[id];
+      if (this.historyLimitIsDue()) {
+        const alreadyDue = new Set(this.historyOverflowIds(this.state.historyPins));
+        const deletionId = this.historyOverflowIds(historyPins).find((candidate) => !alreadyDue.has(candidate));
+        if (deletionId && deletionId !== confirmedDeletion) return { unpinConfirmation: { deletionId } };
+      }
+    }
+    const next = { ...this.state, historyPins, historyPinRevision };
+    atomicWriteJson(this.statePath, next);
+    this.state = next;
+    return { historyPin: pinned ? historyPinRevision : null };
+  }
+
+  historyLimitIsDue() {
+    return this.state.historyRetentionActive || this.state.runs.some((run) => run.historySettled && isFinishedRun(run));
+  }
+
+  historyOverflow() {
+    if (!this.historyLimitIsDue()) return [];
+    if (!this.state.historyRetentionActive) {
+      const next = { ...this.state, historyRetentionActive: true };
+      atomicWriteJson(this.statePath, next);
+      this.state = next;
+    }
+    return this.historyOverflowIds(this.state.historyPins);
+  }
+
+  historyOverflowIds(pins) {
+    return this.state.runs
+      .filter((run) => isFinishedRun(run) && !run.removedFromHistory && !this.historyDeletion(run.id) && !pins[run.id])
+      .sort((left, right) => historyTime(right) - historyTime(left))
+      .slice(HISTORY_LIMIT)
+      .map((run) => run.id);
+  }
+
   requestHistoryDeletion(id, { masterId = null, allowMissing = false } = {}) {
     if (typeof id !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(id)) throw new Error("Invalid execution ID.");
     const existing = this.historyDeletion(id);
@@ -382,7 +478,7 @@ class AdminService {
       error.code = "RUN_NOT_FOUND";
       throw error;
     }
-    if (run && !["complete", "failed", "canceled"].includes(run.status)) {
+    if (run && !isFinishedRun(run)) {
       const error = new Error("Finish or cancel the execution before deleting its history entry.");
       error.code = "RUN_NOT_FINISHED";
       throw error;
@@ -399,9 +495,11 @@ class AdminService {
   finishHistoryDeletion(id) {
     const runs = this.state.runs.filter((run) => run.id !== id);
     const historyDeletions = { ...this.state.historyDeletions, [id]: true };
-    atomicWriteJson(this.statePath, { ...this.state, runs, historyDeletions });
-    this.state.runs = runs;
-    this.state.historyDeletions = historyDeletions;
+    const historyPins = { ...this.state.historyPins };
+    delete historyPins[id];
+    const next = { ...this.state, runs, historyDeletions, historyPins };
+    atomicWriteJson(this.statePath, next);
+    this.state = next;
   }
 
   savedSnapshots(detailed = false) {
@@ -890,7 +988,7 @@ class AdminService {
   }
 
   _finishRun(run, code, processError) {
-    if (["complete", "failed", "canceled"].includes(run.status)) return;
+    if (isFinishedRun(run)) return;
     if (this.cancelTimer) clearTimeout(this.cancelTimer);
     this.cancelTimer = null;
     const elapsedMs = this.runningElapsedMs(run.id);
@@ -913,6 +1011,7 @@ class AdminService {
         || `Pipeline exited with status ${code}.`;
     }
     if (!run.cancelRequestedAt && code === 0 && run.runDir) Object.assign(run, summarizeRunStorage(run.runDir));
+    run.historySettled = true;
     this._save();
     this._notifyRunUpdated(run, true);
   }
@@ -923,6 +1022,7 @@ module.exports = {
   defaultRunName,
   directoryStats,
   findReusableBaseData,
+  isFinishedRun,
   nextScheduledTime,
   scheduledRunName,
   validateComputeDevice,
