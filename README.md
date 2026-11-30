@@ -79,7 +79,7 @@ GPU selection is strict: a run fails if the requested backend cannot initialize 
 
 - Drag the globe to change the view, or click a point to select a location. Use the paired iPad controller to zoom and **Reset camera view** in the bottom bar to return to the default view.
 - Enter a place in **Find a city** and select a result to turn the globe toward it. The location card displays values sampled from the active forecast frame when available.
-- In **Map settings**, choose a forecast node and a **Light** or **Dark** map. Use **Layers** to toggle day/night imagery and individual forecasts. The bottom-bar layer button toggles forecast overlays together.
+- In **Map settings**, choose a forecast node and a **Light** or **Dark** map. **Day / night** is available in Light and returns to its previous setting when you switch back. Use **Layers** to toggle individual forecasts, or the bottom-bar layer button to toggle forecast overlays together.
 - Use the play/pause button and timeline slider to move through forecast snapshots; the rotation button controls automatic globe rotation.
 
 ## Pair the iPad controller

@@ -84,7 +84,7 @@ const localNasaTextures = {
 };
 const localPlanetTextures = {
   // Natural Earth 1:10m linework with subtle shading from the bundled NASA Blue Marble.
-  darkEarth: "./assets/planets/dark-earth.webp",
+  darkEarth: "./assets/planets/dark-earth.webp?v=2",
   normal: "./assets/planets/earth_normal_2048.jpg",
   specular: "./assets/planets/earth_specular_2048.jpg",
   lights: "./assets/planets/earth_lights_2048.png",
@@ -179,7 +179,7 @@ root.add(cityLightLayer);
 loadNasaCityLights();
 
 const baseMapPreferenceKey = "digital-twin-earth.base-map";
-const darkEarthDayNight = { value: 1 };
+const lightDayNightPreferenceKey = "digital-twin-earth.light-day-night";
 let darkEarthMaterialPromise;
 
 // Windy-style flow fields read as a continuous layer because they keep a short
@@ -222,7 +222,8 @@ let weatherVisible = false;
 let selectedCity = null;
 let locationLookupRequest = 0;
 let targetRotation = null;
-let dayNightEnabled = true;
+let lightDayNightEnabled = localStorage.getItem(lightDayNightPreferenceKey) !== "false";
+let dayNightEnabled = lightDayNightEnabled;
 let suggestedCities = [];
 let citySuggestionQuery = "";
 let citySuggestionTimer = null;
@@ -278,6 +279,7 @@ weatherSourceSelect.addEventListener("change", () => {
 dayNightToggle.addEventListener("change", () => {
   setDayNight(dayNightToggle.checked);
 });
+dayNightToggle.checked = dayNightEnabled;
 
 baseMapSelect.addEventListener("change", () => {
   selectBaseMap(baseMapSelect.value);
@@ -462,8 +464,18 @@ function selectWeatherSource(source) {
 }
 
 function setDayNight(value) {
-  dayNightEnabled = Boolean(value);
+  if (earth.material !== earthMaterial) return false;
+  lightDayNightEnabled = Boolean(value);
+  localStorage.setItem(lightDayNightPreferenceKey, String(lightDayNightEnabled));
+  syncDayNight();
+  return true;
+}
+
+function syncDayNight() {
+  const lightMapActive = earth.material === earthMaterial;
+  dayNightEnabled = lightMapActive && lightDayNightEnabled;
   dayNightToggle.checked = dayNightEnabled;
+  dayNightToggle.disabled = !lightMapActive;
   updateLighting();
   publishControlState();
 }
@@ -474,6 +486,7 @@ async function selectBaseMap(value) {
   if (value === "satellite") {
     earth.material = earthMaterial;
     localStorage.setItem(baseMapPreferenceKey, value);
+    syncDayNight();
     return;
   }
 
@@ -506,6 +519,7 @@ async function selectBaseMap(value) {
   earth.material = material;
   localStorage.setItem(baseMapPreferenceKey, value);
   baseMapStatus.textContent = "";
+  syncDayNight();
 }
 
 function setWeatherLayer(layerId, visible) {
@@ -530,6 +544,7 @@ function controllerState(extra = {}) {
     earth: {
       rotating: earthRotationEnabled,
       dayNight: dayNightEnabled,
+      dayNightAvailable: earth.material === earthMaterial,
     },
     camera: {
       distance: targetCameraPosition.length(),
@@ -705,7 +720,7 @@ function executeRemoteCommand(command, id) {
       setWeatherLayer(command.layer, command.visible);
       break;
     case commands.EARTH_DAY_NIGHT_SET:
-      setDayNight(command.enabled);
+      accepted = setDayNight(command.enabled);
       break;
     default:
       accepted = false;
@@ -1281,7 +1296,6 @@ function updateActiveLayerLegend() {
 }
 
 function updateLighting() {
-  darkEarthDayNight.value = Number(dayNightEnabled);
   if (!dayNightEnabled) {
     sun.position.set(3.6, 2.2, 4.5);
     sun.intensity = 2.7;
@@ -1298,7 +1312,7 @@ function updateLighting() {
   sun.intensity = 3.15;
   ambientLight.intensity = 0.14;
   cityLightMaterial.uniforms.sunDirection.value.copy(localSun).normalize();
-  cityLightMaterial.uniforms.strength.value = earth.material === earthMaterial ? 1 : 0.4;
+  cityLightMaterial.uniforms.strength.value = 1;
 }
 
 function solarPosition(time) {
@@ -1940,41 +1954,32 @@ function makeDarkEarthMaterial(map) {
   return new THREE.ShaderMaterial({
     uniforms: {
       baseMap: { value: map },
-      dayNight: darkEarthDayNight,
-      sunDirection: cityLightMaterial.uniforms.sunDirection,
     },
     toneMapped: false,
     vertexShader: `
       varying vec2 vUv;
       varying vec3 vViewNormal;
-      varying vec3 vWorldNormal;
       void main() {
         vUv = uv;
         vViewNormal = normalMatrix * normal;
-        vWorldNormal = mat3(modelMatrix) * normal;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: `
       uniform sampler2D baseMap;
-      uniform vec3 sunDirection;
-      uniform float dayNight;
       varying vec2 vUv;
       varying vec3 vViewNormal;
-      varying vec3 vWorldNormal;
       void main() {
         vec3 normal = normalize(vViewNormal);
         float light = max(0.0, dot(normal, normalize(vec3(-0.42, 0.52, 0.75))));
         float blue = pow(light, 3.0);
         float violet = pow(max(0.0, dot(normal, normalize(vec3(0.55, -0.8, 0.45)))), 5.0);
         float rim = pow(1.0 - clamp(normal.z, 0.0, 1.0), 4.0);
-        float solar = dot(normalize(vWorldNormal), sunDirection);
-        float daylight = mix(1.0, mix(0.65, 1.0, smoothstep(-0.23, 0.32, solar)), dayNight);
         vec3 color = texture2D(baseMap, vUv).rgb;
         color += blue * vec3(0.003, 0.008, 0.020);
         color += violet * vec3(0.010, 0.004, 0.020);
         color += rim * vec3(0.006, 0.012, 0.022);
-        gl_FragColor = vec4(color * daylight, 1.0);
+        gl_FragColor = vec4(color, 1.0);
         #include <encodings_fragment>
       }
     `,

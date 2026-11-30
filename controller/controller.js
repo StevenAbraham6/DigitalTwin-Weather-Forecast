@@ -370,6 +370,7 @@ function applyState(state) {
   weatherVisible.querySelector(".button-label").textContent = state.weather.visible ? "Weather on" : "Weather off";
   weatherVisible.setAttribute("aria-pressed", String(state.weather.visible));
   weatherSource.disabled = !state.weather.visible && state.timeline.frames.length > 0;
+  dayNight.disabled = state.earth.dayNightAvailable === false;
   dayNight.setAttribute("aria-pressed", String(state.earth.dayNight));
   dayNight.querySelector(".button-label").textContent = "Day / night";
   dayNight.setAttribute("aria-label", `Day and night ${state.earth.dayNight ? "on" : "off"}`);
