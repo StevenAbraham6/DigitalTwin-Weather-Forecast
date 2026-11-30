@@ -298,6 +298,16 @@ body {
   text-transform: none;
 }
 
+#base-map-status {
+  margin: 0;
+  color: var(--subtext);
+  font-size: 12px;
+}
+
+#base-map-status:empty {
+  display: none;
+}
+
 .layer-panel input {
   width: 14px;
   height: 14px;

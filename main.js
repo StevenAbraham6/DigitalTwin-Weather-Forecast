@@ -36,6 +36,8 @@ const legendToggle = document.querySelector("#legend-toggle");
 const activeLayerLegend = document.querySelector("#active-layer-legend");
 const legendEntries = document.querySelector("#legend-entries");
 let layerInputs = [];
+const baseMapSelect = document.querySelector("#base-map");
+const baseMapStatus = document.querySelector("#base-map-status");
 const dayNightToggle = document.querySelector("#day-night-toggle");
 const weatherSourceSelect = document.querySelector("#weather-source");
 const controllerPairButton = document.querySelector("#controller-pair-button");
@@ -81,6 +83,8 @@ const localNasaTextures = {
   lights: "./nasa-black-marble-2016.jpg",
 };
 const localPlanetTextures = {
+  // Natural Earth 1:10m linework with subtle shading from the bundled NASA Blue Marble.
+  darkEarth: "./assets/planets/dark-earth.webp",
   normal: "./assets/planets/earth_normal_2048.jpg",
   specular: "./assets/planets/earth_specular_2048.jpg",
   lights: "./assets/planets/earth_lights_2048.png",
@@ -173,6 +177,10 @@ const cityLightMaterial = makeCityLightMaterial(makeCityLightTexture());
 const cityLightLayer = makeEarthLayer(1.558, cityLightMaterial);
 root.add(cityLightLayer);
 loadNasaCityLights();
+
+const baseMapPreferenceKey = "digital-twin-earth.base-map";
+const darkEarthDayNight = { value: 1 };
+let darkEarthMaterialPromise;
 
 // Windy-style flow fields read as a continuous layer because they keep a short
 // history for thousands of moving particles. Scale the count to the display,
@@ -270,6 +278,13 @@ weatherSourceSelect.addEventListener("change", () => {
 dayNightToggle.addEventListener("change", () => {
   setDayNight(dayNightToggle.checked);
 });
+
+baseMapSelect.addEventListener("change", () => {
+  selectBaseMap(baseMapSelect.value);
+});
+if (localStorage.getItem(baseMapPreferenceKey) === "dark-earth") {
+  selectBaseMap("dark-earth");
+}
 
 citySearchToggle.addEventListener("click", () => {
   if (citySearchFields.inert) openCitySearch();
@@ -451,6 +466,46 @@ function setDayNight(value) {
   dayNightToggle.checked = dayNightEnabled;
   updateLighting();
   publishControlState();
+}
+
+async function selectBaseMap(value) {
+  baseMapSelect.value = value;
+  baseMapStatus.textContent = "";
+  if (value === "satellite") {
+    earth.material = earthMaterial;
+    localStorage.setItem(baseMapPreferenceKey, value);
+    return;
+  }
+
+  if (earth.material !== earthMaterial) return;
+  if (!darkEarthMaterialPromise) {
+    darkEarthMaterialPromise = new Promise((resolve, reject) => {
+      loadLocalTexture(
+        localPlanetTextures.darkEarth,
+        (texture) => {
+          texture.wrapS = THREE.RepeatWrapping;
+          resolve(makeDarkEarthMaterial(texture));
+        },
+        reject,
+      );
+    }).catch(() => {
+      darkEarthMaterialPromise = undefined;
+      return null;
+    });
+  }
+
+  baseMapStatus.textContent = "Loading Dark Earth…";
+  const material = await darkEarthMaterialPromise;
+  if (baseMapSelect.value !== "dark-earth") return;
+  if (!material) {
+    baseMapSelect.value = "satellite";
+    localStorage.setItem(baseMapPreferenceKey, "satellite");
+    baseMapStatus.textContent = "Dark Earth could not load.";
+    return;
+  }
+  earth.material = material;
+  localStorage.setItem(baseMapPreferenceKey, value);
+  baseMapStatus.textContent = "";
 }
 
 function setWeatherLayer(layerId, visible) {
@@ -1227,6 +1282,7 @@ function updateActiveLayerLegend() {
 }
 
 function updateLighting() {
+  darkEarthDayNight.value = Number(dayNightEnabled);
   if (!dayNightEnabled) {
     sun.position.set(3.6, 2.2, 4.5);
     sun.intensity = 2.7;
@@ -1243,7 +1299,7 @@ function updateLighting() {
   sun.intensity = 3.15;
   ambientLight.intensity = 0.14;
   cityLightMaterial.uniforms.sunDirection.value.copy(localSun).normalize();
-  cityLightMaterial.uniforms.strength.value = 1;
+  cityLightMaterial.uniforms.strength.value = earth.material === earthMaterial ? 1 : 0.4;
 }
 
 function solarPosition(time) {
@@ -1878,6 +1934,51 @@ function makeCityLightMaterial(cityLightTexture) {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+  });
+}
+
+function makeDarkEarthMaterial(map) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      baseMap: { value: map },
+      dayNight: darkEarthDayNight,
+      sunDirection: cityLightMaterial.uniforms.sunDirection,
+    },
+    toneMapped: false,
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vViewNormal;
+      varying vec3 vWorldNormal;
+      void main() {
+        vUv = uv;
+        vViewNormal = normalMatrix * normal;
+        vWorldNormal = mat3(modelMatrix) * normal;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D baseMap;
+      uniform vec3 sunDirection;
+      uniform float dayNight;
+      varying vec2 vUv;
+      varying vec3 vViewNormal;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec3 normal = normalize(vViewNormal);
+        float light = max(0.0, dot(normal, normalize(vec3(-0.42, 0.52, 0.75))));
+        float blue = pow(light, 3.0);
+        float violet = pow(max(0.0, dot(normal, normalize(vec3(0.55, -0.8, 0.45)))), 5.0);
+        float rim = pow(1.0 - clamp(normal.z, 0.0, 1.0), 4.0);
+        float solar = dot(normalize(vWorldNormal), sunDirection);
+        float daylight = mix(1.0, mix(0.65, 1.0, smoothstep(-0.23, 0.32, solar)), dayNight);
+        vec3 color = texture2D(baseMap, vUv).rgb;
+        color += blue * vec3(0.003, 0.008, 0.020);
+        color += violet * vec3(0.010, 0.004, 0.020);
+        color += rim * vec3(0.006, 0.012, 0.022);
+        gl_FragColor = vec4(color * daylight, 1.0);
+        #include <encodings_fragment>
+      }
+    `,
   });
 }
 
