@@ -29,8 +29,8 @@
   font-family: "CiscoSans TT", ui-sans-serif, system-ui, sans-serif;
   --bg: #0e131a;
   --canvas:
-    radial-gradient(ellipse at 13% 0%, rgba(51, 84, 150, .30), transparent 54%),
-    radial-gradient(ellipse at 72% 111%, rgba(97, 62, 148, .25), transparent 55%);
+    radial-gradient(ellipse at 83% 118%, rgba(63, 80, 155, .29), transparent 62%),
+    radial-gradient(ellipse at 24% 116%, rgba(101, 56, 144, .30), transparent 58%);
   --header: #131820;
   --surface: #181e26;
   --surface-raised: #212831;
