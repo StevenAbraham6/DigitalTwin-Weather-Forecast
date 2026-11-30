@@ -31,7 +31,10 @@ const locationTemperature = document.querySelector("#location-temperature");
 const locationWind = document.querySelector("#location-wind");
 const locationPrecipitation = document.querySelector("#location-precipitation");
 const layerControls = document.querySelector("#layer-controls");
+const legendDisclosure = document.querySelector("#legend-disclosure");
+const legendToggle = document.querySelector("#legend-toggle");
 const activeLayerLegend = document.querySelector("#active-layer-legend");
+const legendEntries = document.querySelector("#legend-entries");
 let layerInputs = [];
 const dayNightToggle = document.querySelector("#day-night-toggle");
 const weatherSourceSelect = document.querySelector("#weather-source");
@@ -217,6 +220,9 @@ let citySuggestionQuery = "";
 let citySuggestionTimer = null;
 let citySuggestionRequest = 0;
 let citySearchRequest = 0;
+let legendKeptOpen = false;
+let legendPreviewTimer = null;
+let renderedLegendLayers = "";
 const locationTimeZoneRequests = new Map();
 let controllerSocket = null;
 let controllerReconnectTimer = null;
@@ -249,6 +255,12 @@ slider.addEventListener("input", () => {
 
 weatherToggle.addEventListener("click", () => {
   setWeatherVisibility(!weatherVisible);
+});
+
+legendToggle.addEventListener("click", () => {
+  window.clearTimeout(legendPreviewTimer);
+  legendKeptOpen = activeLayerLegend.inert;
+  setLegendOpen(legendKeptOpen);
 });
 
 weatherSourceSelect.addEventListener("change", () => {
@@ -443,10 +455,15 @@ function setDayNight(value) {
 
 function setWeatherLayer(layerId, visible) {
   const input = layerInputs.find((candidate) => candidate.dataset.layer === layerId);
-  if (!input) return;
+  if (!input || input.checked === Boolean(visible)) return;
   input.checked = Boolean(visible);
+  applyLayerSelection();
+}
+
+function applyLayerSelection() {
   saveLayerPreferences();
   setLayerVisibility();
+  previewLayerLegend();
   publishControlState();
 }
 
@@ -967,11 +984,7 @@ function buildLayerControls(layers) {
     input.type = "checkbox";
     input.dataset.layer = layer.id;
     input.checked = typeof layerPreferences[layer.id] === "boolean" ? layerPreferences[layer.id] : index < 2;
-    input.addEventListener("change", () => {
-      saveLayerPreferences();
-      setLayerVisibility();
-      publishControlState();
-    });
+    input.addEventListener("change", applyLayerSelection);
     labelElement.append(input, ` ${layer.label}`);
     layerControls.append(labelElement);
     return input;
@@ -1147,22 +1160,41 @@ const layerLegendDefinitions = {
   moisture: { title: "Moisture", entries: [["#bee2ff", "Higher moisture"]] },
 };
 
+function setLegendOpen(open) {
+  legendDisclosure.classList.toggle("is-open", open);
+  legendToggle.setAttribute("aria-expanded", String(open));
+  legendToggle.setAttribute("aria-label", open ? "Close layer legend" : "Open layer legend");
+  activeLayerLegend.inert = !open;
+}
+
+function previewLayerLegend() {
+  if (legendKeptOpen) return;
+  window.clearTimeout(legendPreviewTimer);
+  setLegendOpen(true);
+  legendPreviewTimer = window.setTimeout(() => setLegendOpen(false), 8_000);
+}
+
 function updateActiveLayerLegend() {
   const activeLayers = weatherVisible
-    ? layerInputs.filter((input) => input.checked && layerLegendDefinitions[input.dataset.layer])
+    ? layerInputs.filter((input) => input.checked && layerLegendDefinitions[input.dataset.layer]).map((input) => input.dataset.layer)
     : [];
-  activeLayerLegend.hidden = activeLayers.length === 0;
-  activeLayerLegend.replaceChildren();
-  if (!activeLayers.length) return;
+  const signature = activeLayers.join(",");
+  if (signature === renderedLegendLayers) return;
+  renderedLegendLayers = signature;
+  legendEntries.replaceChildren();
+  if (!activeLayers.length) {
+    const empty = document.createElement("p");
+    empty.className = "legend-empty";
+    empty.textContent = "No forecast layers are active.";
+    legendEntries.append(empty);
+    return;
+  }
 
-  const heading = document.createElement("h2");
-  heading.textContent = "Active layer legend";
-  activeLayerLegend.append(heading);
-  activeLayers.forEach((input) => {
-    const definition = layerLegendDefinitions[input.dataset.layer];
+  activeLayers.forEach((id) => {
+    const definition = layerLegendDefinitions[id];
     const title = document.createElement("h3");
     title.textContent = definition.title;
-    activeLayerLegend.append(title);
+    legendEntries.append(title);
     if (definition.gradient) {
       const scale = document.createElement("div");
       scale.className = "legend-gradient-scale is-dual-unit";
@@ -1178,7 +1210,7 @@ function updateActiveLayerLegend() {
         tick.style.setProperty("--legend-position", position);
         scale.append(tick);
       });
-      activeLayerLegend.append(scale);
+      legendEntries.append(scale);
       return;
     }
     const list = document.createElement("ul");
@@ -1190,7 +1222,7 @@ function updateActiveLayerLegend() {
       item.append(swatch, label);
       list.append(item);
     });
-    activeLayerLegend.append(list);
+    legendEntries.append(list);
   });
 }
 

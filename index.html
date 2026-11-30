@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Digital Twin Earth</title>
     <link rel="stylesheet" href="./admin/theme/control.css?v=3" />
-    <link rel="stylesheet" href="./styles.css?v=20261130-globe-search" />
+    <link rel="stylesheet" href="./styles.css?v=20261130-globe-legend" />
   </head>
   <body>
     <main class="stage">
@@ -13,7 +13,7 @@
 
       <form class="city-search" id="city-search" role="search">
         <div class="city-search-bar">
-          <button id="city-search-toggle" type="button" aria-label="Open city search" aria-expanded="false" aria-controls="city-search-fields" aria-keyshortcuts="Meta+F Control+F">
+          <button id="city-search-toggle" class="globe-overlay-toggle" type="button" aria-label="Open city search" aria-expanded="false" aria-controls="city-search-fields" aria-keyshortcuts="Meta+F Control+F">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.75"/><path d="m15 15 4.25 4.25"/></svg>
           </button>
           <div class="city-search-fields" id="city-search-fields" inert>
@@ -58,7 +58,18 @@
           <div id="layer-controls"></div>
       </fieldset>
 
-      <aside id="active-layer-legend" class="active-layer-legend" aria-label="Active weather layer legends" hidden></aside>
+      <aside class="legend-disclosure" id="legend-disclosure" aria-label="Active layer legend">
+        <div class="legend-toolbar">
+          <button class="globe-overlay-toggle" id="legend-toggle" type="button" aria-label="Open layer legend" aria-expanded="false" aria-controls="active-layer-legend">
+            <svg class="legend-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h3v3H4zM4 10.5h3v3H4zM4 16h3v3H4zM11 6.5h9M11 12h9M11 17.5h9"/></svg>
+            <svg class="legend-close-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
+          </button>
+          <span class="legend-title" aria-hidden="true">Active layer legend</span>
+        </div>
+        <div id="active-layer-legend" class="active-layer-legend" inert>
+          <div id="legend-entries" class="legend-entries"><p class="legend-empty">No forecast layers are active.</p></div>
+        </div>
+      </aside>
 
       <aside id="controller-pairing-panel" class="controller-pairing-panel" aria-live="polite" hidden>
         <button id="controller-pairing-close" class="icon-button" type="button" title="Close controller pairing" aria-label="Close controller pairing">&times;</button>
@@ -119,6 +130,6 @@
     <script src="./vendor/three/three.min.js"></script>
     <script src="./shared/protocol.js"></script>
     <script src="./shared/forecast-binary.js?v=20260722-float32"></script>
-    <script src="./main.js?v=20261130-published-forecasts"></script>
+    <script src="./main.js?v=20261130-globe-legend"></script>
   </body>
 </html>
