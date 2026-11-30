@@ -236,7 +236,6 @@ body {
   letter-spacing: 0;
 }
 
-.layer-panel,
 .controls {
   background: transparent;
   text-shadow: 0 1px 4px var(--bg);
@@ -247,21 +246,20 @@ body {
   top: clamp(16px, 2.4vw, 28px);
   right: clamp(16px, 2.4vw, 28px);
   display: grid;
-  gap: 8px;
-  width: 190px;
+  gap: 10px;
+  width: 205px;
   margin: 0;
   padding: 11px 13px 13px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--panel-radius);
+  background: var(--globe-panel-bg);
 }
 
-.layer-panel legend {
-  padding: 0 4px;
-  color: var(--accent);
-  font-size: 11px;
+.layer-panel h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
   font-weight: 700;
-  letter-spacing: 0;
-  text-transform: uppercase;
 }
 
 .layer-panel label {
@@ -275,8 +273,11 @@ body {
 
 .layer-panel .layer-select {
   display: grid;
-  grid-column: 1 / -1;
   gap: 5px;
+}
+
+.layer-panel .layer-select,
+.layer-options h3 {
   color: var(--accent);
   font-size: 11px;
   font-weight: 700;
@@ -289,7 +290,7 @@ body {
   height: 30px;
   border: 1px solid var(--control-border);
   border-radius: 5px;
-  background: transparent;
+  background: var(--surface-inset);
   color: var(--text);
   font: inherit;
   font-size: 12px;
@@ -308,6 +309,21 @@ body {
   display: none;
 }
 
+.layer-options {
+  display: grid;
+  gap: 4px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+
+.layer-options h3 {
+  margin: 0 0 2px;
+}
+
+.layer-options label {
+  min-height: 20px;
+}
+
 .layer-panel input {
   width: 14px;
   height: 14px;
@@ -318,6 +334,10 @@ body {
 #layer-controls {
   display: grid;
   gap: 4px;
+}
+
+#layer-controls:empty {
+  display: none;
 }
 
 .legend-disclosure {

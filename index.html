@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Digital Twin Earth</title>
     <link rel="stylesheet" href="./admin/theme/control.css?v=3" />
-    <link rel="stylesheet" href="./styles.css?v=20261130-dark-earth" />
+    <link rel="stylesheet" href="./styles.css?v=20261130-map-settings" />
   </head>
   <body>
     <main class="stage">
@@ -47,23 +47,26 @@
       </aside>
       <div class="location-leader" id="location-leader" aria-hidden="true" hidden></div>
 
-      <fieldset class="layer-panel" aria-label="Layers">
-          <legend>Layers</legend>
-          <label class="layer-select" for="base-map">Base map
-            <select id="base-map" aria-describedby="base-map-status">
-              <option value="satellite">Satellite</option>
-              <option value="dark-earth">Dark Earth</option>
-            </select>
-          </label>
-          <p id="base-map-status" role="status"></p>
+      <section class="layer-panel" aria-labelledby="map-settings-title">
+        <h2 id="map-settings-title">Map settings</h2>
+        <label class="layer-select" for="weather-source">Node
+          <select id="weather-source">
+            <option value="">Loading nodes…</option>
+          </select>
+        </label>
+        <label class="layer-select" for="base-map">Map
+          <select id="base-map" aria-describedby="base-map-status">
+            <option value="satellite">Light</option>
+            <option value="dark-earth">Dark</option>
+          </select>
+        </label>
+        <p id="base-map-status" role="status"></p>
+        <div class="layer-options" role="group" aria-labelledby="map-layers-title">
+          <h3 id="map-layers-title">Layers</h3>
           <label><input id="day-night-toggle" type="checkbox" checked /> Day / night</label>
-          <label class="layer-select" for="weather-source">Node
-            <select id="weather-source">
-              <option value="">Loading nodes…</option>
-            </select>
-          </label>
           <div id="layer-controls"></div>
-      </fieldset>
+        </div>
+      </section>
 
       <aside class="legend-disclosure" id="legend-disclosure" aria-label="Active layer legend">
         <div class="legend-toolbar">
@@ -137,6 +140,6 @@
     <script src="./vendor/three/three.min.js"></script>
     <script src="./shared/protocol.js"></script>
     <script src="./shared/forecast-binary.js?v=20260722-float32"></script>
-    <script src="./main.js?v=20261130-dark-earth"></script>
+    <script src="./main.js?v=20261130-map-settings"></script>
   </body>
 </html>

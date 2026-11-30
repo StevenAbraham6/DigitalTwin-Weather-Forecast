@@ -4,7 +4,7 @@ Digital Twin Earth is an interactive 3D globe for exploring weather forecasts. I
 
 ## What you can do
 
-- Rotate and zoom the globe, search for a city, and explore temperature, precipitation, pressure, and wind layers over a forecast timeline.
+- Rotate and zoom the globe, search for a city, and explore temperature, precipitation, and wind layers over a forecast timeline.
 - Pair an iPad on the local network to control the camera, location, layers, and playback.
 - Run, queue, and schedule forecast jobs; inspect progress, execution history, and stored data in the admin dashboard.
 - Connect up to three worker nodes to a master, run forecasts on a selected node, and view each node's published results on the globe.
@@ -79,7 +79,7 @@ GPU selection is strict: a run fails if the requested backend cannot initialize 
 
 - Drag the globe to change the view, or click a point to select a location. Use the paired iPad controller to zoom and **Reset camera view** in the bottom bar to return to the default view.
 - Enter a place in **Find a city** and select a result to turn the globe toward it. The location card displays values sampled from the active forecast frame when available.
-- Use the bottom-bar layer button to show forecast layers, then select the desired fields and node in the **Forecast layers** panel. Toggle day/night imagery there as well.
+- In **Map settings**, choose a forecast node and a **Light** or **Dark** map. Use **Layers** to toggle day/night imagery and individual forecasts. The bottom-bar layer button toggles forecast overlays together.
 - Use the play/pause button and timeline slider to move through forecast snapshots; the rotation button controls automatic globe rotation.
 
 ## Pair the iPad controller

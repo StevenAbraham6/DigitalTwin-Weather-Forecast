@@ -494,13 +494,13 @@ async function selectBaseMap(value) {
     });
   }
 
-  baseMapStatus.textContent = "Loading Dark Earth…";
+  baseMapStatus.textContent = "Loading dark map…";
   const material = await darkEarthMaterialPromise;
   if (baseMapSelect.value !== "dark-earth") return;
   if (!material) {
     baseMapSelect.value = "satellite";
     localStorage.setItem(baseMapPreferenceKey, "satellite");
-    baseMapStatus.textContent = "Dark Earth could not load.";
+    baseMapStatus.textContent = "Dark map could not load.";
     return;
   }
   earth.material = material;
@@ -1062,7 +1062,6 @@ function pipelineLayerControls(surface) {
   return [
     fields.temperature && { id: "temperature", label: "Temperature" },
     fields.rain && { id: "rain", label: "Rain" },
-    fields.pressure && { id: "pressure", label: "Pressure" },
     fields.windU && fields.windV && { id: "wind", label: "Wind" },
     fields.moisture && { id: "moisture", label: "Moisture" },
   ].filter(Boolean);
