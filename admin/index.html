@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#14182a" />
+  <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
-  <link rel="stylesheet" href="/admin/theme/control.css?v=1" />
-  <link rel="stylesheet" href="/admin/admin.css?v=23" />
-  <link rel="stylesheet" href="/admin/chassis.css?v=7" />
+  <link rel="stylesheet" href="/admin/theme/control.css?v=2" />
+  <link rel="stylesheet" href="/admin/admin.css?v=24" />
+  <link rel="stylesheet" href="/admin/chassis.css?v=8" />
 </head>
 <body>
   <main class="shell">
@@ -219,8 +219,10 @@
     </section>
 
     <div class="new-execution-control">
-      <button id="new-execution" class="new-execution-button" type="button" aria-label="New Execution" title="New Execution">+</button>
-      <span class="new-execution-label">New Execution</span>
+      <button id="new-execution" class="secondary-button new-execution-button" type="button">
+        <span class="new-execution-icon" aria-hidden="true">+</span>
+        New Execution
+      </button>
       <p id="execution-status" class="form-message execution-status" role="status"></p>
     </div>
 

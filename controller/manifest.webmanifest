@@ -3,6 +3,6 @@
   "short_name": "Earth Control",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#0d101c",
-  "theme_color": "#14182a"
+  "background_color": "#0e131a",
+  "theme_color": "#131820"
 }
