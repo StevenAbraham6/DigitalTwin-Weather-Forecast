@@ -20,10 +20,10 @@ const {
   validateScheduleNamePrefix,
 } = require("../server/admin-service.js");
 
-async function adminRequest(service, method, pathname, body, headers = {}) {
+async function adminRequest(service, method, pathname, body) {
   const request = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
   request.method = method;
-  request.headers = { "content-type": "application/json", host: "localhost", ...headers };
+  request.headers = { "content-type": "application/json", host: "localhost" };
   let status;
   let responseBody;
   const ended = new Promise((resolve) => {
@@ -222,16 +222,14 @@ async function main() {
       assert.equal(blankName.status, 400);
       assert.equal(service.state.runs[0].name, "Custom audit name");
       const historyEndpoint = "/api/admin/runs/rename-me";
-      assert.equal((await adminRequest(service, "DELETE", historyEndpoint, {}, { origin: "https://other.example" })).status, 400);
-      assert.deepEqual((await service.status()).runs.map(({ id }) => id), ["rename-me"]);
-      const deleted = await adminRequest(service, "DELETE", historyEndpoint, {});
-      assert.deepEqual(deleted, { status: 200, body: { deleted: "rename-me" } });
-      assert.deepEqual(await adminRequest(service, "DELETE", historyEndpoint, {}), deleted);
-      assert.equal((await adminRequest(service, "DELETE", "/api/admin/runs/missing", {})).status, 404);
+      service.requestHistoryDeletion("rename-me");
+      assert.equal((await service.status()).runs[0].historyDeletionPending, true);
+      assert.equal((await adminRequest(service, "PATCH", historyEndpoint, { name: "New name" })).status, 409);
+      service.finishHistoryDeletion("rename-me");
       assert.equal((await adminRequest(service, "PATCH", historyEndpoint, { name: "New name" })).status, 404);
       service.upsertExternalRun({ ...renamed.body.run, status: "running" });
       assert.deepEqual((await service.status()).runs, [], "late worker reports must not restore deleted entries");
-      assert.equal(service.state.runs[0].status, "complete");
+      assert.equal(service.state.runs.length, 0, "deleted history must not retain the full execution record");
       const restarted = new AdminService({ projectRoot: service.projectRoot, publishRoot: service.publishRoot });
       try {
         assert.deepEqual((await restarted.status()).runs, [], "history deletion must survive restart");
@@ -252,7 +250,7 @@ async function main() {
       const queued = service.queueRun("manual", { nodeId: "local-node", mode: "full", computeDevice: "cpu", steps: 8, name: "Waiting forecast" });
       assert.equal(queued.status, "queued");
       assert.equal(queued.startedAt, null);
-      assert.equal((await adminRequest(service, "DELETE", `/api/admin/runs/${queued.id}`, {})).status, 409);
+      assert.throws(() => service.requestHistoryDeletion(queued.id), { code: "RUN_NOT_FINISHED" });
       assert.throws(
         () => service.queueRun("manual", { nodeId: "local-node", mode: "full", computeDevice: "cpu", steps: 8 }),
         /already running/,
@@ -272,7 +270,7 @@ async function main() {
       const multiRunStatus = await service.status();
       assert.deepEqual(multiRunStatus.activeRuns.map((run) => run.id), ["active-1", "active-2"]);
       assert.equal(multiRunStatus.currentRun.id, "active-1");
-      assert.equal((await adminRequest(service, "DELETE", "/api/admin/runs/active-1", {})).status, 409);
+      assert.throws(() => service.requestHistoryDeletion("active-1"), { code: "RUN_NOT_FINISHED" });
       const signals = [];
       service.activeRunId = "active-1";
       service.activeRunStartedAt = performance.now() - 21_231;

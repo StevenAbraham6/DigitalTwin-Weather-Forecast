@@ -243,7 +243,8 @@ tbody tr:not(:has(.empty-state)):hover { background: var(--accent-wash); }
 .run-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .run-status.complete::before { background: var(--success); }
 .run-status.failed::before { background: var(--danger); }
-.run-status.canceled::before { background: var(--warning); }
+.run-status.canceled::before, .run-status.deletion-pending::before { background: var(--warning); }
+.run-status.deletion-pending { text-transform: none; }
 .run-status.running::before, .run-status.queued::before { background: var(--accent); }
 .empty-state { color: var(--muted); text-align: center; padding: 40px 20px; font-size: .84rem; }
 

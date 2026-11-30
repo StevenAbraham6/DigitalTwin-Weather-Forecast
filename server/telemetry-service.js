@@ -521,6 +521,7 @@ class TelemetryService {
   has(runId) { try { return fs.existsSync(this.filePath(runId)); } catch { return false; } }
   readCompressed(runId) { return fs.promises.readFile(this.filePath(runId)); }
   writeCompressed(runId, content) { return fs.promises.writeFile(this.filePath(runId), content); }
+  remove(runId) { return fs.promises.rm(this.filePath(runId), { force: true }); }
   async read(runId) { return JSON.parse((await gunzipAsync(await this.readCompressed(runId))).toString("utf8")); }
 }
 

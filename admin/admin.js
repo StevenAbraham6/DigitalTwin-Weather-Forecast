@@ -735,6 +735,7 @@ function renderHistory(runs) {
     nameInput.className = "history-name";
     nameInput.type = "text";
     nameInput.maxLength = 100;
+    nameInput.disabled = Boolean(run.historyDeletionPending);
     nameInput.value = run.name || `Execution ${run.id.slice(0, 8)}`;
     nameInput.title = "Click to edit this execution name";
     nameInput.setAttribute("aria-label", `Name for execution ${run.id.slice(0, 8)}`);
@@ -776,6 +777,7 @@ function renderHistory(runs) {
     button.className = "quiet-button";
     button.type = "button";
     button.textContent = "Details";
+    button.disabled = Boolean(run.historyDeletionPending);
     button.addEventListener("click", () => showRun(run));
     actions.append(button);
 
@@ -784,8 +786,8 @@ function renderHistory(runs) {
     options.className = "quiet-button history-options-button";
     options.type = "button";
     options.textContent = "⋯";
-    options.disabled = !finished || pendingRunActions.has(run.id);
-    options.title = finished ? "Execution options" : "Finish or cancel the execution before deleting its history entry.";
+    options.disabled = !finished || run.historyDeletionPending || pendingRunActions.has(run.id);
+    options.title = run.historyDeletionPending ? "Deletion is pending." : finished ? "Execution options" : "Finish or cancel the execution before deleting its history entry.";
     options.setAttribute("aria-label", `Options for ${nameInput.value}`);
     options.setAttribute("aria-controls", elements.historyOptions.id);
     options.setAttribute("aria-expanded", "false");
@@ -793,7 +795,9 @@ function renderHistory(runs) {
     actions.append(options);
 
     const values = [
-      { text: run.status, className: `run-status ${run.status}` },
+      run.historyDeletionPending
+        ? { text: "Deletion pending", className: "run-status deletion-pending" }
+        : { text: run.status, className: `run-status ${run.status}` },
       { text: formatRunElapsed(run.durationMs) },
       { text: runInputAction(run) === "Reused" ? "Reused" : formatDuration(run.downloadDurationMs) },
       { text: formatDuration(run.inferenceDurationMs) },
@@ -852,17 +856,22 @@ async function deleteHistoryEntry() {
   closeHistoryOptions(true);
   if (pendingRunActions.has(run.id)) return;
   const name = run.name || `Execution ${run.id.slice(0, 8)}`;
-  if (!window.confirm(`Delete “${name}” from History on this server? Forecast files and saved snapshots are kept.`)) return;
+  const node = latestState.node;
+  const remote = node.role === "master" && run.nodeId && run.nodeId !== node.id;
+  const location = remote ? "the master and the node that ran it" : "this node";
+  if (!window.confirm(`Delete “${name}”, its logs, and its telemetry from ${location}? Published forecasts and saved snapshots are kept.`)) return;
   pendingRunActions.add(run.id);
   button.disabled = true;
   try {
-    await api(`/api/admin/runs/${encodeURIComponent(run.id)}`, { method: "DELETE", body: "{}" });
+    const result = await api(`/api/admin/runs/${encodeURIComponent(run.id)}`, { method: "DELETE", body: "{}" });
     if (document.activeElement === document.body || document.activeElement === button) {
       elements.refresh.focus({ preventScroll: true });
     }
-    latestState.runs = latestState.runs.filter((candidate) => candidate.id !== run.id);
+    latestState.runs = result.pending
+      ? latestState.runs.map((candidate) => candidate.id === run.id ? { ...candidate, historyDeletionPending: true } : candidate)
+      : latestState.runs.filter((candidate) => candidate.id !== run.id);
     if (!elements.history.contains(document.activeElement)) renderHistory(latestState.runs);
-    setMessage(elements.historyMessage, `Removed “${name}” from History.`);
+    setMessage(elements.historyMessage, result.pending ? `Deletion pending for “${name}”.` : `Deleted “${name}” from History.`);
   } catch (error) {
     setMessage(elements.historyMessage, error.message, true);
   } finally {

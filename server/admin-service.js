@@ -30,6 +30,7 @@ function defaultState() {
       updatedAt: null,
     },
     runs: [],
+    historyDeletions: {},
   };
 }
 
@@ -249,6 +250,7 @@ class AdminService {
       version: 6,
       schedule: { ...defaultState().schedule, ...loadedState.schedule },
       runs: Array.isArray(loadedState.runs) ? loadedState.runs : [],
+      historyDeletions: { ...loadedState.historyDeletions },
     };
     this.state.schedule.computeDevice = validateComputeDevice(this.state.schedule.computeDevice);
     for (const run of this.state.runs) {
@@ -291,7 +293,7 @@ class AdminService {
   }
 
   _save() {
-    this.state.runs = this.state.runs.slice(0, MAX_RUNS);
+    this.state.runs = this.state.runs.filter((run, index) => index < MAX_RUNS || this.historyDeletion(run.id)?.workerId !== undefined);
     atomicWriteJson(this.statePath, this.state);
   }
 
@@ -317,7 +319,7 @@ class AdminService {
   upsertExternalRun(run) {
     const existingIndex = this.state.runs.findIndex((candidate) => candidate.id === run.id);
     const existing = this.state.runs[existingIndex];
-    if (existing?.removedFromHistory) return existing;
+    if (this.historyDeletion(run.id) || existing?.removedFromHistory) return existing || run;
     const copy = JSON.parse(JSON.stringify(run));
     delete copy.removedFromHistory;
     if (existingIndex === -1) this.state.runs.unshift(copy);
@@ -354,32 +356,52 @@ class AdminService {
       storage,
       currentRun: current,
       activeRuns,
-      runs: this.state.runs.filter((run) => !run.removedFromHistory),
+      runs: this.state.runs
+        .filter((run) => !run.removedFromHistory)
+        .map((run) => this.historyDeletion(run.id) ? { ...run, historyDeletionPending: true } : run),
     };
   }
 
-  removeHistoryEntry(id) {
+  historyDeletion(id) {
+    return Object.hasOwn(this.state.historyDeletions, id) ? this.state.historyDeletions[id] : null;
+  }
+
+  pendingHistoryDeletions(workerId = null) {
+    return Object.entries(this.state.historyDeletions)
+      .filter(([, request]) => request?.workerId === workerId)
+      .map(([id]) => id);
+  }
+
+  requestHistoryDeletion(id, { masterId = null, allowMissing = false } = {}) {
+    if (typeof id !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(id)) throw new Error("Invalid execution ID.");
+    const existing = this.historyDeletion(id);
+    if (existing) return existing;
     const run = this.state.runs.find((candidate) => candidate.id === id);
-    if (!run) {
+    if (!run && !allowMissing) {
       const error = new Error("Execution not found.");
       error.code = "RUN_NOT_FOUND";
       throw error;
     }
-    if (!["complete", "failed", "canceled"].includes(run.status)) {
+    if (run && !["complete", "failed", "canceled"].includes(run.status)) {
       const error = new Error("Finish or cancel the execution before deleting its history entry.");
       error.code = "RUN_NOT_FINISHED";
       throw error;
     }
-    if (!run.removedFromHistory) {
-      // Keep provenance for saved inputs while removing the entry from the admin history.
-      run.removedFromHistory = true;
-      try { this._save(); }
-      catch (error) {
-        delete run.removedFromHistory;
-        throw error;
-      }
-    }
-    return { deleted: id };
+    // Reserve the ID before cleanup so late worker reports cannot recreate the entry.
+    const workerId = masterId && run?.nodeId !== masterId ? run?.nodeId || null : null;
+    const deletion = { workerId };
+    const historyDeletions = { ...this.state.historyDeletions, [id]: deletion };
+    atomicWriteJson(this.statePath, { ...this.state, historyDeletions });
+    this.state.historyDeletions = historyDeletions;
+    return deletion;
+  }
+
+  finishHistoryDeletion(id) {
+    const runs = this.state.runs.filter((run) => run.id !== id);
+    const historyDeletions = { ...this.state.historyDeletions, [id]: true };
+    atomicWriteJson(this.statePath, { ...this.state, runs, historyDeletions });
+    this.state.runs = runs;
+    this.state.historyDeletions = historyDeletions;
   }
 
   savedSnapshots(detailed = false) {
@@ -469,25 +491,19 @@ class AdminService {
       return true;
     }
     const runMatch = /^\/api\/admin\/runs\/([^/]+)$/.exec(pathname);
-    if (runMatch && request.method === "DELETE") {
-      try {
-        this._assertSameOrigin(request);
-        this._sendJson(response, 200, this.removeHistoryEntry(decodeURIComponent(runMatch[1])));
-      } catch (error) {
-        const status = error.code === "RUN_NOT_FOUND" ? 404 : error.code === "RUN_NOT_FINISHED" ? 409 : 400;
-        this._sendJson(response, status, { error: error.message });
-      }
-      return true;
-    }
     if (runMatch && request.method === "PATCH") {
       try {
         this._assertSameOrigin(request);
+        const body = await collectBody(request);
         const run = this.state.runs.find((candidate) => candidate.id === runMatch[1] && !candidate.removedFromHistory);
         if (!run) {
           this._sendJson(response, 404, { error: "Execution not found." });
           return true;
         }
-        const body = await collectBody(request);
+        if (this.historyDeletion(run.id)) {
+          this._sendJson(response, 409, { error: "Execution deletion is pending." });
+          return true;
+        }
         run.name = validateRunName(body.name);
         this._save();
         this._sendJson(response, 200, { run });

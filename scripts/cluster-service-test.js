@@ -10,6 +10,7 @@ const {
   normalizeMasterUrl,
   validateProfile,
 } = require("../server/cluster-service.js");
+const { AdminService } = require("../server/admin-service.js");
 const { occupiedSlots } = require("../admin/chassis-layout.js");
 
 class FakeAdminService {
@@ -19,6 +20,8 @@ class FakeAdminService {
     this.snapshots = [{ id: "20261110T0000Z", initializationTime: "2026-11-10T00:00:00Z", bytes: 12, inUse: false }];
   }
   setCallbacks(callbacks) { this.callbacks = callbacks; }
+  historyDeletion() { return null; }
+  pendingHistoryDeletions() { return []; }
   runningElapsedMs(runId) {
     return this.runs.some((run) => run.id === runId && run.status === "running") ? 700 : null;
   }
@@ -86,6 +89,112 @@ async function call(service, method, pathname, body, headers = {}) {
   };
   assert.equal(await service.handleRequest(request, response, new URL(pathname, "http://local").pathname), true);
   return { status, body: responseBody };
+}
+
+async function testHistoryDeletion() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "digital-twin-history-test-"));
+  const originalFetch = global.fetch;
+  const masterUrl = "http://127.0.0.1:8080";
+  const masterProfile = { id: "master-node", name: "Main", role: "master", serverModel: "XE130c M8", slot: 1, config: ["cpu_12c"] };
+  const slaveProfile = { id: "slave-node", name: "Worker", role: "slave", serverModel: "XE130c M8", slot: 2, config: ["cpu_12c"], masterUrl };
+  function openNode(profile, url) {
+    const projectRoot = path.join(root, profile.id);
+    const publishRoot = path.join(projectRoot, "published");
+    const admin = new AdminService({ projectRoot, publishRoot });
+    const cluster = new ClusterService({ projectRoot, publishRoot, adminService: admin, publicUrl: () => url });
+    cluster.profile = profile;
+    return { admin, cluster, close() { cluster.close(); admin.close(); } };
+  }
+
+  let master;
+  let slave;
+  try {
+    master = openNode(masterProfile, masterUrl);
+    slave = openNode(slaveProfile, "http://127.0.0.1:8081");
+    const remoteRun = {
+      id: "worker-run", nodeId: slaveProfile.id, name: "Worker forecast", status: "complete",
+      logs: [{ message: "Test telemetry and forecast were published." }],
+    };
+    const localRun = { id: "local-run", name: "Master forecast", status: "complete", logs: [] };
+    master.admin.upsertExternalRun(localRun);
+    master.admin.upsertExternalRun(remoteRun);
+    slave.admin.upsertExternalRun(remoteRun);
+    master.admin.upsertExternalRun({ ...localRun, id: "active-run", status: "queued" });
+    const remoteTelemetry = zlib.gzipSync(JSON.stringify({ runId: remoteRun.id, nodeId: slaveProfile.id, samples: [] }));
+    await Promise.all([
+      master.cluster.telemetry.writeCompressed(localRun.id, zlib.gzipSync(JSON.stringify({ runId: localRun.id }))),
+      master.cluster.telemetry.writeCompressed(remoteRun.id, remoteTelemetry),
+      slave.cluster.telemetry.writeCompressed(remoteRun.id, remoteTelemetry),
+    ]);
+    const forecastRoots = [master.admin.publishRoot, slave.admin.publishRoot, path.join(master.cluster.forecastRoot, slaveProfile.id)];
+    const retainedPaths = forecastRoots.flatMap((publishRoot) => [
+      path.join(publishRoot, "models", "google-graphcast-small", "runs", "forecast", "manifest.json"),
+      path.join(publishRoot, "models", "google-graphcast-small", "latest", "manifest.json"),
+    ]);
+    retainedPaths.push(path.join(slave.admin.workDir, "20261110T0000Z", "prepared-graphcast-small-1deg.nc"));
+    for (const file of retainedPaths) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "retained");
+    }
+
+    const localPath = "/api/admin/runs/local-run";
+    const remotePath = "/api/admin/runs/worker-run";
+    assert.equal((await call(master.cluster, "DELETE", localPath, {}, { origin: "https://other.example" })).status, 400);
+    assert.equal((await call(master.cluster, "DELETE", "/api/admin/runs/active-run", {})).status, 409);
+    assert.equal((await call(master.cluster, "DELETE", "/api/admin/runs/missing", {})).status, 404);
+    let finishWrite;
+    const outstandingWrite = new Promise((resolve) => { finishWrite = resolve; });
+    const saveTelemetry = master.cluster.runTelemetryTask(localRun.id, async () => {
+      await outstandingWrite;
+      await master.cluster.telemetry.writeCompressed(localRun.id, zlib.gzipSync(JSON.stringify({ runId: localRun.id })));
+    });
+    const deleteLocal = call(master.cluster, "DELETE", localPath, {});
+    assert.deepEqual(master.admin.historyDeletion(localRun.id), { workerId: null });
+    finishWrite();
+    await saveTelemetry;
+    assert.deepEqual(await deleteLocal, { status: 200, body: { deleted: localRun.id } });
+    assert.equal(master.cluster.telemetry.has(localRun.id), false);
+    assert.ok(!master.admin.state.runs.some(({ id }) => id === localRun.id));
+
+    assert.equal((await call(master.cluster, "DELETE", remotePath, {})).status, 202);
+    assert.equal((await master.cluster.status()).runs.find(({ id }) => id === remoteRun.id).historyDeletionPending, true);
+    assert.equal(slave.cluster.telemetry.has(remoteRun.id), true);
+    master.close();
+    master = openNode(masterProfile, masterUrl);
+    assert.deepEqual(master.admin.pendingHistoryDeletions(slaveProfile.id), [remoteRun.id]);
+    const confirmation = "/api/cluster/runs/worker-run/deletion-confirmation";
+    assert.equal((await call(master.cluster, "POST", confirmation, { nodeId: slaveProfile.id })).status, 401);
+
+    global.fetch = async (url, options) => {
+      const destination = new URL(url);
+      assert.equal(destination.origin, masterUrl);
+      const headers = Object.fromEntries(new Headers(options.headers));
+      const response = await call(master.cluster, options.method, destination.pathname, JSON.parse(options.body), headers);
+      return Response.json(response.body, { status: response.status });
+    };
+    await slave.cluster.registerWithMaster();
+    for (const node of [master, slave]) {
+      assert.ok(!node.admin.state.runs.some(({ id }) => id === remoteRun.id));
+      assert.equal(node.admin.historyDeletion(remoteRun.id), true);
+      assert.equal(node.cluster.telemetry.has(remoteRun.id), false);
+      assert.ok(!JSON.parse(fs.readFileSync(node.admin.statePath, "utf8")).runs.some(({ id }) => id === remoteRun.id));
+    }
+    assert.equal((await call(master.cluster, "DELETE", remotePath, {})).status, 200);
+    const authorization = { authorization: `Bearer ${slave.cluster.masterToken}` };
+    assert.equal((await call(master.cluster, "POST", confirmation, { nodeId: slaveProfile.id }, authorization)).status, 200);
+    assert.equal((await call(master.cluster, "PUT", "/api/cluster/runs/worker-run", { run: remoteRun }, authorization)).status, 200);
+    assert.equal((await call(master.cluster, "PUT", "/api/cluster/telemetry/worker-run", remoteTelemetry, {
+      ...authorization, "content-type": "application/gzip",
+    })).status, 200);
+    assert.equal(master.cluster.telemetry.has(remoteRun.id), false);
+    assert.ok(!(await master.cluster.status()).runs.some(({ id }) => id === remoteRun.id));
+    for (const file of retainedPaths) assert.equal(fs.readFileSync(file, "utf8"), "retained");
+  } finally {
+    global.fetch = originalFetch;
+    slave?.close();
+    master?.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 async function main() {
@@ -349,7 +458,8 @@ async function main() {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
-  console.log("Node profile, concurrent execution, cancellation routing, progress ingestion, compute mapping, and forecast transfer passed.");
+  await testHistoryDeletion();
+  console.log("Node profile, concurrent execution, cancellation routing, distributed history deletion, progress ingestion, compute mapping, and forecast transfer passed.");
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });
