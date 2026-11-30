@@ -8,6 +8,7 @@ const { WebSocketServer, WebSocket } = require("ws");
 const { VERSION, ROLES } = require("../shared/protocol.js");
 const { AdminService } = require("./admin-service.js");
 const { ClusterService } = require("./cluster-service.js");
+const { StormService } = require("./storm-service.js");
 
 const projectRoot = path.resolve(__dirname, "..");
 const port = Number(process.env.PORT) || 8080;
@@ -16,6 +17,7 @@ const maxMessageBytes = 32 * 1024;
 const sessions = new Map();
 const forecastPublishRoot = path.join(projectRoot, "pipeline", "output", "era5t-graphcast-small", "published");
 const adminService = new AdminService({ projectRoot, publishRoot: forecastPublishRoot });
+const stormService = new StormService({ cachePath: path.join(projectRoot, "pipeline", "admin-data", "storms.json") });
 let clusterService;
 
 const mimeTypes = {
@@ -245,14 +247,16 @@ const server = http.createServer(async (request, response) => {
     response.writeHead(400).end("Bad request");
     return;
   }
-  let pathname;
+  let url;
   try {
-    pathname = new URL(request.url, "http://local").pathname;
+    url = new URL(request.url, "http://local");
   } catch {
     response.writeHead(400).end("Bad request");
     return;
   }
+  const { pathname } = url;
   try {
+    if (pathname === "/api/admin/storms" && request.method === "GET") return stormService.handleRequest(response, url);
     if (pathname.startsWith("/api/") && await clusterService.handleRequest(request, response, pathname)) return;
     if (pathname.startsWith("/api/admin/") && await adminService.handleRequest(request, response, pathname)) return;
   } catch (error) {
@@ -322,6 +326,7 @@ const heartbeat = setInterval(() => {
 }, 20_000);
 
 server.listen(port, host, () => {
+  stormService.start();
   const lanUrl = `http://${localAddress()}:${port}`;
   console.log(`Choose master or slave mode: http://localhost:${port}/admin/`);
   console.log(`LAN admin: ${lanUrl}/admin/`);
@@ -336,6 +341,7 @@ server.on("error", (error) => {
 
 function shutdown() {
   clearInterval(heartbeat);
+  stormService.close();
   clusterService.close();
   adminService.close();
   websocketServer.clients.forEach((socket) => socket.terminate());

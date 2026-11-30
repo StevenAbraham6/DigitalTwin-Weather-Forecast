@@ -59,6 +59,10 @@ Configure your CDS API credentials and accept the relevant ERA5 dataset licences
 
 To schedule recurring runs, enable **Schedule** in the execution dialog, set the frequency, and save it. Schedules persist locally and resume once the node is configured after a server restart. Runs are serialized per node.
 
+The date picker marks historical hurricanes, typhoons, and cyclones. Each storm that reached hurricane strength has one marker on its strongest explicitly recorded landfall at that strength or its peak-intensity day. Hover, tap, or focus a marker for the recorded UTC date range and the location on the marked day. Location labels use nearby mapped places or the ocean region and coordinates. [NOAA storm tracks](https://www.ncei.noaa.gov/products/international-best-track-archive) · [Natural Earth place names](https://www.naturalearthdata.com/downloads/50m-cultural-vectors/50m-populated-places/)
+
+The server checks recent storm records daily, using NOAA's active-storm list to wait until the archive shows the storm has ended. It backfills dates from 1940 in the background and refreshes older records monthly. A failed refresh leaves the last successful download available.
+
 The T+0 frame is the ERA5T initialization state; later frames are GraphCast predictions at six-hour intervals. For pipeline commands, output format, retention, and further setup details, see [pipeline/README.md](pipeline/README.md) and [OPEN_ME.md](OPEN_ME.md).
 
 ### GPU setup

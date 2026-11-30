@@ -96,6 +96,10 @@ const { DAY_MS, REUSE_DAYS, dateAction } = window.snapshotDates || {};
 const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
 const UTC_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const UTC_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
+const calendarStorms = new CalendarStorms({
+  grid: elements.dateDays, dialog: elements.executionDialog, panel: document.querySelector("#storm-details"),
+  status: document.querySelector("#storm-status"), dateFormat: UTC_DAY_FORMAT, api,
+});
 const stageLabels = { download: "Download data", preparation: "Prepare inputs", inference: "Run inference", publish: "Validate & publish" };
 const inferenceSteps = [
   { name: "processSetup", label: "Process and device setup" },
@@ -489,6 +493,7 @@ async function refreshCalendar(force = false) {
   const node = getSelectedNode();
   const nodeId = node?.id || null;
   const changed = nodeId !== calendarNodeId;
+  calendarStorms.refresh();
   if (!force && !changed && Date.now() < calendarRefreshAt) return;
   const request = ++calendarRequest;
   calendarRefreshAt = Date.now() + 30_000;
@@ -547,7 +552,7 @@ function renderCalendar() {
   const offset = calendarMonth.getUTCDay();
   const monthLength = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + 1, 0)).getUTCDate();
   const count = Math.ceil((offset + monthLength) / 7) * 7;
-  const focusedDate = elements.dateDays.contains(document.activeElement) ? document.activeElement.dataset.date : null;
+  const focused = elements.dateDays.contains(document.activeElement) ? document.activeElement.dataset : {};
   const cells = Array.from({ length: count }, (_, index) => {
     const day = new Date(+calendarMonth + (index - offset) * DAY_MS);
     const date = day.toISOString().slice(0, 10);
@@ -576,10 +581,16 @@ function renderCalendar() {
       cell.setAttribute("aria-pressed", "true");
       renderDatePreview();
     });
-    return cell;
+    const wrapper = document.createElement("div");
+    wrapper.className = "calendar-cell";
+    wrapper.dataset.kind = action.kind;
+    wrapper.append(cell);
+    return wrapper;
   });
   elements.dateDays.replaceChildren(...cells);
-  const focusTarget = focusedDate && elements.dateDays.querySelector(`[data-date="${focusedDate}"]`);
+  calendarStorms.setRange(cells[0].firstElementChild.dataset.date, cells.at(-1).firstElementChild.dataset.date);
+  const focusTarget = focused.stormDate ? calendarStorms.marker(focused.stormDate)
+    : focused.date && elements.dateDays.querySelector(`[data-date="${focused.date}"]`);
   if (focusTarget && !focusTarget.disabled) focusTarget.focus();
   renderDatePreview();
 }
