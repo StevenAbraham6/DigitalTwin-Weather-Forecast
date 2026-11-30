@@ -213,12 +213,20 @@
   color: var(--text);
   box-shadow: var(--popover-shadow);
   font-size: .72rem;
-  pointer-events: none;
 }
 
+.chassis-details::before {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  height: 7px;
+  content: "";
+}
 .chassis-bay.right .chassis-details { right: 0; left: auto; }
 .chassis-bay[data-bottom="true"] .chassis-details { top: auto; bottom: calc(100% + 7px); }
-.chassis-node-select:hover ~ .chassis-details, .chassis-node-select:focus ~ .chassis-details { display: block; }
+.chassis-bay[data-bottom="true"] .chassis-details::before { top: 100%; bottom: auto; }
+.chassis-node-select:hover ~ .chassis-details, .chassis-node-select:focus ~ .chassis-details, .chassis-details:hover { display: block; }
 .chassis-details-header, .chassis-details-subtitle, .chassis-details-job {
   display: flex;
   align-items: baseline;
@@ -365,6 +373,7 @@
   .chassis-bay.double-height .chassis-slot-number { display: block; }
   .chassis-bay.double-height .chassis-inline-number { display: none; }
   .chassis-bay[data-bottom="true"] .chassis-details { top: calc(100% + 7px); bottom: auto; }
+  .chassis-bay[data-bottom="true"] .chassis-details::before { top: auto; bottom: 100%; }
 }
 
 @media (max-width: 520px) {
