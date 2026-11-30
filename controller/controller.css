@@ -1,4 +1,5 @@
 :root {
+  --panel-control-height: 36px;
   background: var(--bg);
   color: var(--text);
   -webkit-tap-highlight-color: transparent;
@@ -133,7 +134,7 @@ h2 {
   box-shadow: var(--popover-shadow);
 }
 
-.connection-menu p { margin: 5px 0 11px; color: var(--subtext); font-size: 10px; line-height: 1.45; }
+.connection-menu p { margin: 5px 0 11px; color: var(--subtext); font-size: 11px; line-height: 1.45; }
 .disconnect-button { width: 100%; border-color: var(--danger-border); background: var(--danger-tint); color: var(--danger); }
 .disconnect-button:not(:disabled):hover { border-color: var(--danger); background: var(--danger-tint); }
 
@@ -332,13 +333,12 @@ button svg,
 
 .city-input-wrap { position: relative; display: block; min-width: 0; }
 .city-input-wrap > svg { position: absolute; z-index: 1; top: 50%; left: 10px; color: var(--muted); transform: translateY(-50%); pointer-events: none; }
-.city-input-wrap input { width: 100%; min-height: 34px; padding: 0 10px 0 33px; background: var(--surface-inset); color: var(--text); font-size: 12px; caret-color: var(--accent); }
+.city-input-wrap input { width: 100%; min-height: var(--panel-control-height); padding: 0 10px 0 33px; background: var(--surface-inset); color: var(--text); font-size: 12px; caret-color: var(--accent); }
 .city-input-wrap input::placeholder { color: var(--muted); }
-.search-button { min-height: 34px; }
-.search-button { border-color: var(--accent-border); background: transparent; color: var(--accent); }
+.search-button { min-height: var(--panel-control-height); border-color: var(--accent-border); background: transparent; color: var(--accent); }
 .search-button:not(:disabled):hover { background: var(--accent-wash); border-color: var(--accent); }
-.clear-button { width: 34px; min-height: 34px; padding: 0; color: var(--subtext); font-size: 17px; font-weight: 300; }
-.selected-city { margin-top: 6px; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.clear-button { width: var(--panel-control-height); min-height: var(--panel-control-height); padding: 0; color: var(--subtext); font-size: 17px; font-weight: 300; }
+.selected-city { margin-top: 6px; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .selected-city.has-selection { color: var(--accent); }
 
 .city-results-controller {
@@ -367,18 +367,18 @@ button svg,
 
 .select-grid { display: grid; gap: 8px; margin-top: 11px; }
 .select-grid label,
-.field-label { color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; }
+.field-label { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
 .select-wrap { position: relative; display: block; margin-top: 4px; }
 .select-wrap::after { position: absolute; top: 50%; right: 9px; width: 6px; height: 6px; border-right: 1px solid var(--muted); border-bottom: 1px solid var(--muted); content: ""; transform: translateY(-70%) rotate(45deg); pointer-events: none; }
-.select-grid select { width: 100%; min-height: 32px; padding: 0 26px 0 9px; appearance: none; background: var(--surface-inset); color: var(--text); font-size: 11px; font-weight: 400; text-transform: none; }
+.select-grid select { width: 100%; min-height: var(--panel-control-height); padding: 0 26px 0 9px; appearance: none; background: var(--surface-inset); color: var(--text); font-size: 12px; font-weight: 400; text-transform: none; }
 
 .quick-toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 9px 0; }
-.quick-toggles button { min-height: 35px; font-size: 11px; }
+.quick-toggles button { min-height: var(--panel-control-height); }
 .quick-toggles button:where(:not([aria-pressed="true"])), .weather-layers-controller button:where(:not([aria-pressed="true"])) { color: var(--subtext); }
 .field-label { margin: 1px 0 5px; }
 
 .weather-layers-controller { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-.weather-layers-controller button { display: inline-flex; min-height: 33px; align-items: center; justify-content: center; gap: 6px; padding: 0 8px; font-size: 11px; }
+.weather-layers-controller button { display: inline-flex; min-height: var(--panel-control-height); align-items: center; justify-content: center; gap: 6px; padding: 0 8px; }
 .weather-layers-controller button svg { width: 14px; height: 14px; stroke-width: 2.2; }
 
 .play-icon { display: none; }
@@ -406,8 +406,10 @@ button svg,
 .timeline-control input::-webkit-slider-thumb { width: 13px; height: 13px; margin-top: -5px; appearance: none; border: 2px solid var(--surface-inset); border-radius: 50%; background: var(--accent); }
 .timeline-control input::-moz-range-track { height: 5px; border: 1px solid var(--control-border); border-radius: 999px; background: var(--timeline-fill); }
 .timeline-control input::-moz-range-thumb { width: 10px; height: 10px; border: 2px solid var(--surface-inset); border-radius: 50%; background: var(--accent); }
-.timeline-labels { display: flex; justify-content: space-between; color: var(--muted); font-size: 9px; }
-.timeline-date { margin-top: 3px; color: var(--muted); font-size: 9px; text-align: center; }
+.timeline-labels { display: grid; grid-template-columns: repeat(3, 1fr); color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.timeline-labels span:nth-child(2) { text-align: center; }
+.timeline-labels span:last-child { text-align: right; }
+.timeline-date { margin-top: 3px; color: var(--muted); font-size: 10px; text-align: center; }
 
 .pairing-view {
   align-self: start;
@@ -422,11 +424,12 @@ button svg,
 
 .pairing-view h2 { margin: 6px 0 20px; font-size: 22px; }
 .pairing-view form { display: grid; grid-template-columns: 1fr auto; gap: 9px; }
-.pairing-view label { grid-column: 1 / -1; color: var(--subtext); font-size: 10px; }
-.pairing-view input { min-width: 0; min-height: 44px; padding: 0 12px; background: var(--surface-inset); font-size: 22px; letter-spacing: .15em; text-align: center; }
+.pairing-view label { grid-column: 1 / -1; color: var(--subtext); font-size: 12px; }
+.pairing-view input { min-width: 0; min-height: 44px; padding: 0 12px; background: var(--surface-inset); font-size: 22px; font-variant-numeric: tabular-nums; letter-spacing: .15em; text-align: center; }
+.pairing-view input::placeholder { color: var(--muted); }
 .pairing-view form button { min-height: 44px; border-color: var(--primary); background: var(--primary); color: var(--primary-text); font-weight: 700; }
 .pairing-view form button:not(:disabled):hover { border-color: var(--primary-hover); background: var(--primary-hover); }
-.pairing-view p { margin-top: 12px; color: var(--subtext); font-size: 10px; }
+.pairing-view p { margin-top: 12px; color: var(--subtext); font-size: 12px; line-height: 1.4; }
 
 [hidden] { display: none !important; }
 
@@ -464,26 +467,14 @@ button svg,
 @media (orientation: portrait) and (min-width: 681px) and (max-width: 1100px) {
   .controller-layout { grid-template-columns: 48% 52%; }
   .ptz-pad { width: min(36vw, 34vh, 300px); }
-  .controller-sidebar {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
-  }
-  .layers-panel-controller {
-    display: flex;
-    min-height: 0;
-    flex-direction: column;
-  }
+  .layers-panel-controller { min-height: 0; }
   .weather-layers-controller {
-    min-height: 0;
-    flex: 1 1 auto;
-    grid-template-rows: repeat(2, minmax(84px, 112px));
-    align-content: center;
+    grid-auto-rows: minmax(84px, 1fr);
   }
   .weather-layers-controller button {
     min-height: 84px;
     flex-direction: column;
     gap: 6px;
-    font-size: 11px;
   }
   .weather-layers-controller button svg {
     width: 20px;

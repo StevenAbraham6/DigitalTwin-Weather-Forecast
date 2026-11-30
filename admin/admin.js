@@ -572,7 +572,7 @@ function renderCalendar() {
     cell.disabled = !calendarInventory || ["pending", "outside"].includes(action.kind);
     cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);
     cell.setAttribute("aria-pressed", String(date === selectedDate));
-    if (action.kind === "reuse") cell.style.setProperty("--fade", `${5 + (REUSE_DAYS + 1 - action.age) * 5}%`);
+    if (action.kind === "reuse") cell.style.setProperty("--fade", `${45 + (REUSE_DAYS - action.age) * 4}%`);
     cell.addEventListener("click", () => {
       selectedDate = date;
       elements.dateDays.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
@@ -882,7 +882,9 @@ function showRun(run) {
   elements.logDialog.showModal();
 }
 
-const chartColors = ["#66f0b6", "#55c8ed", "#f7c66b", "#d790ff", "#ff7e7e"];
+const cpuChartColor = "#69b1fc";
+const gpuChartColor = "#66d69a";
+const telemetryChartBounds = { left: 38, right: 22, top: 12, bottom: 24 };
 
 function elapsedLabel(milliseconds) {
   const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
@@ -895,19 +897,19 @@ function chartSeries(telemetryDocument, kind) {
   const gpuIds = [...new Set(samples.flatMap((sample) => sample.gpus || []).map((gpu) => gpu.id))];
   const gpuName = (id) => samples.flatMap((sample) => sample.gpus || []).find((gpu) => gpu.id === id)?.name || "GPU";
   if (kind === "utilization") return [
-    { label: "CPU", color: chartColors[0], values: samples.map((sample) => sample.cpu?.utilizationPercent) },
-    ...gpuIds.map((id, index) => ({ label: gpuName(id), color: chartColors[index + 1] || chartColors.at(-1), values: samples.map((sample) => sample.gpus?.find((gpu) => gpu.id === id)?.utilizationPercent) })),
+    { label: "CPU", color: cpuChartColor, values: samples.map((sample) => sample.cpu?.utilizationPercent) },
+    ...gpuIds.map((id) => ({ label: gpuName(id), color: gpuChartColor, values: samples.map((sample) => sample.gpus?.find((gpu) => gpu.id === id)?.utilizationPercent) })),
   ];
   if (kind === "memory") return [
     {
       label: "System RAM",
-      color: chartColors[0],
+      color: cpuChartColor,
       values: samples.map((sample) => sample.memory?.utilizationPercent),
       memoryValues: samples.map((sample) => ({ usedBytes: sample.memory?.usedBytes, totalBytes: sample.memory?.totalBytes })),
     },
-    ...gpuIds.map((id, index) => ({
+    ...gpuIds.map((id) => ({
       label: `${gpuName(id)} VRAM`,
-      color: chartColors[index + 1] || chartColors.at(-1),
+      color: gpuChartColor,
       values: samples.map((sample) => sample.gpus?.find((gpu) => gpu.id === id)?.memoryPercent),
       memoryValues: samples.map((sample) => {
         const gpu = sample.gpus?.find((candidate) => candidate.id === id);
@@ -916,8 +918,8 @@ function chartSeries(telemetryDocument, kind) {
     })),
   ];
   return [
-    { label: "CPU", color: chartColors[0], values: samples.map((sample) => sample.cpu?.temperatureC) },
-    ...gpuIds.map((id, index) => ({ label: gpuName(id), color: chartColors[index + 1] || chartColors.at(-1), values: samples.map((sample) => sample.gpus?.find((gpu) => gpu.id === id)?.temperatureC) })),
+    { label: "CPU", color: cpuChartColor, values: samples.map((sample) => sample.cpu?.temperatureC) },
+    ...gpuIds.map((id) => ({ label: gpuName(id), color: gpuChartColor, values: samples.map((sample) => sample.gpus?.find((gpu) => gpu.id === id)?.temperatureC) })),
   ];
 }
 
@@ -930,18 +932,18 @@ function renderLegend(element, series) {
   }));
 }
 
-function drawTelemetryChart(canvas, samples, series, { percentScale = false, hoverIndex = null } = {}) {
+function drawTelemetryChart(canvas, samples, series, { theme, percentScale = false, hoverIndex = null }) {
   const ratio = window.devicePixelRatio || 1;
-  const width = Math.max(560, Math.floor(canvas.clientWidth || 900));
-  const height = 180;
+  const { clientWidth: width, clientHeight: height } = canvas;
+  const bounds = telemetryChartBounds;
+  const chartWidth = width - bounds.left - bounds.right;
+  const chartHeight = height - bounds.top - bounds.bottom;
+  if (chartWidth <= 0 || chartHeight <= 0) return;
   canvas.width = Math.floor(width * ratio);
   canvas.height = Math.floor(height * ratio);
   const context = canvas.getContext("2d");
   context.scale(ratio, ratio);
   context.clearRect(0, 0, width, height);
-  const bounds = { left: 42, right: 12, top: 9, bottom: 24 };
-  const chartWidth = width - bounds.left - bounds.right;
-  const chartHeight = height - bounds.top - bounds.bottom;
   const maxTime = Math.max(1, ...samples.map((sample) => sample.elapsedMs));
   const validValues = series.flatMap((item) => item.values).filter(Number.isFinite);
   const minimum = percentScale ? 0 : Math.max(0, Math.floor((Math.min(...validValues, 20) - 10) / 10) * 10);
@@ -949,24 +951,26 @@ function drawTelemetryChart(canvas, samples, series, { percentScale = false, hov
   const x = (elapsedMs) => bounds.left + elapsedMs / maxTime * chartWidth;
   const y = (value) => bounds.top + (maximum - value) / (maximum - minimum) * chartHeight;
 
-  const stageColors = { download: "rgba(85,200,237,.035)", preparation: "rgba(247,198,107,.035)", inference: "rgba(102,240,182,.055)", publish: "rgba(215,144,255,.035)" };
+  const stageColors = { download: "rgba(147,191,255,.045)", preparation: "rgba(245,198,117,.045)", inference: "rgba(169,180,194,.055)", publish: "rgba(194,164,255,.045)" };
   samples.forEach((sample, index) => {
     const next = samples[index + 1];
     context.fillStyle = stageColors[sample.stage] || "transparent";
     context.fillRect(x(sample.elapsedMs), bounds.top, x(next?.elapsedMs ?? maxTime) - x(sample.elapsedMs), chartHeight);
   });
-  context.font = "9px system-ui";
+  context.font = `10px ${theme.fontFamily}`;
   context.textAlign = "left";
-  context.fillStyle = "rgba(185,208,200,.58)";
+  context.fillStyle = theme.getPropertyValue("--muted");
   samples.forEach((sample, index) => {
     if (index && samples[index - 1].stage === sample.stage) return;
     const nextStageIndex = samples.findIndex((candidate, candidateIndex) => candidateIndex > index && candidate.stage !== sample.stage);
     const end = nextStageIndex === -1 ? maxTime : samples[nextStageIndex].elapsedMs;
-    if (x(end) - x(sample.elapsedMs) > 48) context.fillText(stageLabels[sample.stage] || capitalize(sample.stage), x(sample.elapsedMs) + 4, bounds.top + 10);
+    const label = stageLabels[sample.stage] || capitalize(sample.stage);
+    if (x(end) - x(sample.elapsedMs) >= context.measureText(label).width + 8) {
+      context.fillText(label, x(sample.elapsedMs) + 4, bounds.top + 12);
+    }
   });
-  context.strokeStyle = "rgba(161,211,196,.12)";
-  context.fillStyle = "#69817a";
-  context.font = "10px system-ui";
+  context.strokeStyle = theme.getPropertyValue("--hairline");
+  context.font = `11px ${theme.fontFamily}`;
   context.textAlign = "right";
   for (let index = 0; index <= 4; index += 1) {
     const value = minimum + (maximum - minimum) * index / 4;
@@ -978,8 +982,9 @@ function drawTelemetryChart(canvas, samples, series, { percentScale = false, hov
     context.fillText(`${Math.round(value)}${percentScale ? "%" : "°"}`, bounds.left - 7, position + 3);
   }
   context.textAlign = "center";
-  for (let index = 0; index <= 4; index += 1) {
-    const elapsed = maxTime * index / 4;
+  const timeIntervals = chartWidth < 240 ? 2 : 4;
+  for (let index = 0; index <= timeIntervals; index += 1) {
+    const elapsed = maxTime * index / timeIntervals;
     context.fillText(elapsedLabel(elapsed), x(elapsed), height - 7);
   }
   for (const item of series) {
@@ -999,7 +1004,7 @@ function drawTelemetryChart(canvas, samples, series, { percentScale = false, hov
   }
   if (Number.isInteger(hoverIndex) && samples[hoverIndex]) {
     const hoverX = x(samples[hoverIndex].elapsedMs);
-    context.strokeStyle = "rgba(238,248,244,.5)";
+    context.strokeStyle = theme.getPropertyValue("--control-border");
     context.lineWidth = 1;
     context.beginPath();
     context.moveTo(hoverX, bounds.top);
@@ -1025,31 +1030,30 @@ function drawTelemetryChart(canvas, samples, series, { percentScale = false, hov
         if (!memory || !Number.isFinite(memory.usedBytes) || !Number.isFinite(memory.totalBytes)) return `${item.label}: ${percent}`;
         return `${item.label}: ${percent} · ${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`;
       });
-      context.font = "10px system-ui";
-      const tooltipWidth = Math.max(130, ...[title, ...lines].map((line) => context.measureText(line).width + 28));
+      context.font = `11px ${theme.fontFamily}`;
+      const tooltipWidth = Math.min(width - 8, Math.max(130, ...[title, ...lines].map((line) => context.measureText(line).width + 28)));
       const tooltipHeight = 25 + lines.length * 17;
-      const tooltipX = hoverX + tooltipWidth + 12 < width - bounds.right
-        ? hoverX + 8
-        : hoverX - tooltipWidth - 8;
+      const besidePoint = hoverX + tooltipWidth + 12 <= width ? hoverX + 8 : hoverX - tooltipWidth - 8;
+      const tooltipX = Math.max(4, Math.min(width - tooltipWidth - 4, besidePoint));
       const tooltipY = bounds.top + 15;
-      context.fillStyle = "rgba(5,13,12,.94)";
-      context.strokeStyle = "rgba(161,211,196,.28)";
+      context.fillStyle = theme.getPropertyValue("--surface-raised");
+      context.strokeStyle = theme.getPropertyValue("--control-border");
       context.lineWidth = 1;
       context.fillRect(tooltipX, tooltipY, tooltipWidth, tooltipHeight);
       context.strokeRect(tooltipX, tooltipY, tooltipWidth, tooltipHeight);
-      context.fillStyle = "#eef8f4";
+      context.fillStyle = theme.getPropertyValue("--text");
       context.textAlign = "left";
-      context.font = "600 10px system-ui";
-      context.fillText(title, tooltipX + 10, tooltipY + 15);
-      context.font = "10px system-ui";
+      context.font = `700 11px ${theme.fontFamily}`;
+      context.fillText(title, tooltipX + 10, tooltipY + 15, tooltipWidth - 20);
+      context.font = `11px ${theme.fontFamily}`;
       tooltipValues.forEach((item, index) => {
         const lineY = tooltipY + 32 + index * 17;
         context.fillStyle = item.color;
         context.beginPath();
         context.arc(tooltipX + 11, lineY - 3, 3, 0, Math.PI * 2);
         context.fill();
-        context.fillStyle = "#b9d0c8";
-        context.fillText(lines[index], tooltipX + 20, lineY);
+        context.fillStyle = theme.getPropertyValue("--subtext");
+        context.fillText(lines[index], tooltipX + 20, lineY, tooltipWidth - 28);
       });
     }
   }
@@ -1058,9 +1062,10 @@ function drawTelemetryChart(canvas, samples, series, { percentScale = false, hov
 function redrawTelemetryCharts(hoverIndex = null) {
   if (!telemetryChartState) return;
   const { telemetryDocument, utilization, memory, temperature } = telemetryChartState;
-  drawTelemetryChart(elements.utilizationChart, telemetryDocument.samples, utilization, { percentScale: true, hoverIndex });
-  drawTelemetryChart(elements.memoryChart, telemetryDocument.samples, memory, { percentScale: true, hoverIndex });
-  drawTelemetryChart(elements.temperatureChart, telemetryDocument.samples, temperature, { hoverIndex });
+  const theme = getComputedStyle(elements.telemetryContent);
+  drawTelemetryChart(elements.utilizationChart, telemetryDocument.samples, utilization, { theme, percentScale: true, hoverIndex });
+  drawTelemetryChart(elements.memoryChart, telemetryDocument.samples, memory, { theme, percentScale: true, hoverIndex });
+  drawTelemetryChart(elements.temperatureChart, telemetryDocument.samples, temperature, { theme, hoverIndex });
   if (!Number.isInteger(hoverIndex)) {
     elements.telemetryHover.textContent = "Move across a graph to inspect a synchronized point in time.";
     return;
@@ -1083,7 +1088,8 @@ function bindSynchronizedHover(canvas) {
   canvas.onmousemove = (event) => {
     if (!telemetryChartState?.telemetryDocument.samples.length) return;
     const rectangle = canvas.getBoundingClientRect();
-    const fraction = Math.max(0, Math.min(1, (event.clientX - rectangle.left - 42) / Math.max(1, rectangle.width - 54)));
+    const { left, right } = telemetryChartBounds;
+    const fraction = Math.max(0, Math.min(1, (event.clientX - rectangle.left - left) / Math.max(1, rectangle.width - left - right)));
     const samples = telemetryChartState.telemetryDocument.samples;
     const target = fraction * samples.at(-1).elapsedMs;
     let closest = 0;
@@ -1428,5 +1434,6 @@ elements.refresh.addEventListener("click", refresh);
 elements.loadTelemetry.addEventListener("click", loadRunTelemetry);
 elements.closeDialog.addEventListener("click", () => elements.logDialog.close());
 elements.logDialog.addEventListener("click", (event) => { if (event.target === elements.logDialog) elements.logDialog.close(); });
+window.addEventListener("resize", () => { if (elements.logDialog.open) redrawTelemetryCharts(); });
 
 refresh();
