@@ -546,9 +546,7 @@ function renderCalendar() {
   if (!calendarMonth) return;
   const { snapshots = [], coverage = null } = calendarInventory || {};
   elements.dateMonth.textContent = MONTH_FORMAT.format(calendarMonth);
-  elements.dateSource.textContent = calendarCoverage
-    ? `Source data through ${UTC_DAY_FORMAT.format(new Date(calendarCoverage.end))} UTC`
-    : calendarInventory ? "Couldn’t check source availability. Saved dates can still run." : "";
+  elements.dateSource.textContent = "";
   const offset = calendarMonth.getUTCDay();
   const monthLength = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + 1, 0)).getUTCDate();
   const count = Math.ceil((offset + monthLength) / 7) * 7;
