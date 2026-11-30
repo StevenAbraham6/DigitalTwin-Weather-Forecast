@@ -15,6 +15,8 @@ const timelineStart = document.querySelector("#timeline-start");
 const timelineEnd = document.querySelector("#timeline-end");
 const timelineTicks = document.querySelector("#timeline-ticks");
 const citySearch = document.querySelector("#city-search");
+const citySearchToggle = document.querySelector("#city-search-toggle");
+const citySearchFields = document.querySelector("#city-search-fields");
 const cityInput = document.querySelector("#city-input");
 const citySearchButton = document.querySelector("#city-search-button");
 const cityResults = document.querySelector("#city-results");
@@ -283,6 +285,7 @@ let suggestedCities = [];
 let citySuggestionQuery = "";
 let citySuggestionTimer = null;
 let citySuggestionRequest = 0;
+let citySearchRequest = 0;
 const locationTimeZoneRequests = new Map();
 let controllerSocket = null;
 let controllerReconnectTimer = null;
@@ -325,27 +328,47 @@ dayNightToggle.addEventListener("change", () => {
   setDayNight(dayNightToggle.checked);
 });
 
+citySearchToggle.addEventListener("click", () => {
+  if (citySearchFields.inert) openCitySearch();
+  else closeCitySearch(true);
+});
+
+document.addEventListener("keydown", (event) => {
+  if (controllerConnected || event.defaultPrevented || event.isComposing) return;
+  if (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+    event.preventDefault();
+    openCitySearch();
+  } else if (event.key === "Escape" && !citySearchFields.inert) {
+    event.preventDefault();
+    closeCitySearch(true);
+  }
+});
+
 citySearch.addEventListener("submit", async (event) => {
   event.preventDefault();
   const requestedCity = cityInput.value.trim().toLocaleLowerCase();
-  if (!requestedCity) return;
+  if (citySearchFields.inert || citySearchButton.disabled || !requestedCity) return;
 
+  const request = ++citySearchRequest;
   citySearchMessage.textContent = "Finding location...";
   citySearchButton.disabled = true;
   const city = cities.find((candidate) => candidate.name.toLocaleLowerCase() === requestedCity)
     ?? (citySuggestionQuery === requestedCity ? suggestedCities[0] : null)
     ?? await findCity(requestedCity);
+  if (request !== citySearchRequest) return;
   citySearchButton.disabled = false;
   if (!city) {
     citySearchMessage.textContent = "Location not found. Check the spelling and try again.";
     return;
   }
-  citySearchMessage.textContent = "";
-  hideCityResults();
+  closeCitySearch(true);
   focusCity(city);
 });
 
 cityInput.addEventListener("input", () => {
+  citySearchRequest++;
+  citySearchButton.disabled = false;
+  citySearchMessage.textContent = "";
   const query = cityInput.value.trim();
   window.clearTimeout(citySuggestionTimer);
   citySuggestionQuery = "";
@@ -362,15 +385,40 @@ cityResults.addEventListener("click", (event) => {
   if (!button) return;
   const city = suggestedCities[Number(button.dataset.resultIndex)];
   if (!city) return;
-  cityInput.value = city.name;
-  citySearchMessage.textContent = "";
-  hideCityResults();
+  closeCitySearch(true);
   focusCity(city);
 });
 
 document.addEventListener("pointerdown", (event) => {
-  if (!citySearch.contains(event.target)) hideCityResults();
+  if (!citySearch.contains(event.target)) closeCitySearch();
 });
+
+function openCitySearch() {
+  if (citySearchFields.inert) cityInput.value = "";
+  citySearch.classList.add("is-open");
+  citySearchToggle.setAttribute("aria-expanded", "true");
+  citySearchToggle.setAttribute("aria-label", "Close city search");
+  citySearchFields.inert = false;
+  cityInput.focus({ preventScroll: true });
+}
+
+function closeCitySearch(restoreFocus = false) {
+  if (citySearchFields.inert) return;
+  if (restoreFocus && citySearch.contains(document.activeElement)) citySearchToggle.focus({ preventScroll: true });
+  citySearchFields.inert = true;
+  citySearch.classList.remove("is-open");
+  citySearchToggle.setAttribute("aria-expanded", "false");
+  citySearchToggle.setAttribute("aria-label", "Open city search");
+  window.clearTimeout(citySuggestionTimer);
+  citySuggestionRequest++;
+  citySearchRequest++;
+  citySuggestionQuery = "";
+  suggestedCities = [];
+  hideCityResults();
+  citySearchButton.disabled = false;
+  citySearchMessage.textContent = "";
+  cityInput.value = "";
+}
 
 locationClose.addEventListener("click", closeCity);
 
@@ -526,6 +574,7 @@ function publishControlState(extra) {
 
 function setControllerStatus(message, connected = false) {
   controllerConnected = connected;
+  if (connected) closeCitySearch();
   stage.classList.toggle("ipad-controller-connected", connected);
   controllerPanelEyebrow.hidden = connected;
   controllerPanelTitle.textContent = connected ? "iPad connected" : "Scan to connect";

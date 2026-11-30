@@ -5,23 +5,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Digital Twin Earth</title>
     <link rel="stylesheet" href="./admin/theme/control.css?v=3" />
-    <link rel="stylesheet" href="./styles.css?v=20261130-transparent-globe-panels" />
+    <link rel="stylesheet" href="./styles.css?v=20261130-globe-search" />
   </head>
   <body>
     <main class="stage">
       <canvas id="earth-canvas" aria-label="Animated 3D Earth with forecast weather overlay"></canvas>
 
       <form class="city-search" id="city-search" role="search">
-        <label class="sr-only" for="city-input">Find a city</label>
-        <input
-          id="city-input"
-          name="city"
-          autocomplete="off"
-          placeholder="Find a city"
-          aria-controls="city-results"
-          aria-expanded="false"
-        />
-        <button id="city-search-button" type="submit">Locate</button>
+        <div class="city-search-bar">
+          <button id="city-search-toggle" type="button" aria-label="Open city search" aria-expanded="false" aria-controls="city-search-fields" aria-keyshortcuts="Meta+F Control+F">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.75"/><path d="m15 15 4.25 4.25"/></svg>
+          </button>
+          <div class="city-search-fields" id="city-search-fields" inert>
+            <label class="sr-only" for="city-input">Find a city</label>
+            <input
+              id="city-input"
+              name="city"
+              autocomplete="off"
+              placeholder="Find a city"
+              aria-controls="city-results"
+              aria-expanded="false"
+            />
+            <button id="city-search-button" type="submit">Locate</button>
+          </div>
+        </div>
         <div id="city-results" class="city-results" role="listbox" hidden></div>
         <span id="city-search-message" class="city-search-message" aria-live="polite"></span>
       </form>
@@ -112,6 +119,6 @@
     <script src="./vendor/three/three.min.js"></script>
     <script src="./shared/protocol.js"></script>
     <script src="./shared/forecast-binary.js?v=20260722-float32"></script>
-    <script src="./main.js?v=20260821-cluster-nodes"></script>
+    <script src="./main.js?v=20261130-globe-search"></script>
   </body>
 </html>
