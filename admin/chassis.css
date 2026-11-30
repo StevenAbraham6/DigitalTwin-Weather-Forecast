@@ -1,16 +1,16 @@
 .chassis-panel {
-  --idle: #a6bdb8;
-  --offline: var(--red);
-  --queued: var(--amber);
-  --running: var(--green);
+  --idle: var(--subtext);
+  --offline: var(--danger);
+  --queued: var(--warning);
+  --running: var(--success);
   --callout-gap: clamp(12px, 1.6vw, 24px);
   position: relative;
   margin-bottom: 14px;
   padding: 18px 22px 22px;
   border: 1px solid var(--line);
-  border-radius: 18px;
-  background: linear-gradient(155deg, #102622, #0a1816 62%, #0b1d1a);
-  box-shadow: 0 18px 50px #0003;
+  border-radius: 14px;
+  background: linear-gradient(155deg, var(--surface-raised), var(--surface) 75%);
+  box-shadow: var(--panel-shadow);
 }
 
 .chassis-toolbar {
@@ -18,11 +18,11 @@
   border-bottom: 1px solid var(--line);
 }
 
-.chassis-label { font-size: .9rem; font-weight: 650; }
-.chassis-panel [data-state="idle"] { --node-accent: var(--idle); --node-wash: #9cb8ac20; }
-.chassis-panel [data-state="offline"] { --node-accent: var(--offline); --node-wash: #b578781f; }
-.chassis-panel [data-state="queued"] { --node-accent: var(--queued); --node-wash: #f7c66b36; }
-.chassis-panel [data-state="running"] { --node-accent: var(--running); --node-wash: #66f0b638; }
+.chassis-label { font-size: .9rem; font-weight: 700; }
+.chassis-panel [data-state="idle"] { --node-accent: var(--idle); }
+.chassis-panel [data-state="offline"] { --node-accent: var(--offline); }
+.chassis-panel [data-state="queued"] { --node-accent: var(--queued); }
+.chassis-panel [data-state="running"] { --node-accent: var(--running); }
 
 .chassis-stage {
   display: grid;
@@ -92,6 +92,7 @@
 }
 
 .chassis-bay.occupied::after {
+  --node-wash: color-mix(in srgb, var(--node-accent) 17%, transparent);
   border: 1px solid color-mix(in srgb, var(--node-accent) 72%, transparent);
   background: var(--node-wash);
   box-shadow: inset 0 0 14px var(--node-wash);
@@ -102,9 +103,9 @@
 
 .chassis-slot-number, .chassis-node-label, .chassis-action {
   z-index: 1;
-  border: 1px solid #f1fff23b;
+  border: 1px solid var(--line);
   border-radius: 5px;
-  background: #0a1614f2;
+  background: color-mix(in srgb, var(--surface-inset) 95%, transparent);
   color: var(--text);
 }
 
@@ -113,11 +114,11 @@
   top: 4px;
   left: 5px;
   padding: 2px 5px;
-  color: #dee9e5;
+  color: var(--subtext);
   font: 650 .63rem/1.15 ui-monospace, SFMono-Regular, monospace;
 }
 
-.chassis-bay.blank .chassis-slot-number { background: #14211dda; }
+.chassis-bay.blank .chassis-slot-number { background: var(--surface-raised); }
 
 .chassis-node-select {
   position: absolute;
@@ -136,8 +137,8 @@
 }
 
 .chassis-node-select[aria-disabled="true"] { cursor: default; }
-.chassis-node-select[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #f1fff2; }
-.chassis-node-select:focus-visible, .chassis-action:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+.chassis-node-select[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.chassis-node-select:focus-visible, .chassis-action:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
 .chassis-node-label {
   position: absolute;
@@ -170,14 +171,14 @@
   color: var(--text);
   font: 800 clamp(.85rem, 1.5vw, 1.15rem)/1.1 ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;
-  -webkit-text-stroke: 3px #081411;
+  -webkit-text-stroke: 3px var(--bg);
   paint-order: stroke fill;
   text-align: center;
-  text-shadow: 0 1px 3px #020806;
+  text-shadow: 0 1px 3px var(--bg);
   white-space: nowrap;
 }
 
-.chassis-node-elapsed[data-stale] { color: var(--amber); }
+.chassis-node-elapsed[data-stale] { color: var(--warning); }
 
 .chassis-action {
   position: absolute;
@@ -191,12 +192,12 @@
   transform: translateY(-50%);
   border-color: var(--node-accent);
   background: var(--node-accent);
-  color: #061411;
+  color: var(--bg);
   box-shadow: 0 2px 8px #0006;
   font-size: .84rem;
 }
 
-.chassis-action[data-action="stop"] { border-color: #ffa6a6; background: #241518; color: #ffa6a6; }
+.chassis-action[data-action="stop"] { border-color: var(--danger); background: var(--danger-tint); color: var(--danger); }
 .chassis-action:not(:disabled):hover { filter: brightness(1.2); }
 
 .chassis-details {
@@ -207,9 +208,9 @@
   display: none;
   width: min(286px, calc(100vw - 96px));
   padding: 12px 14px;
-  border: 1px solid #35514a;
+  border: 1px solid var(--control-border);
   border-radius: 12px;
-  background: #0d201c;
+  background: var(--surface-raised);
   color: var(--text);
   box-shadow: 0 10px 25px #0009;
   font-size: .72rem;
@@ -238,7 +239,7 @@
 }
 .chassis-details-subtitle { margin-top: 4px; color: var(--muted); }
 .chassis-details-hardware { margin: 6px 0 0; color: var(--muted); font-size: .68rem; line-height: 1.4; overflow-wrap: anywhere; }
-.chassis-details-job { margin-top: 9px; padding: 6px 8px; border-radius: 6px; background: #152c26; color: var(--muted); }
+.chassis-details-job { margin-top: 9px; padding: 6px 8px; border-radius: 6px; background: var(--surface-inset); color: var(--muted); }
 .chassis-details-job strong { min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
 .chassis-details > .chassis-metrics, .chassis-details-gpu { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--line); }
 .chassis-details .chassis-metrics { display: grid; gap: 5px; }
@@ -271,9 +272,9 @@
   grid-area: var(--slot-row) / 1 / span var(--slot-height) / 2;
   min-width: 0;
   padding: 5px 8px;
-  border: 1px solid #66f0b64d;
+  border: 1px solid var(--control-border);
   border-radius: 8px;
-  background: linear-gradient(180deg, #122b24, #0b1d19);
+  background: linear-gradient(180deg, var(--surface-raised), var(--surface-inset));
 }
 
 .chassis-callout::after {
@@ -281,7 +282,7 @@
   top: 50%;
   width: calc(var(--callout-gap) + 1px);
   height: 1px;
-  background: #66f0b682;
+  background: var(--accent-border);
   content: "";
 }
 
@@ -298,8 +299,8 @@
 
 .chassis-metrics dt { color: var(--muted); }
 .chassis-metrics dd { margin: 0; font-weight: 650; }
-.chassis-metrics dd[data-utilization="medium"] { color: #f7c66b; }
-.chassis-metrics dd[data-utilization="high"] { color: #ff9d8e; }
+.chassis-metrics dd[data-utilization="medium"] { color: var(--warning); }
+.chassis-metrics dd[data-utilization="high"] { color: var(--danger); }
 .chassis-callout .chassis-metrics {
   display: grid;
   grid-auto-flow: column;
@@ -325,7 +326,7 @@
   align-items: center;
   gap: 8px;
   margin: 15px 0 0;
-  color: var(--amber);
+  color: var(--warning);
   font-size: .78rem;
   overflow-wrap: anywhere;
 }
@@ -347,7 +348,7 @@
   .chassis-toolbar { padding-bottom: 10px; }
   .chassis-slot-number { top: 2px; left: 3px; padding: 1px 3px; font-size: .56rem; }
   .chassis-bay.occupied .chassis-slot-number { display: none; }
-  .chassis-inline-number { display: inline; flex: none; color: #dee9e5; font: 650 .57rem/1.2 ui-monospace, SFMono-Regular, monospace; }
+  .chassis-inline-number { display: inline; flex: none; color: var(--subtext); font: 650 .57rem/1.2 ui-monospace, SFMono-Regular, monospace; }
   .chassis-node-label { bottom: 2px; left: 3px; gap: 4px; padding: 2px 4px; font-size: .63rem; }
   .chassis-node-select:has(.chassis-node-elapsed:not([hidden])) .chassis-node-label { max-width: calc(100% - 6px); margin: 0 3px 2px; }
   .chassis-bay.double-height .chassis-node-select:has(.chassis-node-elapsed:not([hidden])) .chassis-node-label {

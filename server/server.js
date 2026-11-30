@@ -32,6 +32,7 @@ const mimeTypes = {
   ".png": "image/png",
   ".svg": "image/svg+xml; charset=utf-8",
   ".webp": "image/webp",
+  ".woff2": "font/woff2",
 };
 
 function sendJson(socket, message) {

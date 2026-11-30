@@ -1,0 +1,62 @@
+/* Shared with the controller. Admin assets are also served by worker nodes. */
+/* Webfonts from https://brand-assets.security.cisco.com/. */
+@font-face {
+  font-family: "CiscoSans TT";
+  src: url("./fonts/CiscoSansTTLight.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "CiscoSans TT";
+  src: url("./fonts/CiscoSansTTRegular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "CiscoSans TT";
+  src: url("./fonts/CiscoSansTTBold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  font-family: "CiscoSans TT", ui-sans-serif, system-ui, sans-serif;
+  --bg: #0d101c;
+  --canvas:
+    radial-gradient(ellipse at 82% 0%, #2b233c 0%, transparent 50%),
+    radial-gradient(ellipse at 9% 30%, #192940 0%, transparent 55%),
+    linear-gradient(155deg, #171b2a 0%, var(--bg) 69%);
+  --header: #14182a;
+  --surface: rgba(24, 29, 47, .91);
+  --surface-raised: #21283d;
+  --surface-inset: #111625;
+  --line: #3a435d;
+  --hairline: rgba(161, 178, 225, .15);
+  --control-border: #5a6785;
+  --control-bg: #252d44;
+  --control-hover: #344362;
+  --text: #f1f4fc;
+  --subtext: #c3cde1;
+  --muted: #a5b2ce;
+  --accent: #a3beff;
+  --accent-border: #779be8;
+  --accent-tint: #293957;
+  --accent-wash: rgba(132, 167, 255, .13);
+  --accent-purple: #bdacff;
+  --primary: linear-gradient(110deg, #2c53c4, #5b3db5);
+  --primary-hover: linear-gradient(110deg, #355ed0, #6649c1);
+  --primary-text: #fff;
+  --success: #76dcad;
+  --success-tint: #183b32;
+  --warning: #f5c675;
+  --danger: #ffa0a5;
+  --danger-tint: #39202c;
+  --danger-border: #9e5468;
+  --panel-shadow: 0 16px 40px rgba(5, 7, 17, .25);
+}
