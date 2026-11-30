@@ -1,6 +1,9 @@
 const elements = {
   setup: document.querySelector("#node-setup"),
   dashboard: document.querySelector("#admin-dashboard"),
+  slaveLanding: document.querySelector("#slave-landing"),
+  masterAdminLink: document.querySelector("#master-admin-link"),
+  proceedSlaveAdmin: document.querySelector("#proceed-slave-admin"),
   displayLink: document.querySelector("#display-link"),
   nodeName: document.querySelector("#node-name"),
   serverModel: document.querySelector("#server-model"),
@@ -122,6 +125,7 @@ let latestState = null;
 let pollTimer = null;
 let refreshSequence = 0;
 let editingChassisSlot = false;
+let slaveAdminAllowed = false;
 let scheduleHydrated = false;
 let scheduleUseLatest = false;
 let submittingExecution = false;
@@ -355,6 +359,15 @@ async function refresh() {
       return;
     }
     elements.setup.hidden = true;
+    if (state.node.role === "slave" && !slaveAdminAllowed) {
+      elements.masterAdminLink.href = new URL("/admin/", state.savedProfile.masterUrl).href;
+      elements.slaveLanding.hidden = false;
+      elements.dashboard.hidden = true;
+      elements.displayLink.hidden = true;
+      scheduleNextPoll(10000);
+      return;
+    }
+    elements.slaveLanding.hidden = true;
     elements.dashboard.hidden = false;
     syncRunClocks(state);
     render(latestState);
@@ -382,6 +395,7 @@ function renderSetup(profile = {}, reset = false) {
   runClocks.clear();
   renderRunClocks();
   elements.setup.hidden = false;
+  elements.slaveLanding.hidden = true;
   elements.dashboard.hidden = true;
   elements.displayLink.hidden = true;
   if (reset || !elements.nodeSlot.options.length) {
@@ -1554,6 +1568,10 @@ elements.editChassisSlot.addEventListener("click", () => {
   renderSetup(latestState.savedProfile, true);
   elements.nodeSlot.focus();
 });
+elements.proceedSlaveAdmin.addEventListener("click", () => {
+  slaveAdminAllowed = true;
+  refresh();
+});
 elements.saveNode.addEventListener("click", async () => {
   if (!elements.nodeSlot.reportValidity()) return;
   elements.saveNode.disabled = true;
@@ -1571,6 +1589,7 @@ elements.saveNode.addEventListener("click", async () => {
       }),
     });
     editingChassisSlot = false;
+    slaveAdminAllowed = false;
     setMessage(elements.setupMessage, "Node configured.");
     await refresh();
   } catch (error) {

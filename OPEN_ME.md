@@ -27,7 +27,9 @@ the last node profile is retained to prefill the form.
 Choose **Master** for the presentation computer. The master serves the globe
 at `/`, the iPad controller, and the admin UI. Choose **Slave** for an execution
 worker. A slave serves only `/admin/`, redirects `/` there, and requires the
-master's IP address or URL. Every node also requires a unique display name, an
+master's IP address or URL. After setup, the slave's admin page offers a link to
+the master admin and a smaller link to proceed to the slave admin. Every node
+also requires a unique display name, an
 XE130c M8 or XE150c M8 model, and one or more configured CPU/GPU options.
 
 The master accepts one to three registered slaves. All nodes must be able to

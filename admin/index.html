@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=30" />
+  <link rel="stylesheet" href="/admin/admin.css?v=31" />
   <link rel="stylesheet" href="/admin/chassis.css?v=8" />
 </head>
 <body>
@@ -45,6 +45,12 @@
         <label id="master-url-field" for="master-url" hidden>Master server IP or URL<input id="master-url" type="text" placeholder="192.168.1.10:8080" autocomplete="off" /></label>
       </div>
       <div class="setup-actions"><button id="save-node" class="primary-button" type="button">Start this node</button><p id="setup-message" class="form-message" role="status"></p></div>
+    </section>
+
+    <section id="slave-landing" class="panel slave-landing" aria-labelledby="slave-landing-title" hidden>
+      <h2 id="slave-landing-title">Please visit the master node by clicking the link below.</h2>
+      <a id="master-admin-link" class="primary-button" href="/admin/">Go to master admin</a>
+      <button id="proceed-slave-admin" class="slave-admin-link" type="button">Proceed to slave admin</button>
     </section>
 
     <div id="admin-dashboard" hidden>
@@ -336,6 +342,6 @@
   <script src="/admin/chassis.js?v=5"></script>
   <script src="/admin/snapshot-dates.js?v=3"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
-  <script src="/admin/admin.js?v=29"></script>
+  <script src="/admin/admin.js?v=30"></script>
 </body>
 </html>
