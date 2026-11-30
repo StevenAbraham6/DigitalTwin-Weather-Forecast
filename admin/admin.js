@@ -63,6 +63,9 @@ const elements = {
   dataRows: document.querySelector("#saved-snapshots"),
   emptySnapshots: document.querySelector("#empty-snapshots"),
   history: document.querySelector("#run-history"),
+  historyMessage: document.querySelector("#history-message"),
+  historyOptions: document.querySelector("#history-options"),
+  deleteHistoryEntry: document.querySelector("#delete-history-entry"),
   historyPagination: document.querySelector("#history-pagination"),
   historyPageSummary: document.querySelector("#history-page-summary"),
   historyPageNumber: document.querySelector("#history-page-number"),
@@ -132,6 +135,7 @@ let dataRequest = 0;
 let dataNodeSignature = "";
 const historyPageSize = 10;
 let historyPage = 0;
+let openHistoryOptions = null;
 let nodeOptionsSignature = "";
 let selectedActiveRunId = null;
 let runClockInterval = null;
@@ -468,7 +472,7 @@ function render(state) {
   updateRunAvailability();
   chassis.render(state.nodes, activeRuns, elements.executionNode.value);
   renderActive(activeRuns.filter((run) => run.status === "running"));
-  if (!elements.history.contains(document.activeElement)) renderHistory(runs);
+  if (!openHistoryOptions && !elements.history.contains(document.activeElement)) renderHistory(runs);
 }
 
 function renderSchedulePolicy() {
@@ -719,6 +723,7 @@ function renderActive(runs) {
 }
 
 function renderHistory(runs) {
+  closeHistoryOptions();
   const pageCount = Math.max(1, Math.ceil(runs.length / historyPageSize));
   historyPage = Math.min(historyPage, pageCount - 1);
   const start = historyPage * historyPageSize;
@@ -749,7 +754,10 @@ function renderHistory(runs) {
     const nodeCell = document.createElement("td");
     nodeCell.textContent = run.nodeName || "Local node";
     row.append(nodeCell);
-    const actions = document.createElement("td");
+    const actionCell = row.insertCell();
+    const actions = document.createElement("div");
+    actions.className = "history-actions";
+    actionCell.append(actions);
     if (run.status === "queued") {
       const startButton = document.createElement("button");
       startButton.className = "quiet-button";
@@ -770,19 +778,31 @@ function renderHistory(runs) {
     button.textContent = "Details";
     button.addEventListener("click", () => showRun(run));
     actions.append(button);
-    row.append(actions);
+
+    const options = document.createElement("button");
+    const finished = ["complete", "failed", "canceled"].includes(run.status);
+    options.className = "quiet-button history-options-button";
+    options.type = "button";
+    options.textContent = "⋯";
+    options.disabled = !finished || pendingRunActions.has(run.id);
+    options.title = finished ? "Execution options" : "Finish or cancel the execution before deleting its history entry.";
+    options.setAttribute("aria-label", `Options for ${nameInput.value}`);
+    options.setAttribute("aria-controls", elements.historyOptions.id);
+    options.setAttribute("aria-expanded", "false");
+    options.addEventListener("click", () => toggleHistoryOptions(run, options));
+    actions.append(options);
+
     const values = [
       { text: run.status, className: `run-status ${run.status}` },
       { text: formatRunElapsed(run.durationMs) },
       { text: runInputAction(run) === "Reused" ? "Reused" : formatDuration(run.downloadDurationMs) },
       { text: formatDuration(run.inferenceDurationMs) },
       { text: run.snapshotCount == null ? "—" : run.snapshotCount.toLocaleString() },
-      { text: `${capitalize(run.trigger)} · ${runInputAction(run)}` },
       { text: formatDate(run.startedAt || run.queuedAt) },
     ];
     for (const value of values) {
       const cell = document.createElement("td");
-      const content = document.createElement(value.className ? "span" : "span");
+      const content = document.createElement("span");
       content.textContent = value.text;
       if (value.className) content.className = value.className;
       cell.append(content);
@@ -796,6 +816,60 @@ function renderHistory(runs) {
   elements.historyPageNumber.textContent = `Page ${historyPage + 1} of ${pageCount}`;
   elements.historyPrevious.disabled = historyPage === 0;
   elements.historyNext.disabled = historyPage >= pageCount - 1;
+}
+
+function closeHistoryOptions(restoreFocus = false) {
+  if (!openHistoryOptions) return;
+  const { button } = openHistoryOptions;
+  openHistoryOptions = null;
+  elements.historyOptions.hidden = true;
+  button.setAttribute("aria-expanded", "false");
+  if (restoreFocus) button.focus({ preventScroll: true });
+}
+
+function toggleHistoryOptions(run, button) {
+  if (openHistoryOptions?.button === button) {
+    closeHistoryOptions(true);
+    return;
+  }
+  closeHistoryOptions();
+  const panel = elements.historyOptions;
+  const bounds = button.getBoundingClientRect();
+  panel.hidden = false;
+  const left = Math.max(8, Math.min(bounds.right - panel.offsetWidth, window.innerWidth - panel.offsetWidth - 8));
+  const below = bounds.bottom + 6;
+  const top = below + panel.offsetHeight <= window.innerHeight - 8 ? below : Math.max(8, bounds.top - panel.offsetHeight - 6);
+  panel.style.left = `${left}px`;
+  panel.style.top = `${top}px`;
+  openHistoryOptions = { run, button };
+  button.setAttribute("aria-expanded", "true");
+  elements.deleteHistoryEntry.focus({ preventScroll: true });
+}
+
+async function deleteHistoryEntry() {
+  if (!openHistoryOptions) return;
+  const { run, button } = openHistoryOptions;
+  closeHistoryOptions(true);
+  if (pendingRunActions.has(run.id)) return;
+  const name = run.name || `Execution ${run.id.slice(0, 8)}`;
+  if (!window.confirm(`Delete “${name}” from History on this server? Forecast files and saved snapshots are kept.`)) return;
+  pendingRunActions.add(run.id);
+  button.disabled = true;
+  try {
+    await api(`/api/admin/runs/${encodeURIComponent(run.id)}`, { method: "DELETE", body: "{}" });
+    if (document.activeElement === document.body || document.activeElement === button) {
+      elements.refresh.focus({ preventScroll: true });
+    }
+    latestState.runs = latestState.runs.filter((candidate) => candidate.id !== run.id);
+    if (!elements.history.contains(document.activeElement)) renderHistory(latestState.runs);
+    setMessage(elements.historyMessage, `Removed “${name}” from History.`);
+  } catch (error) {
+    setMessage(elements.historyMessage, error.message, true);
+  } finally {
+    pendingRunActions.delete(run.id);
+    button.disabled = false;
+  }
+  await refresh();
 }
 
 function runInputAction(run) {
@@ -1363,6 +1437,21 @@ for (const [index, [tab]] of dashboardTabs.entries()) {
 }
 elements.dataNode.addEventListener("change", loadData);
 elements.dataRefresh.addEventListener("click", loadData);
+elements.deleteHistoryEntry.addEventListener("click", deleteHistoryEntry);
+function dismissHistoryOptionsOutside(event) {
+  if (openHistoryOptions && event.target !== openHistoryOptions.button && !elements.historyOptions.contains(event.target)) {
+    closeHistoryOptions();
+  }
+}
+document.addEventListener("pointerdown", dismissHistoryOptionsOutside);
+document.addEventListener("focusin", dismissHistoryOptionsOutside);
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !openHistoryOptions) return;
+  event.preventDefault();
+  closeHistoryOptions(true);
+});
+document.addEventListener("scroll", () => closeHistoryOptions(), { capture: true, passive: true });
+window.addEventListener("resize", () => closeHistoryOptions());
 elements.historyPrevious.addEventListener("click", () => {
   if (historyPage > 0 && latestState) { historyPage--; renderHistory(latestState.runs); }
 });

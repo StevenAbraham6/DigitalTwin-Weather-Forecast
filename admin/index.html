@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=26" />
+  <link rel="stylesheet" href="/admin/admin.css?v=27" />
   <link rel="stylesheet" href="/admin/chassis.css?v=8" />
 </head>
 <body>
@@ -233,6 +233,7 @@
         <h2>History</h2>
         <button id="refresh" class="quiet-button" type="button">Refresh</button>
       </div>
+      <p id="history-message" class="form-message" role="status"></p>
       <div class="table-wrap">
         <table>
           <thead>
@@ -240,19 +241,21 @@
               <th>Name</th>
               <th>Compute</th>
               <th>Node</th>
-              <th>Details</th>
+              <th>Actions</th>
               <th>Status</th>
               <th>Total</th>
               <th>Download</th>
               <th>Inference</th>
               <th>Snapshots</th>
-              <th>Inputs</th>
               <th>Date &amp; time</th>
             </tr>
           </thead>
           <tbody id="run-history"></tbody>
         </table>
-        <div id="empty-history" class="empty-state">No pipeline executions have been recorded by this server yet.</div>
+        <div id="empty-history" class="empty-state">No executions in History.</div>
+      </div>
+      <div id="history-options" class="history-options" hidden>
+        <button id="delete-history-entry" type="button">Delete entry</button>
       </div>
       <nav id="history-pagination" class="history-pagination" aria-label="History pages" hidden>
         <span id="history-page-summary" aria-live="polite"></span>
@@ -267,7 +270,8 @@
       <div class="panel-heading data-heading">
         <h2>Saved snapshots</h2>
         <div class="data-controls">
-          <label for="data-node">Node <select id="data-node"></select></label>
+          <label for="data-node">Node</label>
+          <select id="data-node"></select>
           <button id="refresh-data" class="quiet-button" type="button">Refresh</button>
         </div>
       </div>
@@ -325,6 +329,6 @@
   <script src="/admin/chassis.js?v=5"></script>
   <script src="/admin/snapshot-dates.js?v=3"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
-  <script src="/admin/admin.js?v=26"></script>
+  <script src="/admin/admin.js?v=27"></script>
 </body>
 </html>

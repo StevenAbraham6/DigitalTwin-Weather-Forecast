@@ -319,8 +319,9 @@ class ClusterService {
   }
 
   recordRemoteRun(nodeId, { run, timing }) {
-    if (run.status === "running" && timing?.runId === run.id) this.recordRunTiming(nodeId, timing);
-    return this.adminService.upsertExternalRun(run);
+    const saved = this.adminService.upsertExternalRun(run);
+    if (saved.status === "running" && timing?.runId === saved.id) this.recordRunTiming(nodeId, timing);
+    return saved;
   }
 
   findNode(nodeId, status) {
@@ -793,9 +794,9 @@ class ClusterService {
         const entry = this.registryEntryForRequest(request, nodeId);
         if (!entry) throw new Error("Unauthorized slave update.");
         entry.lastSeen = new Date().toISOString();
-        entry.pipeline = { ...entry.pipeline, active: ["queued", "running"].includes(body.run.status) };
         const run = { ...body.run, ...this.nodeMetadata(entry.profile), logs: Array.isArray(body.run.logs) ? body.run.logs.slice(-500) : [] };
-        this.recordRemoteRun(nodeId, { run, timing: body.timing });
+        const saved = this.recordRemoteRun(nodeId, { run, timing: body.timing });
+        if (!saved.removedFromHistory) entry.pipeline = { ...entry.pipeline, active: ["queued", "running"].includes(saved.status) };
         sendJson(response, 200, { accepted: true });
       } catch (error) { sendJson(response, 401, { error: error.message }); }
       return true;

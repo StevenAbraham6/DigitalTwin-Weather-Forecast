@@ -316,7 +316,10 @@ class AdminService {
 
   upsertExternalRun(run) {
     const existingIndex = this.state.runs.findIndex((candidate) => candidate.id === run.id);
+    const existing = this.state.runs[existingIndex];
+    if (existing?.removedFromHistory) return existing;
     const copy = JSON.parse(JSON.stringify(run));
+    delete copy.removedFromHistory;
     if (existingIndex === -1) this.state.runs.unshift(copy);
     else this.state.runs[existingIndex] = copy;
     this._save();
@@ -351,8 +354,32 @@ class AdminService {
       storage,
       currentRun: current,
       activeRuns,
-      runs: this.state.runs,
+      runs: this.state.runs.filter((run) => !run.removedFromHistory),
     };
+  }
+
+  removeHistoryEntry(id) {
+    const run = this.state.runs.find((candidate) => candidate.id === id);
+    if (!run) {
+      const error = new Error("Execution not found.");
+      error.code = "RUN_NOT_FOUND";
+      throw error;
+    }
+    if (!["complete", "failed", "canceled"].includes(run.status)) {
+      const error = new Error("Finish or cancel the execution before deleting its history entry.");
+      error.code = "RUN_NOT_FINISHED";
+      throw error;
+    }
+    if (!run.removedFromHistory) {
+      // Keep provenance for saved inputs while removing the entry from the admin history.
+      run.removedFromHistory = true;
+      try { this._save(); }
+      catch (error) {
+        delete run.removedFromHistory;
+        throw error;
+      }
+    }
+    return { deleted: id };
   }
 
   savedSnapshots(detailed = false) {
@@ -442,10 +469,20 @@ class AdminService {
       return true;
     }
     const runMatch = /^\/api\/admin\/runs\/([^/]+)$/.exec(pathname);
+    if (runMatch && request.method === "DELETE") {
+      try {
+        this._assertSameOrigin(request);
+        this._sendJson(response, 200, this.removeHistoryEntry(decodeURIComponent(runMatch[1])));
+      } catch (error) {
+        const status = error.code === "RUN_NOT_FOUND" ? 404 : error.code === "RUN_NOT_FINISHED" ? 409 : 400;
+        this._sendJson(response, status, { error: error.message });
+      }
+      return true;
+    }
     if (runMatch && request.method === "PATCH") {
       try {
         this._assertSameOrigin(request);
-        const run = this.state.runs.find((candidate) => candidate.id === runMatch[1]);
+        const run = this.state.runs.find((candidate) => candidate.id === runMatch[1] && !candidate.removedFromHistory);
         if (!run) {
           this._sendJson(response, 404, { error: "Execution not found." });
           return true;
