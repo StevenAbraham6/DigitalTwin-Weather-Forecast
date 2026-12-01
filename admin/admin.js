@@ -64,6 +64,7 @@ const elements = {
   dataMessage: document.querySelector("#data-message"),
   dataRefresh: document.querySelector("#refresh-data"),
   dataRows: document.querySelector("#saved-snapshots"),
+  snapshotSyncNodes: document.querySelector("#snapshot-sync-nodes"),
   emptySnapshots: document.querySelector("#empty-snapshots"),
   history: document.querySelector("#run-history"),
   historyMessage: document.querySelector("#history-message"),
@@ -428,13 +429,14 @@ function getSelectedNode() {
 
 function updateNodeOptions(nodes = [], schedule = {}) {
   const available = nodes.filter((node) => node.self || node.connected);
-  const signature = available.map((node) => `${node.id}:${node.name}:${node.connected}:${node.active}:${node.config.join(",")}`).join("|");
+  const signature = JSON.stringify(available.map((node) => [node.id, node.name, node.active, node.snapshotReady, node.config]));
   if (signature === nodeOptionsSignature) return;
   const previous = elements.executionNode.value || schedule.nodeId;
   elements.executionNode.replaceChildren(...available.map((node) => {
     const option = document.createElement("option");
     option.value = node.id;
-    option.textContent = `${node.name}${node.self ? " (this node)" : ""}${node.active ? " · busy" : " · available"}`;
+    const status = node.active ? "busy" : node.snapshotReady === false ? "syncing" : "available";
+    option.textContent = `${node.name}${node.self ? " (this node)" : ""} · ${status}`;
     return option;
   }));
   if (available.some((node) => node.id === previous)) elements.executionNode.value = previous;
@@ -495,7 +497,7 @@ function renderSchedulePolicy() {
   const reusesSaved = latestState.schedule.mode === "inference" && !scheduleUseLatest;
   elements.scheduleUseLatest.hidden = !reusesSaved;
   elements.scheduleHint.textContent = reusesSaved
-    ? "This schedule uses saved inputs from its execution node."
+    ? "This schedule uses a saved snapshot."
     : "Scheduled runs use the latest source date and add a timestamp to the execution name.";
 }
 
@@ -554,7 +556,7 @@ function renderDatePreview() {
   else if (action.kind === "outside") parts.push("This date is outside the source archive.");
   else {
     const stamp = action.snapshot?.initializationTime || `${selectedDate}T00:00:00Z`;
-    parts.push(`${action.snapshot ? "Reuses" : "Downloads"} ${formatUtc(stamp)}`);
+    parts.push(`${action.snapshot?.ready === false ? "Syncing" : action.snapshot ? "Reuses" : "Downloads"} ${formatUtc(stamp)}`);
     const end = new Date(Date.parse(stamp) + Number(elements.forecastSteps.value) * 21_600_000);
     parts.push(`Forecast ends ${formatUtc(end)}`);
   }
@@ -619,7 +621,7 @@ function changeCalendarMonth(direction) {
 }
 
 function renderDataNodeOptions(nodes) {
-  const signature = JSON.stringify(nodes.map(({ id, name, connected, active, snapshotDates }) => [id, name, connected, active, snapshotDates]));
+  const signature = JSON.stringify(nodes.map(({ id, name, connected, active, snapshotSync }) => [id, name, connected, active, snapshotSync]));
   if (signature === dataNodeSignature) return false;
   const previous = elements.dataNode.value || elements.executionNode.value;
   dataNodeSignature = signature;
@@ -630,6 +632,27 @@ function renderDataNodeOptions(nodes) {
     return option;
   }));
   if (nodes.some((node) => node.id === previous)) elements.dataNode.value = previous;
+  elements.snapshotSyncNodes.replaceChildren(...nodes.map((node) => {
+    const row = document.createElement("tr");
+    const select = document.createElement("button");
+    select.type = "button";
+    select.className = "quiet-button snapshot-summary-button";
+    select.textContent = node.name;
+    select.addEventListener("click", () => { elements.dataNode.value = node.id; loadData(); });
+    row.insertCell().append(select);
+    const sync = node.snapshotSync;
+    row.insertCell().textContent = sync?.checked ? `${sync.prepared}/${sync.total}` : "—";
+    row.insertCell().textContent = sync?.checked ? `${sync.complete}/${sync.total}` : "—";
+    const status = row.insertCell();
+    if (!node.connected) status.textContent = "Offline";
+    else if (sync?.conflicts) status.textContent = "Needs review";
+    else if (sync?.error) status.textContent = "Sync retry pending";
+    else if (!sync?.checked || sync.prepared < sync.total) status.textContent = "Syncing prepared files";
+    else if (sync.rawPending) status.textContent = "Ready · syncing raw files";
+    else status.textContent = sync.unavailable ? "Ready · raw files unavailable" : "Fully synced";
+    if (sync?.error) status.title = sync.error;
+    return row;
+  }));
   return true;
 }
 
@@ -644,7 +667,6 @@ async function loadData() {
   elements.dataMessage.classList.remove("error");
   try {
     if (!node) throw new Error("Choose a node to see its snapshots.");
-    if (!node.connected) throw new Error(`${node.name} is offline.`);
     const { snapshots } = await api(`${snapshotEndpoint(node.id)}?detail=1`);
     if (request !== dataRequest) return;
     elements.dataMessage.textContent = "";
@@ -653,6 +675,8 @@ async function loadData() {
       const row = document.createElement("tr");
       row.insertCell().textContent = formatUtc(snapshot.initializationTime);
       row.insertCell().textContent = formatBytes(snapshot.bytes);
+      row.insertCell().textContent = snapshot.conflict ? "Needs review" : snapshot.complete ? "Fully synced"
+        : !snapshot.ready ? "Waiting for prepared file" : snapshot.missingRaw ? "Ready · raw files unavailable" : "Ready · syncing raw files";
       const action = row.insertCell();
       const remove = document.createElement("button");
       remove.className = "quiet-button snapshot-delete";
@@ -675,7 +699,7 @@ async function loadData() {
 
 async function deleteSavedSnapshot(node, snapshot, button) {
   const label = formatUtc(snapshot.initializationTime);
-  if (!window.confirm(`Delete the ${label} snapshot from ${node.name}?`)) return;
+  if (!window.confirm(`Delete the ${label} snapshot and its raw files from every node in the cluster?`)) return;
   button.disabled = true;
   try {
     await api(`${snapshotEndpoint(node.id)}/${encodeURIComponent(snapshot.id)}`, { method: "DELETE", body: "{}" });
@@ -687,7 +711,7 @@ async function deleteSavedSnapshot(node, snapshot, button) {
     if (elements.dataNode.value === node.id) {
       await loadData();
       if (elements.dataNode.value === node.id && !elements.dataMessage.classList.contains("error")) {
-        setMessage(elements.dataMessage, `Deleted ${label} from ${node.name}.`);
+        setMessage(elements.dataMessage, `Removed the ${label} snapshot from the cluster.`);
       }
     }
   } catch (error) {
@@ -1369,6 +1393,7 @@ function selectNextAvailableNode(previousNodeId) {
     (node.self || node.connected)
     && !node.active
     && node.pipelineReady
+    && node.snapshotReady !== false
     && node.id !== previousNodeId
   ));
   if (!nextNode) return;
@@ -1473,9 +1498,10 @@ function updateRunAvailability() {
   const node = getSelectedNode();
   const action = selectedDateAction();
   const dateReady = action && !["pending", "outside"].includes(action.kind);
-  elements.runNow.disabled = submittingExecution || !node?.connected || node.active || !node.pipelineReady || !node.snapshotDates || !dateReady;
+  elements.runNow.disabled = submittingExecution || !node?.connected || node.active || !node.pipelineReady || node.snapshotReady === false || !node.snapshotDates || !dateReady;
   elements.queueRun.disabled = elements.runNow.disabled;
   elements.runNow.title = node?.active ? "This node already has an execution."
+    : node?.snapshotReady === false ? "This node is still syncing prepared snapshots."
     : !dateReady ? "Choose an available date." : "Start an execution for the selected date.";
   elements.queueRun.title = elements.runNow.disabled
     ? elements.runNow.title

@@ -9,6 +9,8 @@ import signal
 import subprocess
 import sys
 import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -49,6 +51,36 @@ def select_nvidia_device(compute_device: str, environment: dict[str, str]) -> No
 
 def emit(payload: dict[str, object]) -> None:
     print(EVENT_PREFIX + json.dumps(payload, separators=(",", ":")), flush=True)
+
+
+def coordinate_snapshot(initialization: datetime, run_id: str, inference: bool) -> str | None:
+    url = os.environ.pop("FORECAST_SNAPSHOT_COORDINATOR", None)
+    token = os.environ.pop("FORECAST_SNAPSHOT_TOKEN", "")
+    if not url:
+        return None
+    payload = {"id": initialization.strftime("%Y%m%dT%H%MZ"), "runId": run_id, "inference": inference}
+    request = Request(url, data=json.dumps(payload).encode(), headers={
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+    }, method="POST")
+    announced = False
+    while True:
+        try:
+            with urlopen(request, timeout=8) as response:
+                action = json.load(response)["action"]
+            if action in ("download", "reuse"):
+                return action
+        except HTTPError as error:
+            try:
+                message = json.load(error)["error"]
+            except (ValueError, KeyError, TypeError):
+                message = str(error)
+            raise SystemExit(f"Snapshot coordination failed: {message}") from error
+        except (URLError, TimeoutError):
+            pass
+        if not announced:
+            print(f"Waiting for the cluster snapshot for {initialization.isoformat()}.", flush=True)
+            announced = True
+        time.sleep(3)
 
 
 @contextmanager
@@ -141,8 +173,9 @@ def main() -> None:
     timestamp = initialization.isoformat().replace("+00:00", "Z")
     snapshot_dir = args.work_dir / initialization.strftime("%Y%m%dT%H%MZ")
     prepared = args.base_data.resolve() if args.mode == "inference" else snapshot_dir / "prepared-graphcast-small-1deg.nc"
+    cluster_action = coordinate_snapshot(initialization, args.execution_id, args.mode == "inference")
     reuse = prepared.is_file() and prepared.stat().st_size > 0
-    if args.mode == "inference" and not reuse:
+    if (args.mode == "inference" or cluster_action == "reuse") and not reuse:
         raise SystemExit(f"Reusable base data does not exist: {prepared}")
 
     emit({"type": "metadata", "initializationTime": timestamp, "inputAction": "reuse" if reuse else "download"})

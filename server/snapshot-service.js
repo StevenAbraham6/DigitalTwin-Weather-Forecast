@@ -84,4 +84,8 @@ async function getCdsCoverage() {
   return pendingCoverage;
 }
 
-module.exports = { deleteSnapshotFiles, getCdsCoverage, listSnapshots, preparedPath, snapshotTime };
+function isSnapshotFile(name) {
+  return name === PREPARED || (typeof name === "string" && INPUT_FILE.test(name));
+}
+
+module.exports = { PREPARED, deleteSnapshotFiles, getCdsCoverage, isSnapshotFile, listSnapshots, preparedPath, snapshotTime };

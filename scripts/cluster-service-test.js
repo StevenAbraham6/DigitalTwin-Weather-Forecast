@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { Readable } = require("node:stream");
@@ -271,6 +272,112 @@ async function testHistoryDeletion() {
   }
 }
 
+async function testSnapshotSync() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "digital-twin-snapshot-sync-"));
+  const nodes = [];
+  const prepared = "prepared-graphcast-small-1deg.nc";
+  const first = "20261101T0000Z";
+  const second = "20261112T0000Z";
+  const fresh = "20261123T0000Z";
+
+  async function openNode(id, slot, masterUrl = null) {
+    const projectRoot = path.join(root, id);
+    const publishRoot = path.join(projectRoot, "published");
+    const admin = new AdminService({ projectRoot, publishRoot });
+    const server = http.createServer((request, response) => {
+      const pathname = new URL(request.url, "http://local").pathname;
+      cluster.handleRequest(request, response, pathname).then((handled) => {
+        if (!handled) response.writeHead(404).end();
+      }).catch((error) => response.writeHead(500).end(error.message));
+    });
+    const url = () => `http://127.0.0.1:${server.address().port}`;
+    const cluster = new ClusterService({ projectRoot, publishRoot, adminService: admin, publicUrl: url });
+    cluster.profile = { id, slot, name: id, role: masterUrl ? "slave" : "master", serverModel: "XE130c M8", config: ["cpu_12c"], masterUrl };
+    await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+    const node = { id, url, cluster, admin, server };
+    nodes.push(node);
+    return node;
+  }
+
+  function writeSnapshot(node, id) {
+    const directory = path.join(node.admin.workDir, id);
+    fs.mkdirSync(directory, { recursive: true });
+    for (const file of [prepared, "pressure.nc", "surface.nc", "precipitation-hourly.nc"]) {
+      fs.writeFileSync(path.join(directory, file), `${id} ${file}\n`);
+    }
+  }
+
+  async function syncUntil(master, condition) {
+    for (let pass = 0; pass < 24; pass++) {
+      await master.cluster.snapshots.refresh();
+      await Promise.all([...master.cluster.snapshots.rawTransfers.values()]);
+      if (condition()) return;
+    }
+    assert.fail("Snapshot sync did not converge.");
+  }
+
+  try {
+    const master = await openNode("master", 1);
+    const a = await openNode("worker-a", 2, master.url());
+    const b = await openNode("worker-b", 3, master.url());
+    const c = await openNode("worker-c", 4, master.url());
+    writeSnapshot(a, first);
+    writeSnapshot(b, second);
+    assert.equal(c.cluster.snapshotReady(c.id), false);
+    for (const worker of [a, b, c]) await worker.cluster.registerWithMaster();
+    await syncUntil(master, () => c.cluster.snapshotReady(c.id));
+    assert.equal(c.cluster.snapshotReady(c.id), true);
+    assert.equal(c.cluster.snapshots.summary(c.id).prepared, 2);
+    assert.ok(c.cluster.snapshots.summary(c.id).complete < 2);
+    await syncUntil(master, () => nodes.every((node) => master.cluster.snapshots.summary(node.id).complete === 2));
+    const fixtures = [first, second];
+    for (const node of nodes) {
+      for (const id of fixtures) {
+        assert.equal(fs.readFileSync(path.join(node.admin.workDir, id, prepared), "utf8"), `${id} ${prepared}\n`);
+      }
+    }
+
+    async function reserve(worker, runId, id, inference = false) {
+      const env = worker.cluster.snapshotEnvironment();
+      const response = await fetch(env.FORECAST_SNAPSHOT_COORDINATOR, {
+        method: "POST", headers: { Authorization: `Bearer ${env.FORECAST_SNAPSHOT_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ runId, id, inference }),
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()).action;
+    }
+    const permissions = await Promise.all([reserve(a, "a-download", fresh), reserve(b, "b-download", fresh)]);
+    assert.deepEqual(permissions.toSorted(), ["download", "wait"]);
+    const origin = permissions[0] === "download" ? a : b;
+    const peer = origin === a ? b : a;
+    writeSnapshot(origin, fresh);
+    await syncUntil(master, () => nodes.every((node) => master.cluster.snapshots.summary(node.id).complete === 3));
+    assert.equal(await reserve(peer, peer === a ? "a-download" : "b-download", fresh), "reuse");
+    assert.equal(await reserve(c, "c-inference", first, true), "reuse");
+    await assert.rejects(master.cluster.snapshots.remove(first), { code: "SNAPSHOT_IN_USE" });
+    master.admin.state.runs.push({ id: "c-inference", status: "complete" });
+    await master.cluster.snapshots.refresh();
+
+    const cEntry = master.cluster.registry.get(c.id);
+    cEntry.lastSeen = null;
+    await master.cluster.nodeSnapshots(b.id, first, true);
+    assert.ok(fs.existsSync(path.join(c.admin.workDir, first, prepared)));
+    assert.equal(fs.existsSync(path.join(master.admin.workDir, first, prepared)), false);
+    await syncUntil(master, () => [a, b].every((node) => !fs.existsSync(path.join(node.admin.workDir, first, prepared))));
+    await c.cluster.registerWithMaster();
+    await syncUntil(master, () => !fs.existsSync(path.join(c.admin.workDir, first, prepared)));
+    assert.deepEqual(master.cluster.snapshots.rows(c.id, true).map((row) => row.id), [fresh, second]);
+  } finally {
+    for (const { admin, cluster, server } of nodes) {
+      cluster.close();
+      admin.close();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   assert.equal(normalizeMasterUrl("192.168.1.10:8090"), "http://192.168.1.10:8090");
   assert.equal(computeDeviceFor("cpu_32c"), "cpu");
@@ -533,7 +640,8 @@ async function main() {
     fs.rmSync(root, { recursive: true, force: true });
   }
   await testHistoryDeletion();
-  console.log("Node profile, concurrent execution, cancellation routing, shared history pins and retention, progress ingestion, compute mapping, and forecast transfer passed.");
+  await testSnapshotSync();
+  console.log("Cluster profiles, execution controls, history, telemetry, forecast transfer, and snapshot replication passed.");
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

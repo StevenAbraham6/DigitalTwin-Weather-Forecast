@@ -136,6 +136,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .date-preview { margin-top: 13px; min-height: 2.6em; color: var(--text); font-size: .88rem; line-height: 1.55; }
 .data-heading { align-items: center; gap: 14px; }
 .data-heading h2 { margin: 0; }
+.snapshot-summary { margin-bottom: 1.25rem; }
+.snapshot-summary-button { text-align: start; }
 .data-controls { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .data-controls label { font-size: .8125rem; }
 .data-controls select { width: clamp(7rem, 13vw, 15rem); min-width: 0; font-size: .875rem; }

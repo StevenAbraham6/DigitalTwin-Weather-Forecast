@@ -1,4 +1,5 @@
 import sys
+from io import BytesIO
 from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
@@ -10,6 +11,26 @@ import pytest
 import xarray as xr
 
 from forecast_engine.ingest import era5t
+
+
+def test_cluster_runner_waits_for_prepared_replica(monkeypatch):
+    script = Path(__file__).resolve().parents[1] / "scripts" / "run_admin_pipeline.py"
+    coordinate = run_path(str(script))["coordinate_snapshot"]
+    actions = iter((b'{"action":"wait"}', b'{"action":"reuse"}'))
+    requests = []
+
+    def send(request, timeout):
+        requests.append(request)
+        return BytesIO(next(actions))
+
+    monkeypatch.setenv("FORECAST_SNAPSHOT_COORDINATOR", "http://127.0.0.1:8080/reserve")
+    monkeypatch.setenv("FORECAST_SNAPSHOT_TOKEN", "test-credential")
+    monkeypatch.setitem(coordinate.__globals__, "urlopen", send)
+    monkeypatch.setattr(coordinate.__globals__["time"], "sleep", lambda _: None)
+    assert coordinate(datetime(2026, 1, 1, tzinfo=UTC), "test-run", False) == "reuse"
+    assert len(requests) == 2
+    assert requests[0].get_header("Authorization") == "Bearer test-credential"
+    assert b'"id": "20260101T0000Z"' in requests[0].data
 
 
 def test_midnight_retrieval_requests_only_the_required_hours(monkeypatch, tmp_path):

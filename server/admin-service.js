@@ -320,11 +320,13 @@ class AdminService {
     });
   }
 
-  setCallbacks({ onRunUpdated, onScheduleRun, onValidateSchedule, canSchedule, runMetadata } = {}) {
+  setCallbacks({ onRunUpdated, onScheduleRun, onValidateSchedule, canSchedule, runMetadata, snapshotEnvironment, snapshotSelection } = {}) {
     if (onRunUpdated !== undefined) this.onRunUpdated = onRunUpdated;
     if (onScheduleRun !== undefined) this.onScheduleRun = onScheduleRun;
     if (onValidateSchedule !== undefined) this.onValidateSchedule = onValidateSchedule;
     if (canSchedule !== undefined) this.canSchedule = canSchedule;
+    if (snapshotEnvironment !== undefined) this.snapshotEnvironment = snapshotEnvironment;
+    if (snapshotSelection !== undefined) this.snapshotSelection = snapshotSelection;
     if (runMetadata !== undefined) this.runMetadata = runMetadata;
   }
 
@@ -796,7 +798,9 @@ class AdminService {
       throw new Error(`Pipeline environment is not installed. Run ${setupCommand} first.`);
     }
     const steps = validateForecastSteps(run.steps);
-    const selected = run.requestedDate ? snapshotForDate(this.savedSnapshots(), run.requestedDate)?.snapshot : null;
+    const selected = run.requestedDate
+      ? snapshotForDate(this.snapshotSelection?.() ?? this.savedSnapshots(), run.requestedDate)?.snapshot
+      : null;
     const mode = run.requestedDate ? (selected ? "inference" : "full") : validateRunMode(run.mode);
     const reusableBaseData = selected ? {
       path: preparedPath(this.workDir, selected.id),
@@ -839,6 +843,7 @@ class AdminService {
       detached: process.platform !== "win32",
       env: {
         ...process.env,
+        ...this.snapshotEnvironment?.(),
         PYTHONUNBUFFERED: "1",
         PYTHONPATH: [path.join(this.pipelineRoot, "src"), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter),
       },
@@ -846,6 +851,7 @@ class AdminService {
     });
     this.activeProcess = child;
     this.activeRunId = run.id;
+    run.snapshotProcessId = this.snapshotEnvironment ? child.pid : null;
     this.activeRunStartedAt = monotonicStart;
     run.status = "running";
     this._save();
@@ -997,6 +1003,7 @@ class AdminService {
     this.activeRunStartedAt = null;
     run.endedAt = new Date().toISOString();
     run.durationMs = elapsedMs ?? durationMs(run.startedAt, run.endedAt);
+    run.snapshotProcessId = null;
     if (run.cancelRequestedAt) {
       run.stage = "canceled";
       run.status = "canceled";

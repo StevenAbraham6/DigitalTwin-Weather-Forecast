@@ -7,7 +7,7 @@ Digital Twin Earth is an interactive 3D globe for exploring weather forecasts. I
 - Rotate and zoom the globe, search for a city, and explore temperature, precipitation, and wind layers over a forecast timeline.
 - Pair an iPad on the local network to control the camera, location, layers, and playback.
 - Run, queue, and schedule forecast jobs; inspect progress, execution history, and stored data in the admin dashboard.
-- Connect up to three worker nodes to a master, run forecasts on a selected node, and view each node's published results on the globe.
+- Connect up to four worker nodes to a master, depending on chassis slots, run forecasts on a selected node, and view each node's published results on the globe.
 
 The display and controller are served by a local Node.js process. The optional Python forecast engine downloads inputs, runs inference, and publishes data for the display. Forecasts need to be generated or already available before the weather layers can show pipeline results.
 

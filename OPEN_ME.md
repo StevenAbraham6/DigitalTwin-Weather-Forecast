@@ -32,7 +32,7 @@ the master admin and a smaller link to proceed to the slave admin. Every node
 also requires a unique display name, an
 XE130c M8 or XE150c M8 model, and one or more configured CPU/GPU options.
 
-The master accepts one to three registered slaves. All nodes must be able to
+The master accepts up to four registered slaves, depending on occupied chassis slots. All nodes must be able to
 reach each other's configured HTTP ports over the local network.
 
 ## iPad controller
@@ -85,15 +85,22 @@ needed by the globe. Native NetCDF artifacts remain local to the execution
 node. On the master globe, the former weather-data selector is a node selector;
 choosing a node loads that node's latest transferred pipeline result.
 
-The execution form controls the name, compute device, forecast-frame count,
-and **Date**. A saved date or one in its 10-day reuse window uses the node's
-saved inputs. Other selectable dates download the inputs for midnight UTC.
-Slashed dates are awaiting ERA5T release and fall outside the node's reuse windows.
-All nodes use the master's source cutoff. Forecast-frame count
-controls the globe's forecast length. The **Data** tab lists saved inputs by
-node and lets you delete snapshots that are idle. The calendar refreshes after
-deletion. Recurring runs use the latest available source date unless the
-schedule was saved with the legacy inference-only option.
+The execution calendar uses the cluster catalog and the master's ERA5T cutoff.
+A saved date or a date in its 10-day reuse window uses saved inputs. Other
+selectable dates request a midnight UTC snapshot. The master grants one download
+at a time per missing snapshot across the cluster.
+
+Upgrade every node to the same version before using snapshot sync. Nodes
+exchange copies of their existing inputs when they join. The sync verifies
+checksums and preserves conflicting files for review. A node can accept
+executions once it has all prepared snapshots. Raw pressure, surface, and rain
+files continue syncing in the background. The Live chassis shows an information
+icon during raw-file sync. The Data tab shows sync counts and lists snapshots
+for the selected node. Deleting a snapshot applies to the entire cluster once
+it is idle, including offline nodes when they reconnect.
+
+Recurring runs use the latest available source date unless the schedule was
+saved with the legacy inference-only option.
 
 CPU is the portable default. On an NVIDIA Linux server, install the pinned CUDA
 12 JAX backend before selecting **GPU · NVIDIA L4** in the form:

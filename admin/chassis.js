@@ -217,17 +217,28 @@ class ChassisView {
     const details = chassisElement("div", "chassis-details");
     details.id = `chassis-details-${lower.number}`;
     details.setAttribute("role", "tooltip");
-    face.append(select, action, details);
+    const sync = chassisElement("span", "chassis-sync");
+    sync.hidden = true;
+    const syncIcon = chassisElement("span", "chassis-sync-icon", "i");
+    syncIcon.tabIndex = 0;
+    syncIcon.setAttribute("role", "img");
+    syncIcon.setAttribute("aria-label", "ERA5T file sync");
+    const syncTip = chassisElement("span", "chassis-sync-tooltip");
+    syncTip.id = `chassis-sync-${lower.number}`;
+    syncTip.setAttribute("role", "tooltip");
+    syncIcon.setAttribute("aria-describedby", syncTip.id);
+    sync.append(syncIcon, syncTip);
+    face.append(select, action, details, sync);
 
     const callout = chassisElement("div", "chassis-callout");
     callout.style.setProperty("--slot-row", row);
     callout.style.setProperty("--slot-height", slots.length);
-    return { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label };
+    return { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label, sync, syncTip };
   }
 
   updateBay(bay, node, run, selected) {
-    const { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label } = bay;
-    const state = run?.status || (node.active ? "running" : node.connected ? "idle" : "offline");
+    const { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label, sync, syncTip } = bay;
+    const state = run?.status || (node.active ? "running" : !node.connected ? "offline" : node.snapshotReady === false ? "syncing" : "idle");
     const queued = run?.status === "queued";
     const running = run?.status === "running";
     const stopping = Boolean(run?.cancelRequestedAt);
@@ -240,6 +251,8 @@ class ChassisView {
     select.setAttribute("aria-pressed", String(selected));
     select.setAttribute("aria-label", `${node.name}, slot ${label}, ${status}${connection}${node.connected ? ". Select for execution." : ""}`);
     select.setAttribute("aria-disabled", String(!node.connected));
+    sync.hidden = !node.connected || !node.snapshotSync?.rawPending;
+    if (!sync.hidden) syncTip.textContent = `Syncing raw ERA5T files. ${node.snapshotSync.complete} of ${node.snapshotSync.total} snapshots fully synced.`;
 
     bay.runningId = running ? run.id : null;
     elapsed.hidden = !queued && !running;
@@ -257,7 +270,7 @@ class ChassisView {
       action.textContent = queued ? "▶" : "■";
       action.setAttribute("aria-label", text);
       action.title = node.connected ? text : `${node.name} is offline`;
-      action.disabled = !node.connected || pending || stopping;
+      action.disabled = !node.connected || pending || stopping || (queued && node.snapshotReady === false);
       action.onclick = () => (queued ? this.startRun : this.stopRun)(run, action);
     }
 

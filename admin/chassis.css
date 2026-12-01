@@ -21,6 +21,7 @@
 .chassis-panel [data-state="idle"] { --node-accent: var(--idle); }
 .chassis-panel [data-state="offline"] { --node-accent: var(--offline); }
 .chassis-panel [data-state="queued"] { --node-accent: var(--queued); }
+.chassis-panel [data-state="syncing"] { --node-accent: var(--queued); }
 .chassis-panel [data-state="running"] { --node-accent: var(--running); }
 
 .chassis-stage {
@@ -99,6 +100,14 @@
 }
 
 .chassis-bay:hover, .chassis-bay:focus-within { z-index: 2; }
+
+.chassis-sync { position: absolute; z-index: 3; top: 50%; right: calc(100% + 3px); translate: 0 -50%; }
+.chassis-bay.right .chassis-sync { left: calc(100% + 3px); right: auto; }
+.chassis-sync:hover, .chassis-sync:focus-within { z-index: 5; }
+.chassis-sync-icon { display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid var(--accent-border); border-radius: 50%; background: var(--surface-inset); color: var(--text); font: 650 10px/1 system-ui, sans-serif; }
+.chassis-sync-tooltip { display: none; position: absolute; top: calc(100% + 4px); left: 0; width: max-content; max-width: min(13rem, 55vw); padding: 6px 8px; border: 1px solid var(--control-border); border-radius: var(--control-radius); background: var(--surface-raised); color: var(--text); font-size: .75rem; }
+.chassis-bay.right .chassis-sync-tooltip { right: 0; left: auto; }
+.chassis-sync:hover .chassis-sync-tooltip, .chassis-sync:focus-within .chassis-sync-tooltip { display: block; }
 
 .chassis-slot-number, .chassis-node-label, .chassis-action {
   z-index: 1;

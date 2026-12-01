@@ -13,6 +13,7 @@ const { StormService } = require("./storm-service.js");
 const projectRoot = path.resolve(__dirname, "..");
 const port = Number(process.env.PORT) || 8080;
 const host = process.env.HOST || "0.0.0.0";
+const loopbackHost = host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "[::1]" : host.includes(":") ? `[${host}]` : host;
 const maxMessageBytes = 32 * 1024;
 const sessions = new Map();
 const forecastPublishRoot = path.join(projectRoot, "pipeline", "output", "era5t-graphcast-small", "published");
@@ -72,6 +73,7 @@ clusterService = new ClusterService({
   publishRoot: forecastPublishRoot,
   adminService,
   publicUrl: () => `http://${localAddress()}:${port}`,
+  localUrl: () => `http://${loopbackHost}:${port}`,
   dataRoot: process.env.CLUSTER_DATA_ROOT || null,
 });
 
@@ -228,6 +230,10 @@ function safeFilePath(urlPath) {
     return clusterService.resolveForecastPath(pathname);
   }
   const filePath = path.resolve(projectRoot, `.${pathname}`);
+  const adminDataRoot = path.join(projectRoot, "pipeline", "admin-data");
+  if (filePath === adminDataRoot || filePath.startsWith(`${adminDataRoot}${path.sep}`)) return null;
+  const clusterDataRoot = path.resolve(clusterService.dataRoot);
+  if (clusterDataRoot !== projectRoot && (filePath === clusterDataRoot || filePath.startsWith(`${clusterDataRoot}${path.sep}`))) return null;
   return filePath === projectRoot || filePath.startsWith(`${projectRoot}${path.sep}`) ? filePath : null;
 }
 

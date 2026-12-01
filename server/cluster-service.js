@@ -5,6 +5,7 @@ const { isFinishedRun } = require("./admin-service.js");
 const { TelemetryService } = require("./telemetry-service.js");
 const { models: NODE_MODELS, slots: CHASSIS_SLOTS, occupiedSlots } = require("../admin/chassis-layout.js");
 const { getCdsCoverage } = require("./snapshot-service.js");
+const { ClusterSnapshots, ROUTE: SNAPSHOT_SYNC_ROUTE } = require("./cluster-snapshots.js");
 
 const NODE_CONFIGS = ["cpu_12c", "cpu_20c", "cpu_32c", "gpu_amd", "gpu_l4", "gpu_rtx_pro_4500"];
 const CONFIG_LABELS = {
@@ -22,10 +23,10 @@ function readJson(filePath, fallback) {
   try { return JSON.parse(fs.readFileSync(filePath, "utf8")); } catch { return fallback; }
 }
 
-function writeJson(filePath, value) {
+function writeJson(filePath, value, mode) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const temporary = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode });
   fs.renameSync(temporary, filePath);
 }
 
@@ -143,14 +144,16 @@ async function requestJson(url, options = {}) {
 }
 
 class ClusterService {
-  constructor({ projectRoot, publishRoot, adminService, publicUrl, dataRoot = null, telemetryService = null }) {
+  constructor({ projectRoot, publishRoot, adminService, publicUrl, localUrl = publicUrl, dataRoot = null, telemetryService = null }) {
     this.projectRoot = projectRoot;
     this.publishRoot = publishRoot;
     this.adminService = adminService;
     this.publicUrl = publicUrl;
+    this.localUrl = localUrl;
     this.dataRoot = dataRoot || path.join(projectRoot, "pipeline", "admin-data");
     this.profilePath = path.join(this.dataRoot, "node-profile.json");
     this.registryPath = path.join(this.dataRoot, "cluster-registry.json");
+    this.masterCredentialsPath = path.join(this.dataRoot, "snapshot-master-credentials.json");
     this.forecastRoot = path.join(this.dataRoot, "node-forecasts");
     this.telemetry = telemetryService || new TelemetryService({ dataRoot: this.dataRoot });
     this.savedProfile = readJson(this.profilePath, { id: crypto.randomUUID(), role: "master", name: "Master", serverModel: "XE130c M8", config: ["cpu_12c"] });
@@ -165,17 +168,23 @@ class ClusterService {
     this.pendingTelemetryUploads = new Map();
     this.telemetryTasks = new Map();
     this.flushingTelemetry = false;
+    this.snapshots = adminService.workDir ? new ClusterSnapshots(this, requestJson) : null;
+    this.snapshotTimer = null;
+    this.masterSeenAt = 0;
     adminService.setCallbacks({
       onRunUpdated: (run, finished) => this.handleRunUpdated(run, finished),
       onScheduleRun: (trigger, options) => this.startRun(trigger, options),
       onValidateSchedule: (schedule, body) => this.validateScheduledRun(schedule, body),
-      canSchedule: () => this.isConfigured(),
+      canSchedule: () => this.isConfigured() && this.snapshotReady(this.adminService.state?.schedule?.nodeId || this.profile.id),
+      snapshotEnvironment: () => this.snapshotEnvironment(),
+      snapshotSelection: () => this.snapshots?.rows(this.profile.id, false),
       runMetadata: () => this.profile ? this.nodeMetadata(this.profile) : {},
     });
   }
 
   close() {
     if (this.registrationTimer) clearInterval(this.registrationTimer);
+    if (this.snapshotTimer) clearInterval(this.snapshotTimer);
     for (const timer of this.reportTimers.values()) clearTimeout(timer);
     this.telemetry.close();
   }
@@ -183,6 +192,31 @@ class ClusterService {
   isMaster() { return this.profile?.role === "master"; }
   isSlave() { return this.profile?.role === "slave"; }
   isConfigured() { return Boolean(this.profile); }
+
+  nodeConnected(entry) { return Boolean(entry.lastSeen && Date.now() - Date.parse(entry.lastSeen) < ONLINE_WINDOW_MS); }
+
+  snapshotReady(nodeId) {
+    if (!this.snapshots) return true;
+    if (this.isSlave() && (!this.snapshots.workerCatalogReceived || Date.now() - this.masterSeenAt >= ONLINE_WINDOW_MS)) return false;
+    if (this.isMaster() && nodeId !== this.profile.id) {
+      const entry = this.registry.get(nodeId);
+      if (entry?.pipeline?.snapshotSync !== true || !this.nodeConnected(entry)) return false;
+    }
+    return this.snapshots.isReady(nodeId);
+  }
+
+  requireSnapshotReady(nodeId) {
+    if (!this.snapshotReady(nodeId)) throw Object.assign(new Error("The selected node is still syncing prepared snapshots."), { code: "SNAPSHOT_SYNC" });
+  }
+
+  snapshotEnvironment() {
+    if (!this.snapshots || !this.profile) return {};
+    const base = this.isMaster() ? this.localUrl() : this.profile.masterUrl;
+    return {
+      FORECAST_SNAPSHOT_COORDINATOR: `${base}${SNAPSHOT_SYNC_ROUTE}/reserve?nodeId=${encodeURIComponent(this.profile.id)}`,
+      FORECAST_SNAPSHOT_TOKEN: (this.isMaster() ? this.snapshots.localToken : this.masterToken) || "",
+    };
+  }
 
   nodeMetadata(profile) {
     return { nodeId: profile.id, nodeName: profile.name, serverModel: profile.serverModel, nodeConfig: profile.config };
@@ -197,9 +231,22 @@ class ClusterService {
     this.profile = profile;
     this.telemetry.setGpuConfigs(profile.config);
     this.masterToken = null;
+    this.masterSeenAt = 0;
     this.chassisRegistrationError = null;
     if (this.registrationTimer) clearInterval(this.registrationTimer);
+    if (this.snapshotTimer) clearInterval(this.snapshotTimer);
+    if (this.snapshots) {
+      this.snapshots.inventories.clear();
+      this.snapshots.workerCatalogReceived = false;
+      if (this.isMaster()) {
+        this.snapshots.refresh();
+        this.snapshotTimer = setInterval(() => this.snapshots.refresh(), 2_500);
+        this.snapshotTimer.unref();
+      }
+    }
     if (this.isSlave()) {
+      const credentials = this.snapshots && readJson(this.masterCredentialsPath, null);
+      if (credentials?.masterUrl === profile.masterUrl) this.masterToken = credentials.token;
       for (const run of this.adminService.state?.runs || []) {
         if (isFinishedRun(run)
           && !this.adminService.historyDeletion(run.id) && this.telemetry.has(run.id)) this.pendingTelemetryUploads.set(run.id, run);
@@ -240,6 +287,8 @@ class ClusterService {
       activeRunId: activeRun?.id || null,
       reusableBaseData: status.pipeline.reusableBaseData,
       snapshotDates: Boolean(status.pipeline.snapshotDates),
+      snapshotReady: this.snapshotReady(profile.id),
+      snapshotSync: this.snapshots?.summary(profile.id),
       forecastAvailable: fs.existsSync(path.join(this.publishRoot, "catalog.json")),
       telemetry: this.telemetry.latest,
     });
@@ -250,7 +299,7 @@ class ClusterService {
     const nodes = [this.localNode(status)];
     if (!this.isMaster()) return nodes;
     for (const entry of this.registry.values()) {
-      const connected = Boolean(entry.lastSeen && Date.now() - new Date(entry.lastSeen).getTime() < ONLINE_WINDOW_MS);
+      const connected = this.nodeConnected(entry);
       const activeRun = status.runs.find((run) => ["queued", "running"].includes(run.status) && run.nodeId === entry.profile.id);
       nodes.push(publicNode(entry.profile, {
         self: false,
@@ -261,6 +310,8 @@ class ClusterService {
         activeRunId: activeRun?.id || null,
         reusableBaseData: entry.pipeline?.reusableBaseData || null,
         snapshotDates: Boolean(entry.pipeline?.snapshotDates),
+        snapshotReady: connected && this.snapshotReady(entry.profile.id),
+        snapshotSync: this.snapshots?.summary(entry.profile.id),
         forecastAvailable: fs.existsSync(path.join(this.forecastRoot, entry.profile.id, "catalog.json")),
         telemetry: entry.telemetry || null,
       }));
@@ -425,6 +476,7 @@ class ClusterService {
     const status = await this.adminService.status();
     const node = this.findNode(body.nodeId || this.profile.id, status);
     if (!node || !node.connected) throw new Error("The scheduled node is not connected.");
+    if (schedule.enabled) this.requireSnapshotReady(node.id);
     const compute = this.validateCompute(node, body.computeConfig);
     schedule.computeDevice = compute.computeDevice;
     if (schedule.enabled && schedule.mode === "inference" && !node.reusableBaseData) throw new Error("An inference-only schedule requires base data from a previous full pipeline run on that node.");
@@ -445,6 +497,7 @@ class ClusterService {
     const node = this.findNode(nodeId, status);
     if (!node) throw new Error("Selected node was not found.");
     if (!node.connected) throw new Error(`${node.name} is offline.`);
+    this.requireSnapshotReady(nodeId);
     if (options.requestedDate != null && !node.snapshotDates) throw new Error(`${node.name} needs the date picker update.`);
     if (node.active) {
       const error = new Error(`${node.name} is already running a pipeline execution.`);
@@ -468,6 +521,16 @@ class ClusterService {
 
   async nodeSnapshots(nodeId, snapshotId, detailed) {
     if (!this.profile) throw new Error("Configure this server before managing snapshots.");
+    if (this.snapshots) {
+      if (nodeId !== this.profile.id && (!this.isMaster() || !this.registry.has(nodeId))) throw new Error("Selected node was not found.");
+      if (snapshotId === null) return { snapshots: this.snapshots.rows(nodeId, detailed) };
+      if (this.isMaster()) return this.snapshots.remove(snapshotId);
+      if (!this.masterToken) throw new Error("Connect to the master before deleting a cluster snapshot.");
+      return requestJson(`${this.profile.masterUrl}${SNAPSHOT_SYNC_ROUTE}/delete?nodeId=${encodeURIComponent(this.profile.id)}`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.masterToken}` },
+        body: JSON.stringify({ id: snapshotId }),
+      });
+    }
     if (nodeId === this.profile.id) return snapshotId === null
       ? { snapshots: this.adminService.savedSnapshots(detailed) }
       : this.adminService.removeSnapshot(snapshotId);
@@ -511,6 +574,7 @@ class ClusterService {
     }
     if (run.status !== "queued") throw new Error("This pipeline execution is not queued.");
     const nodeId = run.nodeId || this.profile.id;
+    this.requireSnapshotReady(nodeId);
     if (nodeId === this.profile.id) return this.adminService.startQueuedRun(runId);
     if (!this.isMaster()) throw new Error("Only a master node can start another node's queued execution.");
     const entry = this.registry.get(nodeId);
@@ -578,9 +642,13 @@ class ClusterService {
     try {
       const status = await this.adminService.status();
       if (profile !== this.profile) return;
+      if (this.snapshots && !this.masterToken) {
+        this.masterToken = crypto.randomBytes(32).toString("base64url");
+        writeJson(this.masterCredentialsPath, { masterUrl: profile.masterUrl, token: this.masterToken }, 0o600);
+      }
       const result = await requestJson(`${profile.masterUrl}/api/cluster/register`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(this.masterToken ? { Authorization: `Bearer ${this.masterToken}` } : {}) },
         body: JSON.stringify({
           profile,
           baseUrl: this.publicUrl(),
@@ -589,6 +657,7 @@ class ClusterService {
             active: status.pipeline.active,
             reusableBaseData: status.pipeline.reusableBaseData,
             snapshotDates: status.pipeline.snapshotDates,
+            snapshotSync: Boolean(this.snapshots),
           },
           telemetry: this.telemetry.latest,
           timing: this.localRunTiming(status.currentRun),
@@ -598,7 +667,11 @@ class ClusterService {
         }),
       });
       if (profile !== this.profile) return;
+      if (this.snapshots && this.masterToken !== result.token) {
+        writeJson(this.masterCredentialsPath, { masterUrl: profile.masterUrl, token: result.token }, 0o600);
+      }
       this.masterToken = result.token;
+      this.masterSeenAt = Date.now();
       this.chassisRegistrationError = null;
       this.adminService.syncHistoryPins(result.master?.id, result.historyPins);
       for (const id of result.historyDeletions || []) {
@@ -631,6 +704,7 @@ class ClusterService {
   }
 
   async handleRunUpdated(run, finished) {
+    if (this.isMaster() && (run.baseDataPath || finished)) this.snapshots?.refresh();
     if (run.status === "running") this.telemetry.setActiveRun(run);
     else this.telemetry.updateRun(run);
     if (finished) {
@@ -772,7 +846,65 @@ class ClusterService {
     return target === root || target.startsWith(`${root}${path.sep}`) ? target : null;
   }
 
+  async handleSnapshotSync(request, response, suffix) {
+    try {
+      const { searchParams } = new URL(request.url, "http://localhost");
+      const nodeId = searchParams.get("nodeId");
+      if (this.isMaster() && ["/reserve", "/delete"].includes(suffix) && request.method === "POST") {
+        if (!(nodeId === this.profile.id && this.authorized(request, this.snapshots.localToken)) && !this.registryEntryForRequest(request, nodeId)) {
+          sendJson(response, 401, { error: "Unauthorized snapshot coordination request." });
+          return true;
+        }
+        const body = await collectJson(request);
+        sendJson(response, 200, suffix === "/delete" ? await this.snapshots.remove(body.id) : this.snapshots.reserve(nodeId, body));
+        return true;
+      }
+      if (!this.isSlave() || !this.authorized(request, this.masterToken)) {
+        sendJson(response, 401, { error: "Unauthorized snapshot sync request." });
+        return true;
+      }
+      if (suffix === "/inventory" && request.method === "GET") {
+        sendJson(response, 200, { inventory: await this.snapshots.refreshWorkerLocal(), running: this.snapshots.localRunningExecutions() });
+        return true;
+      }
+      if (suffix === "/state" && request.method === "PUT") {
+        const state = await collectJson(request, 32 * 1024 * 1024);
+        sendJson(response, 200, { inventory: await this.snapshots.acceptState(state) });
+        return true;
+      }
+      const file = /^\/file\/([^/]+)\/([^/]+)$/.exec(suffix);
+      if (file && request.method === "GET") {
+        await this.snapshots.serveFile(response, file[1], decodeURIComponent(file[2]));
+        return true;
+      }
+      if (file && request.method === "PUT") {
+        const id = file[1];
+        const name = decodeURIComponent(file[2]);
+        const expected = this.snapshots.workerState.state.snapshots[id]?.[name];
+        if (!expected || expected.sha256 !== request.headers["x-snapshot-sha256"] || expected.bytes !== Number(request.headers["content-length"])) {
+          throw new Error("The transfer does not match the snapshot catalog.");
+        }
+        await this.snapshots.files.receive(id, name, expected, request,
+          () => this.snapshots.workerState.state.snapshots[id]?.[name]?.sha256 === expected.sha256);
+        await this.snapshots.refreshWorkerLocal();
+        sendJson(response, 200, { received: true });
+        return true;
+      }
+      sendJson(response, 404, { error: "Unknown snapshot sync request." });
+    } catch (error) {
+      request.resume();
+      if (!response.headersSent && !response.destroyed) {
+        const status = error.code === "SNAPSHOT_NOT_FOUND" ? 404 : error.code === "SNAPSHOT_IN_USE" || error.code === "SNAPSHOT_CONFLICT" ? 409 : 400;
+        sendJson(response, status, { error: error.message, code: error.code });
+      }
+    }
+    return true;
+  }
+
   async handleRequest(request, response, pathname) {
+    if (this.snapshots && pathname.startsWith(`${SNAPSHOT_SYNC_ROUTE}/`)) {
+      return this.handleSnapshotSync(request, response, pathname.slice(SNAPSHOT_SYNC_ROUTE.length));
+    }
     if (pathname === "/api/node/config" && request.method === "GET") {
       sendJson(response, 200, { configured: this.isConfigured(), profile: this.profile, savedProfile: this.savedProfile, models: NODE_MODELS, configs: NODE_CONFIGS.map((id) => ({ id, label: CONFIG_LABELS[id] })) });
       return true;
@@ -909,13 +1041,21 @@ class ClusterService {
         const body = await collectJson(request, 2 * 1024 * 1024);
         const profile = validateProfile({ ...body.profile, role: "slave", masterUrl: this.publicUrl() }, body.profile?.id);
         let entry = this.registry.get(profile.id);
+        if (this.snapshots && entry?.pipeline?.snapshotSync && !this.authorized(request, entry.token)) {
+          sendJson(response, 401, { error: "Unauthorized worker registration." });
+          return true;
+        }
+        if (!entry || !this.nodeConnected(entry)) this.snapshots?.inventories.delete(profile.id);
         // Heartbeats from older nodes omit the slot. Keep their saved placement, if present.
         if (profile.slot === null && entry?.profile.slot != null && profile.serverModel === entry.profile.serverModel) {
           profile.slot = entry.profile.slot;
         }
         this.validateChassisPlacement(profile);
         if (!entry && this.registry.size >= MAX_SLAVES) throw new Error("This chassis already has the maximum of four slave nodes.");
-        entry = { ...entry, profile, baseUrl: normalizeMasterUrl(body.baseUrl), pipeline: body.pipeline || {}, telemetry: body.telemetry || null, lastSeen: new Date().toISOString(), token: entry?.token || crypto.randomBytes(32).toString("base64url") };
+        const offeredToken = /^Bearer ([\w-]{43})$/.exec(request.headers.authorization || "")?.[1];
+        const enrolling = this.snapshots && body.pipeline?.snapshotSync === true && !entry?.pipeline?.snapshotSync;
+        const token = (enrolling && offeredToken) || entry?.token || crypto.randomBytes(32).toString("base64url");
+        entry = { ...entry, profile, baseUrl: normalizeMasterUrl(body.baseUrl), pipeline: body.pipeline || {}, telemetry: body.telemetry || null, lastSeen: new Date().toISOString(), token };
         this.registry.set(profile.id, entry);
         this.saveRegistry();
         this.recordRunTiming(profile.id, body.timing);
@@ -925,6 +1065,7 @@ class ClusterService {
           historyPins: this.adminService.historyPinSnapshot(profile.id),
           historySync: this.adminService.missingFinishedHistory(Array.isArray(body.finishedHistory) ? body.finishedHistory : []),
         });
+        if (entry.pipeline.snapshotSync) this.snapshots?.refresh();
       } catch (error) { sendJson(response, 400, { error: error.message, code: error.code }); }
       return true;
     }
@@ -1012,6 +1153,7 @@ class ClusterService {
     if (remoteStart && request.method === "POST") {
       try {
         if (!this.isSlave() || !this.authorized(request, this.masterToken)) throw new Error("Unauthorized master start.");
+        this.requireSnapshotReady(this.profile.id);
         const run = this.adminService.startQueuedRun(decodeURIComponent(remoteStart[1]));
         sendJson(response, 202, { run, timing: this.localRunTiming(run) });
       } catch (error) {
