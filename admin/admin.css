@@ -134,17 +134,36 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .storm-detail strong { font-size: .82rem; line-height: 1.3; }
 .storm-detail small { margin-top: 3px; color: var(--muted); font-size: .75rem; line-height: 1.4; }
 .date-preview { margin-top: 13px; min-height: 2.6em; color: var(--text); font-size: .88rem; line-height: 1.55; }
+.snapshot-dashboard { display: grid; gap: 14px; }
+.snapshot-panel { min-width: 0; padding-bottom: 12px; }
+.snapshot-panel h2 { margin: 0; }
+.snapshot-panel .table-wrap { margin-top: 10px; }
+.snapshot-panel .snapshot-table { min-width: 0; table-layout: fixed; }
+.snapshot-table :is(th, td) { vertical-align: middle; white-space: normal; overflow-wrap: anywhere; }
+.snapshot-table th { padding-block: 9px; border-bottom: 1px solid var(--control-border); color: var(--muted); overflow-wrap: normal; }
+.snapshot-table th:first-child { width: 53%; }
+.snapshot-table th:nth-child(2) { width: 27%; }
+.snapshot-node-table th:first-child { width: 34%; }
+.snapshot-node-table th:nth-child(2) { width: 19%; }
+.snapshot-node-table th:nth-child(3) { width: 27%; }
+.snapshot-table tr:last-child td { border-bottom: 0; }
+.snapshot-table tr:has(.snapshot-node[aria-current="true"]) { background: var(--accent-wash); }
+.snapshot-node { padding: 4px 0; border: 0; border-radius: var(--control-radius); background: transparent; color: var(--text); font: inherit; text-align: start; }
+.snapshot-node:is(:hover, [aria-current="true"]) { color: var(--accent); }
+.snapshot-count { color: var(--text); font-weight: 700; }
+.snapshot-count-total { color: var(--muted); }
+.snapshot-table .snapshot-status { font-weight: 700; overflow-wrap: normal; }
+.snapshot-status[data-tone="success"] { color: var(--success); }
+.snapshot-status[data-tone="syncing"] { color: var(--accent); }
+.snapshot-status[data-tone="warning"] { color: var(--warning); }
+.snapshot-status[data-tone="danger"] { color: var(--danger); }
+.snapshot-status[data-tone="muted"] { color: var(--muted); }
 .data-heading { align-items: center; gap: 14px; }
-.data-heading h2 { margin: 0; }
-.snapshot-summary { margin-bottom: 1.25rem; }
-.snapshot-summary-button { text-align: start; }
 .data-controls { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .data-controls label { font-size: .8125rem; }
-.data-controls select { width: clamp(7rem, 13vw, 15rem); min-width: 0; font-size: .875rem; }
-.history-panel > .panel-heading .quiet-button { min-height: var(--control-height); }
-.table-wrap .data-table { min-width: 0; }
-.data-table td:first-child { white-space: normal; }
-.snapshot-delete { margin-inline-start: calc(-1px - var(--quiet-button-inline-padding)); border-color: transparent; color: var(--danger); }
+.data-controls select { width: clamp(7rem, 13vw, 12rem); min-width: 0; font-size: .875rem; }
+.history-panel > .panel-heading .quiet-button, .data-controls .quiet-button { min-height: var(--control-height); }
+.snapshot-delete { margin-inline-start: calc(-1px - var(--quiet-button-inline-padding)); border-color: transparent; color: var(--danger); white-space: nowrap; }
 .snapshot-delete:disabled { color: var(--muted); }
 .snapshot-delete:not(:disabled):hover { color: var(--danger); background: var(--danger-tint); }
 #data-message:empty, #history-message:empty { display: none; }
@@ -321,8 +340,13 @@ dialog::backdrop { background: rgba(7, 9, 18, .7); backdrop-filter: blur(4px); }
   .calendar-day { min-height: 39px; }
   .calendar-cell.has-storm .calendar-day { padding: 4px 0 0 4px; }
   .data-heading { align-items: flex-start; gap: 12px; }
-  .data-table :is(th, td) { padding-inline: 7px; }
-  .data-table th { white-space: normal; }
+  .snapshot-panel { padding: 16px 16px 10px; }
+  .snapshot-panel .table-wrap { margin-inline: -6px; }
+  .snapshot-table :is(th, td) { padding-inline: 6px; }
+  .snapshot-table th:first-child { width: 44%; }
+  .snapshot-table th:nth-child(2) { width: 24%; }
+  .snapshot-node-table th:first-child { width: 20%; }
+  .snapshot-node-table th:nth-child(2), .snapshot-node-table th:nth-child(3) { width: 24%; }
   .role-picker, .setup-fields { grid-template-columns: 1fr; }
   .config-picker { grid-column: auto; }
   .schedule-inline { align-items: stretch; flex-direction: column; }
@@ -334,4 +358,10 @@ dialog::backdrop { background: rgba(7, 9, 18, .7); backdrop-filter: blur(4px); }
   .telemetry-details { padding: 12px; }
   .telemetry-details-heading { flex-wrap: wrap; gap: 8px; }
   .telemetry-summary { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 360px) {
+  .snapshot-table :is(th, td) { font-size: .75rem; }
+  .snapshot-node-table th { padding-inline-end: 3px; }
+  .snapshot-table .snapshot-delete { font-size: inherit; }
 }

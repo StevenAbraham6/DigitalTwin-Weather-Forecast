@@ -620,6 +620,32 @@ function changeCalendarMonth(direction) {
   renderCalendar();
 }
 
+function setSnapshotStatus(cell, label, tone) {
+  cell.className = "snapshot-status";
+  cell.dataset.tone = tone;
+  cell.textContent = label;
+}
+
+function fillSnapshotCount(cell, count, total) {
+  if (total == null) {
+    cell.textContent = "—";
+    return;
+  }
+  const available = document.createElement("span");
+  available.className = "snapshot-count";
+  available.textContent = count;
+  const expected = document.createElement("span");
+  expected.className = "snapshot-count-total";
+  expected.textContent = ` / ${total}`;
+  cell.append(available, expected);
+}
+
+function markSelectedSnapshotNode() {
+  for (const button of elements.snapshotSyncNodes.querySelectorAll(".snapshot-node")) {
+    button.setAttribute("aria-current", String(button.dataset.nodeId === elements.dataNode.value));
+  }
+}
+
 function renderDataNodeOptions(nodes) {
   const signature = JSON.stringify(nodes.map(({ id, name, connected, active, snapshotSync }) => [id, name, connected, active, snapshotSync]));
   if (signature === dataNodeSignature) return false;
@@ -636,27 +662,33 @@ function renderDataNodeOptions(nodes) {
     const row = document.createElement("tr");
     const select = document.createElement("button");
     select.type = "button";
-    select.className = "quiet-button snapshot-summary-button";
+    select.className = "snapshot-node";
+    select.dataset.nodeId = node.id;
+    select.setAttribute("aria-controls", "snapshot-list");
     select.textContent = node.name;
     select.addEventListener("click", () => { elements.dataNode.value = node.id; loadData(); });
     row.insertCell().append(select);
     const sync = node.snapshotSync;
-    row.insertCell().textContent = sync?.checked ? `${sync.prepared}/${sync.total}` : "—";
-    row.insertCell().textContent = sync?.checked ? `${sync.complete}/${sync.total}` : "—";
+    const total = sync?.checked ? sync.total : null;
+    fillSnapshotCount(row.insertCell(), sync?.prepared, total);
+    fillSnapshotCount(row.insertCell(), sync?.complete, total);
     const status = row.insertCell();
-    if (!node.connected) status.textContent = "Offline";
-    else if (sync?.conflicts) status.textContent = "Needs review";
-    else if (sync?.error) status.textContent = "Sync retry pending";
-    else if (!sync?.checked || sync.prepared < sync.total) status.textContent = "Syncing prepared files";
-    else if (sync.rawPending) status.textContent = "Ready · syncing raw files";
-    else status.textContent = sync.unavailable ? "Ready · raw files unavailable" : "Fully synced";
+    if (!node.connected) setSnapshotStatus(status, "Offline", "muted");
+    else if (sync?.conflicts) setSnapshotStatus(status, "Needs review", "danger");
+    else if (sync?.error) setSnapshotStatus(status, "Sync retry pending", "warning");
+    else if (!sync?.checked || sync.prepared < sync.total) setSnapshotStatus(status, "Syncing lite snapshots", "syncing");
+    else if (sync.rawPending) setSnapshotStatus(status, "Syncing full snapshots", "syncing");
+    else if (sync.unavailable) setSnapshotStatus(status, "Raw files unavailable", "warning");
+    else setSnapshotStatus(status, "Fully synced", "success");
     if (sync?.error) status.title = sync.error;
     return row;
   }));
+  markSelectedSnapshotNode();
   return true;
 }
 
 async function loadData() {
+  markSelectedSnapshotNode();
   const node = latestState?.nodes?.find((candidate) => candidate.id === elements.dataNode.value);
   const request = ++dataRequest;
   clearTimeout(messageTimers.get(elements.dataMessage));
@@ -675,8 +707,6 @@ async function loadData() {
       const row = document.createElement("tr");
       row.insertCell().textContent = formatUtc(snapshot.initializationTime);
       row.insertCell().textContent = formatBytes(snapshot.bytes);
-      row.insertCell().textContent = snapshot.conflict ? "Needs review" : snapshot.complete ? "Fully synced"
-        : !snapshot.ready ? "Waiting for prepared file" : snapshot.missingRaw ? "Ready · raw files unavailable" : "Ready · syncing raw files";
       const action = row.insertCell();
       const remove = document.createElement("button");
       remove.className = "quiet-button snapshot-delete";
