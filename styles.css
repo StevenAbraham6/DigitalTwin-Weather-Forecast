@@ -37,7 +37,7 @@ body {
 
 .city-search {
   position: absolute;
-  top: var(--globe-overlay-inset);
+  top: calc(var(--globe-overlay-inset) + 52px);
   left: var(--globe-overlay-inset);
   width: 44px;
   z-index: 5;
@@ -88,6 +88,22 @@ body {
   stroke-linecap: round;
   stroke-width: 1.7;
 }
+
+.fullscreen-toggle {
+  position: absolute;
+  top: var(--globe-overlay-inset);
+  left: var(--globe-overlay-inset);
+  z-index: 5;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--control-border);
+  background: var(--surface-inset);
+}
+
+.fullscreen-toggle svg { grid-area: 1 / 1; }
+.fullscreen-exit-symbol,
+.fullscreen-toggle[aria-pressed="true"] .fullscreen-enter-symbol { display: none; }
+.fullscreen-toggle[aria-pressed="true"] .fullscreen-exit-symbol { display: block; }
 
 .city-search-fields {
   display: flex;
@@ -348,7 +364,7 @@ body {
 .legend-disclosure {
   --legend-width: min(244px, calc(100vw - 32px));
   position: absolute;
-  top: calc(var(--globe-overlay-inset) + 52px);
+  top: calc(var(--globe-overlay-inset) + 104px);
   left: var(--globe-overlay-inset);
   z-index: 2;
   display: grid;
@@ -406,7 +422,7 @@ body {
 
 .legend-entries {
   width: calc(var(--legend-width) - 2px);
-  max-height: calc(100vh - var(--globe-overlay-inset) - 110px);
+  max-height: calc(100vh - var(--globe-overlay-inset) - 162px);
   padding: 0 13px 11px;
   overflow: auto;
 }
@@ -791,7 +807,7 @@ button:hover {
 }
 
 .stage.ipad-controller-connected .legend-disclosure {
-  top: var(--globe-overlay-inset);
+  top: calc(var(--globe-overlay-inset) + 52px);
 }
 
 .stage.ipad-controller-connected .controls {

@@ -15,6 +15,7 @@ const timelineStart = document.querySelector("#timeline-start");
 const timelineEnd = document.querySelector("#timeline-end");
 const timelineTicks = document.querySelector("#timeline-ticks");
 const citySearch = document.querySelector("#city-search");
+const fullscreenToggle = document.querySelector("#fullscreen-toggle");
 const citySearchToggle = document.querySelector("#city-search-toggle");
 const citySearchFields = document.querySelector("#city-search-fields");
 const cityInput = document.querySelector("#city-input");
@@ -287,6 +288,23 @@ baseMapSelect.addEventListener("change", () => {
 if (localStorage.getItem(baseMapPreferenceKey) === "dark-earth") {
   selectBaseMap("dark-earth");
 }
+
+fullscreenToggle.addEventListener("click", async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch (error) {
+    console.error("Unable to change full-screen mode:", error);
+  }
+});
+
+document.addEventListener("fullscreenchange", () => {
+  const isFullscreen = Boolean(document.fullscreenElement);
+  const label = isFullscreen ? "Exit full screen" : "Enter full screen";
+  fullscreenToggle.setAttribute("aria-pressed", String(isFullscreen));
+  fullscreenToggle.setAttribute("aria-label", label);
+  fullscreenToggle.title = label;
+});
 
 citySearchToggle.addEventListener("click", () => {
   if (citySearchFields.inert) openCitySearch();
