@@ -65,6 +65,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .execution-status:empty { display: none; }
 .execution-dialog { width: min(1080px, calc(100% - 32px)); }
 .execution-dialog[data-mode="download"] [data-execution-only] { display: none; }
+.execution-dialog[data-mode="execution"] [data-download-only] { display: none; }
 .execution-dialog .dialog-heading h2 { margin: 0; }
 .dashboard-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-bottom: 20px; }
 .dashboard-tabs {
@@ -90,7 +91,15 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .execution-fields { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 10px; margin-top: 22px; }
 .execution-fields label { display: grid; gap: 6px; }
 .execution-description { margin-bottom: 5px; }
-.execution-calendar { --snapshot-reuse: #355d85; display: grid; grid-template-columns: minmax(280px, 400px) minmax(0, 1fr); gap: 24px; margin-top: 18px; }
+.execution-calendar {
+  --snapshot-reuse: #355d85;
+  --snapshot-preview: #176b76;
+  --snapshot-preview-outline: #7adce6;
+  display: grid;
+  grid-template-columns: minmax(280px, 400px) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 18px;
+}
 .date-calendar { position: relative; }
 .date-calendar h3 { margin: 0 0 6px; font-size: .93rem; }
 .calendar-month-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; font-weight: 700; }
@@ -101,15 +110,20 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .calendar-day { width: 100%; min-height: 36px; padding: 0; border: 1px solid transparent; border-radius: 6px; color: var(--text); background: var(--control-bg); font-size: .83rem; font-variant-numeric: tabular-nums; }
 .calendar-day:not(:disabled):hover { border-color: var(--accent); }
 .calendar-day[data-kind="saved"], .calendar-mark.saved { background: var(--accent); color: var(--bg); font-weight: 700; }
-.calendar-day[data-kind="reuse"], .calendar-mark.reuse {
+.calendar-day[data-reuse], .calendar-mark.reuse {
   border: 1px solid color-mix(in srgb, var(--accent-border) 36%, var(--control-bg));
 }
-.calendar-day[data-kind="reuse"] { background: color-mix(in srgb, var(--snapshot-reuse) var(--fade), var(--control-bg)); }
+.calendar-day[data-reuse] { background-color: color-mix(in srgb, var(--snapshot-reuse) var(--fade), var(--control-bg)); }
 .calendar-day[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
 .calendar-day:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .calendar-day[data-kind="saved"]:is([aria-pressed="true"], :focus-visible) { outline-color: var(--bg); }
 .calendar-day[data-kind="pending"], .calendar-mark.unavailable { background-image: linear-gradient(135deg, transparent 47%, var(--muted) 49%, var(--muted) 51%, transparent 53%); }
 .calendar-day[data-kind="pending"], .calendar-day[data-kind="outside"] { opacity: .48; }
+.calendar-day[data-download-preview]:not([data-kind="saved"]) {
+  background-color: color-mix(in srgb, var(--snapshot-preview) var(--preview-fade), var(--control-bg));
+}
+.calendar-day[data-download-preview][data-kind="saved"] { box-shadow: inset 0 -3px var(--snapshot-preview); }
+.calendar-day[data-download-preview="start"][aria-pressed="true"] { outline-color: var(--snapshot-preview-outline); font-weight: 700; }
 .calendar-context { align-self: center; }
 .calendar-legend { display: flex; flex-wrap: wrap; gap: 8px 15px; color: var(--muted); font-size: .75rem; }
 .calendar-legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -135,6 +149,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .storm-detail strong { font-size: .82rem; line-height: 1.3; }
 .storm-detail small { margin-top: 3px; color: var(--muted); font-size: .75rem; line-height: 1.4; }
 .date-preview { margin-top: 13px; min-height: 2.6em; color: var(--text); font-size: .88rem; line-height: 1.55; }
+#confirm-snapshot-download { margin-top: 7px; }
 .snapshot-dashboard { display: grid; gap: 14px; }
 .snapshot-panel { min-width: 0; padding-bottom: 12px; }
 .snapshot-panel h2 { margin: 0; }

@@ -34,6 +34,7 @@ const elements = {
   dateDays: document.querySelector("#date-days"),
   dateSource: document.querySelector("#date-source"),
   datePreview: document.querySelector("#date-preview"),
+  confirmDownload: document.querySelector("#confirm-snapshot-download"),
   runMessage: document.querySelector("#run-message"),
   executionStatus: document.querySelector("#execution-status"),
   scheduleEnabled: document.querySelector("#schedule-enabled"),
@@ -105,7 +106,7 @@ const elements = {
 };
 
 const stages = ["download", "preparation", "inference", "publish"];
-const { DAY_MS, REUSE_DAYS, dateAction } = window.snapshotDates || {};
+const { DAY_MS, REUSE_DAYS, dateAction, snapshotForDate } = window.snapshotDates || {};
 const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
 const UTC_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const UTC_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
@@ -548,7 +549,9 @@ async function refreshCalendar(force = false) {
     const inventory = await api(`${snapshotEndpoint(nodeId)}?calendar=1`);
     if (request !== calendarRequest) return;
     calendarInventory = download ? {
-      ...inventory, snapshots: inventory.snapshots.filter(({ initializationTime }) => initializationTime.endsWith("T00:00:00Z")),
+      ...inventory,
+      midnightSnapshots: inventory.snapshots.filter(({ initializationTime }) => initializationTime.endsWith("T00:00:00Z")),
+      pendingDates: new Set((inventory.downloads || []).map(({ initializationTime }) => initializationTime.slice(0, 10))),
     } : inventory;
     calendarError = "";
   } catch (error) {
@@ -564,17 +567,30 @@ function selectedDateAction() {
     ? dateAction(calendarInventory.snapshots, selectedDate, calendarInventory.coverage) : null;
 }
 
+function downloadDateAction(date) {
+  const { midnightSnapshots = [], pendingDates, coverage = null } = calendarInventory || {};
+  return pendingDates?.has(date) ? { kind: "downloading" } : dateAction(midnightSnapshots, date, coverage, 0);
+}
+
 function renderDatePreview() {
   const action = selectedDateAction();
+  const download = isDownloadCalendar();
+  const downloadAction = dateAction && download && selectedDate && calendarInventory ? downloadDateAction(selectedDate) : null;
+  elements.confirmDownload.disabled = submittingDownload || downloadAction?.kind !== "download";
   const parts = [];
   if (!dateAction) parts.push("Could not load the calendar. Reload this page to try again.");
   else if (!calendarInventory) parts.push(calendarError || "Checking saved snapshots…");
-  else if (isDownloadCalendar()) {
-    parts.push(downloadCalendarError || (submittingDownload ? "Starting download…" : calendarInventory.coverage
-      ? "Select a date to download the 00:00 UTC snapshot."
-      : "Could not check ERA5T availability. Try opening the calendar again."));
-  }
-  else if (!action) parts.push("Choose a date to see which inputs the run will use.");
+  else if (download) {
+    if (downloadCalendarError) parts.push(downloadCalendarError);
+    else if (submittingDownload) parts.push("Starting download…");
+    else if (!calendarInventory.coverage) parts.push("Could not check ERA5T availability. Try opening the calendar again.");
+    else if (!selectedDate) parts.push("Choose a date to preview its 10-day reuse window.");
+    else if (downloadAction?.kind === "download") {
+      const start = new Date(`${selectedDate}T00:00:00Z`);
+      const end = new Date(+start + REUSE_DAYS * DAY_MS);
+      parts.push(`Snapshot ${formatUtc(start)}`, `Reuse through ${UTC_DAY_FORMAT.format(end)}`);
+    } else parts.push("That date is no longer available to download. Choose another date.");
+  } else if (!action) parts.push("Choose a date to see which inputs the run will use.");
   else if (action.kind === "pending") parts.push("Data not available yet.");
   else if (action.kind === "outside") parts.push("This date is outside the source archive.");
   else {
@@ -589,9 +605,9 @@ function renderDatePreview() {
 
 function renderCalendar() {
   if (!calendarMonth) return;
-  const { snapshots = [], downloads = [], coverage = null } = calendarInventory || {};
+  const { snapshots = [], coverage = null } = calendarInventory || {};
   const download = isDownloadCalendar();
-  const pending = new Set(downloads.map(({ initializationTime }) => initializationTime.slice(0, 10)));
+  const previewStart = download && selectedDate ? Date.parse(selectedDate) : NaN;
   elements.dateMonth.textContent = MONTH_FORMAT.format(calendarMonth);
   elements.dateSource.textContent = "";
   const offset = calendarMonth.getUTCDay();
@@ -601,9 +617,9 @@ function renderCalendar() {
   const cells = Array.from({ length: count }, (_, index) => {
     const day = new Date(+calendarMonth + (index - offset) * DAY_MS);
     const date = day.toISOString().slice(0, 10);
-    const action = download && pending.has(date) ? { kind: "downloading" }
-      : dateAction(snapshots, date, coverage, download ? 0 : REUSE_DAYS);
-    const description = {
+    const action = download ? downloadDateAction(date) : dateAction(snapshots, date, coverage);
+    const reuse = download ? snapshotForDate(snapshots, date) : action;
+    let description = {
       saved: `saved snapshot, ${formatUtc(action.snapshot?.initializationTime)}`,
       reuse: `reuses ${formatUtc(action.snapshot?.initializationTime)}`,
       pending: "ERA5T not released",
@@ -619,17 +635,32 @@ function renderCalendar() {
     cell.dataset.kind = action.kind;
     cell.textContent = day.getUTCDate();
     cell.disabled = !calendarInventory || (download
-      ? !["download", "downloading"].includes(action.kind)
+      ? action.kind !== "download"
       : ["pending", "outside"].includes(action.kind));
-    cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);
     cell.setAttribute("aria-pressed", String(date === selectedDate));
-    if (action.kind === "reuse") cell.style.setProperty("--fade", `${45 + (REUSE_DAYS - action.age) * 4}%`);
+    if (reuse?.age > 0) {
+      cell.dataset.reuse = "";
+      cell.style.setProperty("--fade", `${45 + (REUSE_DAYS - reuse.age) * 4}%`);
+      if (download) description += `, New Execution can reuse ${formatUtc(reuse.snapshot.initializationTime)}`;
+    }
+    const previewDay = (+day - previewStart) / DAY_MS;
+    if (previewDay >= 0 && previewDay <= REUSE_DAYS) {
+      cell.dataset.downloadPreview = previewDay === 0 ? "start" : "range";
+      cell.style.setProperty("--preview-fade", `${100 - previewDay * 7}%`);
+      description += previewDay === 0 ? ", selected download date" : ", in the selected snapshot’s reuse window";
+    }
+    cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);
     cell.addEventListener("click", () => {
+      if (download && submittingDownload) return;
       selectedDate = date;
+      if (download) {
+        downloadCalendarError = "";
+        renderCalendar();
+        return;
+      }
       elements.dateDays.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
       cell.setAttribute("aria-pressed", "true");
       renderDatePreview();
-      if (download) startSnapshotDownload(date);
     });
     const wrapper = document.createElement("div");
     wrapper.className = "calendar-cell";
@@ -822,7 +853,7 @@ function updateDownloadTimers() {
 }
 
 async function startSnapshotDownload(date) {
-  if (submittingDownload) return;
+  if (!date || submittingDownload || !isDownloadCalendar() || downloadDateAction(date).kind !== "download") return;
   submittingDownload = true;
   downloadCalendarError = "";
   elements.startDownload.disabled = true;
@@ -1742,6 +1773,7 @@ function openDatePicker(mode) {
 }
 elements.newExecution.addEventListener("click", () => openDatePicker("execution"));
 elements.startDownload.addEventListener("click", () => openDatePicker("download"));
+elements.confirmDownload.addEventListener("click", () => startSnapshotDownload(selectedDate));
 elements.datePrevious.addEventListener("click", () => changeCalendarMonth(-1));
 elements.dateNext.addEventListener("click", () => changeCalendarMonth(1));
 elements.forecastSteps.addEventListener("change", renderDatePreview);

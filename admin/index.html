@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=39" />
+  <link rel="stylesheet" href="/admin/admin.css?v=42" />
   <link rel="stylesheet" href="/admin/chassis.css?v=10" />
 </head>
 <body>
@@ -263,7 +263,7 @@
         <div class="calendar-context">
           <div class="calendar-legend">
             <span><i class="calendar-mark saved" aria-hidden="true"></i> Saved snapshot</span>
-            <span data-execution-only><i class="calendar-mark reuse" aria-hidden="true"></i> 10-day reuse window</span>
+            <span><i class="calendar-mark reuse" aria-hidden="true"></i> 10-day reuse window</span>
           </div>
           <div class="calendar-legend storm-legend" aria-label="Historical storm symbols">
             <span class="storm-legend-label">Historical storms</span>
@@ -274,6 +274,7 @@
           <p id="storm-status" class="hint storm-status" role="status"></p>
           <p id="date-source" class="hint" aria-live="polite"></p>
           <div id="date-preview" class="date-preview" role="status"></div>
+          <button id="confirm-snapshot-download" class="primary-button" type="button" data-download-only disabled>Start Download</button>
         </div>
       </section>
     </div>
@@ -360,6 +361,6 @@
   <script src="/admin/chassis.js?v=7"></script>
   <script src="/admin/snapshot-dates.js?v=4"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
-  <script src="/admin/admin.js?v=35"></script>
+  <script src="/admin/admin.js?v=37"></script>
 </body>
 </html>
