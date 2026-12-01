@@ -131,7 +131,7 @@ def ensure_upstream(upstream: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=("full", "inference"), default="full")
+    parser.add_argument("--mode", choices=("full", "inference", "snapshot"), default="full")
     parser.add_argument(
         "--compute-device",
         choices=("cpu", "gpu_l4", "gpu_amd", "gpu_rtx_pro_4500"),
@@ -140,7 +140,7 @@ def main() -> None:
     parser.add_argument("--execution-id", required=True)
     parser.add_argument("--steps", type=int, default=8)
     parser.add_argument("--work-dir", type=Path, required=True)
-    parser.add_argument("--publish-dir", type=Path, required=True)
+    parser.add_argument("--publish-dir", type=Path)
     parser.add_argument("--base-data", type=Path)
     parser.add_argument("--initialization-time")
     parser.add_argument(
@@ -149,6 +149,10 @@ def main() -> None:
         default=Path.home() / "Library/Caches/forecast-engine/weathernext",
     )
     args = parser.parse_args()
+    if args.mode == "snapshot" and args.initialization_time is None:
+        parser.error("--mode snapshot requires --initialization-time")
+    if args.mode != "snapshot" and args.publish_dir is None:
+        parser.error("--publish-dir is required for forecasts")
     if not 1 <= args.steps <= 40:
         raise SystemExit("--steps must be between 1 and 40")
     execution_id = re.sub(r"[^A-Za-z0-9-]", "", args.execution_id)[:8]
@@ -161,7 +165,6 @@ def main() -> None:
         prepare_graphcast_small,
         retrieve_pair,
     )
-    from forecast_engine.publish import prune_published_runs, publish
 
     args.work_dir.mkdir(parents=True, exist_ok=True)
     if args.mode == "inference" and (args.base_data is None or args.initialization_time is None):
@@ -173,7 +176,9 @@ def main() -> None:
     timestamp = initialization.isoformat().replace("+00:00", "Z")
     snapshot_dir = args.work_dir / initialization.strftime("%Y%m%dT%H%MZ")
     prepared = args.base_data.resolve() if args.mode == "inference" else snapshot_dir / "prepared-graphcast-small-1deg.nc"
-    cluster_action = coordinate_snapshot(initialization, args.execution_id, args.mode == "inference")
+    cluster_action = None if args.mode == "snapshot" else coordinate_snapshot(
+        initialization, args.execution_id, args.mode == "inference",
+    )
     reuse = prepared.is_file() and prepared.stat().st_size > 0
     if (args.mode == "inference" or cluster_action == "reuse") and not reuse:
         raise SystemExit(f"Reusable base data does not exist: {prepared}")
@@ -194,6 +199,11 @@ def main() -> None:
                 for file in (*source_files, prepared_file):
                     os.replace(file, snapshot_dir / file.name)
     emit({"type": "metadata", "baseDataPath": str(prepared.resolve())})
+
+    if args.mode == "snapshot":
+        return
+
+    from forecast_engine.publish import prune_published_runs, publish
 
     inference_runner = Path(__file__).with_name("run_era5t_graphcast_small_smoke.py")
     inference_environment = os.environ.copy()

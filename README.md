@@ -59,6 +59,8 @@ Configure your CDS API credentials and accept the relevant ERA5 dataset licences
 
 To schedule recurring runs, enable **Schedule** in the execution dialog, set the frequency, and save it. Schedules persist locally and resume once the node is configured after a server restart. Runs are serialized per node.
 
+On Main, use **Data → Download Snapshot** to fetch an exact 00:00 UTC snapshot in the background. Main can download different dates concurrently without reserving a forecast slot. The Snapshot List shows a download icon by the date and an elapsed timer beside **Stop Download** until every online node verifies its copy. Stopping a download discards its incomplete files. Offline nodes catch up when they reconnect.
+
 The date picker marks historical hurricanes, typhoons, and cyclones. Each storm that reached hurricane strength has one marker on its strongest explicitly recorded landfall at that strength or its peak-intensity day. Hover, tap, or focus a marker for the recorded UTC date range and the location on the marked day. Location labels use nearby mapped places or the ocean region and coordinates. [NOAA storm tracks](https://www.ncei.noaa.gov/products/international-best-track-archive) · [Natural Earth place names](https://www.naturalearthdata.com/downloads/50m-cultural-vectors/50m-populated-places/)
 
 The server checks recent storm records daily, using NOAA's active-storm list to wait until the archive shows the storm has ended. It backfills dates from 1940 in the background and refreshes older records monthly. A failed refresh leaves the last successful download available.

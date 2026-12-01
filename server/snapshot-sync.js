@@ -84,17 +84,60 @@ class SnapshotFiles {
     const inventory = {};
     for (const entry of entries) {
       if (!entry.isDirectory() || !snapshotTime(entry.name)) continue;
-      const directory = this.directory(entry.name);
-      const files = {};
-      for (const name of fs.readdirSync(directory).filter(isSnapshotFile)) {
-        try {
-          const file = await this.inspect(path.join(directory, name));
-          if (file) files[name] = file;
-        } catch (error) { if (error.code !== "ENOENT") throw error; }
-      }
+      const files = await this.inspectSnapshot(entry.name);
       if (Object.keys(files).length) inventory[entry.name] = files;
     }
     return inventory;
+  }
+
+  async inspectSnapshot(id) {
+    const directory = this.directory(id);
+    let names;
+    try { names = fs.readdirSync(directory).filter(isSnapshotFile); }
+    catch (error) { if (error.code === "ENOENT") return {}; throw error; }
+    const files = {};
+    for (const name of names) {
+      try {
+        const file = await this.inspect(path.join(directory, name));
+        if (file) files[name] = file;
+      } catch (error) { if (error.code !== "ENOENT") throw error; }
+    }
+    return files;
+  }
+
+  installStaged(id, staging, expected) {
+    const directory = this.directory(id);
+    const names = Object.keys(expected).sort((left, right) => Number(left === PREPARED) - Number(right === PREPARED));
+    const missing = names.filter((name) => {
+      const target = this.filePath(id, name);
+      const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+      if (!stat) return true;
+      const cached = this.hashes.get(target);
+      if (stat.isFile() && cached?.signature === fileSignature(stat) && sameFile(cached.file, expected[name])) return false;
+      throw snapshotError(`A different local file already exists for ${id}: ${name}.`, "SNAPSHOT_CONFLICT");
+    });
+    fs.mkdirSync(directory, { recursive: true });
+    for (const name of missing) {
+      const target = this.filePath(id, name);
+      fs.linkSync(staging.filePath(id, name), target);
+      this.hashes.set(target, { signature: fileSignature(fs.lstatSync(target)), file: expected[name] });
+    }
+  }
+
+  removeStagedLinks(id, staging, names) {
+    const directory = path.join(this.workDir, id);
+    if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return;
+    // A hard link identifies the files installed by this download, even after a restart.
+    for (const name of names) {
+      const target = this.filePath(id, name);
+      const original = fs.lstatSync(staging.filePath(id, name), { throwIfNoEntry: false });
+      const installed = fs.lstatSync(target, { throwIfNoEntry: false });
+      if (original && installed?.dev === original.dev && installed.ino === original.ino) {
+        fs.unlinkSync(target);
+        this.hashes.delete(target);
+      }
+    }
+    if (fs.readdirSync(directory).length === 0) fs.rmdirSync(directory);
   }
 
   async receive(id, name, expected, source, canCommit = () => true) {
@@ -151,6 +194,7 @@ class SnapshotCatalog {
     }
     this.state.reservations ??= {};
     this.state.readers ??= {};
+    this.state.downloads ??= {};
   }
 
   save(state) {
@@ -165,7 +209,7 @@ class SnapshotCatalog {
     let next;
     for (const [id, files] of Object.entries(inventory)) {
       const existing = this.state.snapshots[id];
-      if (!files[PREPARED] || (this.state.deleted[id] && !existing && !canRestore(id))) continue;
+      if (!files[PREPARED] || this.state.downloads[id] || (this.state.deleted[id] && !existing && !canRestore(id))) continue;
       if (existing && !sameFile(existing[PREPARED], files[PREPARED])) continue;
       if (existing && Object.entries(existing).some(([name, file]) => files[name] && !sameFile(file, files[name]))) continue;
       const added = Object.entries(files).filter(([name]) => !existing?.[name]);
@@ -199,4 +243,4 @@ class SnapshotCatalog {
   }
 }
 
-module.exports = { SnapshotCatalog, SnapshotFiles, sameFile, snapshotError, validFile, validateInventory };
+module.exports = { RAW_FILES, SnapshotCatalog, SnapshotFiles, sameFile, snapshotError, validFile, validateInventory };

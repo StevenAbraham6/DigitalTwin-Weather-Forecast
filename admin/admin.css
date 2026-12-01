@@ -64,6 +64,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .execution-status { margin: 0 !important; text-align: center; }
 .execution-status:empty { display: none; }
 .execution-dialog { width: min(1080px, calc(100% - 32px)); }
+.execution-dialog[data-mode="download"] [data-execution-only] { display: none; }
 .execution-dialog .dialog-heading h2 { margin: 0; }
 .dashboard-tabs {
   display: inline-flex;
@@ -160,10 +161,14 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .snapshot-status[data-tone="muted"] { color: var(--muted); }
 .data-heading { align-items: center; gap: 14px; }
 .data-controls { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.snapshot-download-controls { flex-wrap: wrap; }
+.snapshot-download-icon { margin-inline-start: .5em; color: var(--accent); font-weight: 700; }
+.snapshot-download-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; }
+.snapshot-download-timer { color: var(--muted); font-size: .8rem; white-space: nowrap; }
 .data-controls label { font-size: .8125rem; }
 .data-controls select { width: clamp(7rem, 13vw, 12rem); min-width: 0; font-size: .875rem; }
 .history-panel > .panel-heading .quiet-button, .data-controls .quiet-button { min-height: var(--control-height); }
-.snapshot-delete { margin-inline-start: calc(-1px - var(--quiet-button-inline-padding)); border-color: transparent; color: var(--danger); white-space: nowrap; }
+.snapshot-delete { margin-inline-start: calc(-1px - var(--quiet-button-inline-padding)); border-color: transparent; color: var(--danger); text-align: start; }
 .snapshot-delete:disabled { color: var(--muted); }
 .snapshot-delete:not(:disabled):hover { color: var(--danger); background: var(--danger-tint); }
 #data-message:empty, #history-message:empty { display: none; }
@@ -342,6 +347,8 @@ dialog::backdrop { background: rgba(7, 9, 18, .7); backdrop-filter: blur(4px); }
   .data-heading { align-items: flex-start; gap: 12px; }
   .snapshot-panel { padding: 16px 16px 10px; }
   .snapshot-panel .table-wrap { margin-inline: -6px; }
+  #snapshot-list th:first-child { width: 47%; }
+  #snapshot-list th:nth-child(2) { width: 21%; }
   .snapshot-table :is(th, td) { padding-inline: 6px; }
   .snapshot-table th:first-child { width: 44%; }
   .snapshot-table th:nth-child(2) { width: 24%; }

@@ -186,6 +186,7 @@ class ClusterService {
     if (this.registrationTimer) clearInterval(this.registrationTimer);
     if (this.snapshotTimer) clearInterval(this.snapshotTimer);
     for (const timer of this.reportTimers.values()) clearTimeout(timer);
+    this.snapshots?.downloads.close();
     this.telemetry.close();
   }
 
@@ -195,18 +196,18 @@ class ClusterService {
 
   nodeConnected(entry) { return Boolean(entry.lastSeen && Date.now() - Date.parse(entry.lastSeen) < ONLINE_WINDOW_MS); }
 
-  snapshotReady(nodeId) {
+  snapshotReady(nodeId, requestedDate) {
     if (!this.snapshots) return true;
     if (this.isSlave() && (!this.snapshots.workerCatalogReceived || Date.now() - this.masterSeenAt >= ONLINE_WINDOW_MS)) return false;
     if (this.isMaster() && nodeId !== this.profile.id) {
       const entry = this.registry.get(nodeId);
       if (entry?.pipeline?.snapshotSync !== true || !this.nodeConnected(entry)) return false;
     }
-    return this.snapshots.isReady(nodeId);
+    return this.snapshots.isReady(nodeId, requestedDate);
   }
 
-  requireSnapshotReady(nodeId) {
-    if (!this.snapshotReady(nodeId)) throw Object.assign(new Error("The selected node is still syncing prepared snapshots."), { code: "SNAPSHOT_SYNC" });
+  requireSnapshotReady(nodeId, requestedDate) {
+    if (!this.snapshotReady(nodeId, requestedDate)) throw Object.assign(new Error("The selected node is still syncing prepared snapshots."), { code: "SNAPSHOT_SYNC" });
   }
 
   snapshotEnvironment() {
@@ -327,13 +328,16 @@ class ClusterService {
     const nodes = this.nodes(status);
     const activeRuns = status.runs
       .filter((run) => run.status === "running" || run.status === "queued")
-      .map((run) => this.runWithElapsed(run));
+      .map((run) => run.status === "queued" && run.requestedDate
+        ? { ...run, snapshotReady: this.snapshotReady(run.nodeId || this.profile.id, run.requestedDate) }
+        : this.runWithElapsed(run));
     const currentRun = activeRuns[0] || null;
     return {
       ...status,
       configured: true,
       savedProfile: this.savedProfile,
       node: publicNode(this.profile),
+      canDownloadSnapshots: this.isMaster() && Boolean(this.snapshots),
       nodes,
       currentRun,
       activeRuns,
@@ -497,7 +501,7 @@ class ClusterService {
     const node = this.findNode(nodeId, status);
     if (!node) throw new Error("Selected node was not found.");
     if (!node.connected) throw new Error(`${node.name} is offline.`);
-    this.requireSnapshotReady(nodeId);
+    this.requireSnapshotReady(nodeId, options.requestedDate);
     if (options.requestedDate != null && !node.snapshotDates) throw new Error(`${node.name} needs the date picker update.`);
     if (node.active) {
       const error = new Error(`${node.name} is already running a pipeline execution.`);
@@ -523,7 +527,13 @@ class ClusterService {
     if (!this.profile) throw new Error("Configure this server before managing snapshots.");
     if (this.snapshots) {
       if (nodeId !== this.profile.id && (!this.isMaster() || !this.registry.has(nodeId))) throw new Error("Selected node was not found.");
-      if (snapshotId === null) return { snapshots: this.snapshots.rows(nodeId, detailed) };
+      if (snapshotId === null) return {
+        snapshots: this.snapshots.rows(nodeId, detailed),
+        ...(this.isMaster() ? {
+          downloads: this.snapshots.downloads.list(), downloadError: this.snapshots.downloads.error,
+          serverTime: new Date().toISOString(),
+        } : {}),
+      };
       if (this.isMaster()) return this.snapshots.remove(snapshotId);
       if (!this.masterToken) throw new Error("Connect to the master before deleting a cluster snapshot.");
       return requestJson(`${this.profile.masterUrl}${SNAPSHOT_SYNC_ROUTE}/delete?nodeId=${encodeURIComponent(this.profile.id)}`, {
@@ -574,7 +584,7 @@ class ClusterService {
     }
     if (run.status !== "queued") throw new Error("This pipeline execution is not queued.");
     const nodeId = run.nodeId || this.profile.id;
-    this.requireSnapshotReady(nodeId);
+    this.requireSnapshotReady(nodeId, run.requestedDate);
     if (nodeId === this.profile.id) return this.adminService.startQueuedRun(runId);
     if (!this.isMaster()) throw new Error("Only a master node can start another node's queued execution.");
     const entry = this.registry.get(nodeId);
@@ -869,7 +879,13 @@ class ClusterService {
       }
       if (suffix === "/state" && request.method === "PUT") {
         const state = await collectJson(request, 32 * 1024 * 1024);
-        sendJson(response, 200, { inventory: await this.snapshots.acceptState(state) });
+        sendJson(response, 200, await this.snapshots.acceptState(state));
+        return true;
+      }
+      const pendingFile = /^\/download\/([^/]+)\/file\/([^/]+)\/([^/]+)$/.exec(suffix);
+      if (pendingFile && request.method === "PUT") {
+        await this.snapshots.downloads.receive(pendingFile[1], pendingFile[2], decodeURIComponent(pendingFile[3]), request);
+        sendJson(response, 200, { received: true });
         return true;
       }
       const file = /^\/file\/([^/]+)\/([^/]+)$/.exec(suffix);
@@ -916,6 +932,24 @@ class ClusterService {
     }
     if (pathname === "/api/admin/status" && request.method === "GET") {
       sendJson(response, 200, await this.status());
+      return true;
+    }
+    const downloadPath = /^\/api\/admin\/snapshot-downloads(?:\/([^/]+))?$/.exec(pathname);
+    if (downloadPath && request.method === (downloadPath[1] ? "DELETE" : "POST")) {
+      try {
+        sameOrigin(request);
+        if (!this.isMaster() || !this.snapshots) throw new Error("Manage snapshot downloads from Main’s admin page.");
+        const downloads = this.snapshots.downloads;
+        if (downloadPath[1]) {
+          sendJson(response, 200, { download: await downloads.stop(downloadPath[1]) });
+        } else {
+          const { date } = await collectJson(request);
+          sendJson(response, 202, { download: downloads.start(date, await this.calendarCoverage()) });
+        }
+      } catch (error) {
+        const status = error.code === "SNAPSHOT_NOT_FOUND" ? 404 : error.code === "SNAPSHOT_IN_USE" ? 409 : 400;
+        sendJson(response, status, { error: error.message, code: error.code });
+      }
       return true;
     }
     const adminSnapshots = /^\/api\/admin\/nodes\/([^/]+)\/snapshots(?:\/([^/]+))?$/.exec(pathname);
@@ -1153,8 +1187,10 @@ class ClusterService {
     if (remoteStart && request.method === "POST") {
       try {
         if (!this.isSlave() || !this.authorized(request, this.masterToken)) throw new Error("Unauthorized master start.");
-        this.requireSnapshotReady(this.profile.id);
-        const run = this.adminService.startQueuedRun(decodeURIComponent(remoteStart[1]));
+        const id = decodeURIComponent(remoteStart[1]);
+        const queued = this.adminService.state?.runs.find((run) => run.id === id);
+        this.requireSnapshotReady(this.profile.id, queued?.requestedDate);
+        const run = this.adminService.startQueuedRun(id);
         sendJson(response, 202, { run, timing: this.localRunTiming(run) });
       } catch (error) {
         sendJson(response, /Unauthorized/.test(error.message) ? 401 : error.code === "RUN_NOT_FOUND" ? 404 : 409, { error: error.message });

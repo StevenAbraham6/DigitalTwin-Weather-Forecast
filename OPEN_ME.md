@@ -92,8 +92,8 @@ at a time per missing snapshot across the cluster.
 
 Upgrade every node to the same version before using snapshot sync. Nodes
 exchange copies of their existing inputs when they join. The sync verifies
-checksums and preserves conflicting files for review. A node can accept
-executions once it has all prepared snapshots. Raw pressure, surface, and rain
+checksums and preserves conflicting files for review. A dated execution can
+start once its selected prepared snapshot is available on the node. Raw pressure, surface, and rain
 files continue syncing in the background. The Live chassis shows an information
 icon during raw-file sync. The Data tab shows sync counts and lists snapshots
 for the selected node. Deleting a snapshot applies to the entire cluster once

@@ -91,7 +91,8 @@ def test_cancelled_preparation_leaves_no_saved_snapshot(monkeypatch, tmp_path):
     assert list(work_dir.iterdir()) == []
 
 
-def test_completed_snapshot_is_reused_without_contacting_cds(monkeypatch, tmp_path):
+@pytest.mark.parametrize("download_mode", ["full", "snapshot"])
+def test_completed_snapshot_is_reused_without_contacting_cds(monkeypatch, tmp_path, download_mode):
     script = Path(__file__).resolve().parents[1] / "scripts" / "run_admin_pipeline.py"
     runner = run_path(str(script))["main"]
     work_dir = tmp_path / "work"
@@ -131,16 +132,19 @@ def test_completed_snapshot_is_reused_without_contacting_cds(monkeypatch, tmp_pa
     monkeypatch.setitem(runner.__globals__, "ensure_upstream", lambda path: None)
     monkeypatch.setattr(runner.__globals__["subprocess"], "run", run_inference)
 
-    common = [str(script), "--work-dir", str(work_dir), "--publish-dir", str(publications),
-              "--initialization-time", initialization_time]
-    monkeypatch.setattr(sys, "argv", [*common, "--execution-id", "first", "--steps", "8"])
+    common = [str(script), "--work-dir", str(work_dir), "--initialization-time", initialization_time]
+    publish_args = ["--publish-dir", str(publications)]
+    first_args = [*common, "--execution-id", "first", "--steps", "8", "--mode", download_mode]
+    monkeypatch.setattr(sys, "argv", [*first_args, *publish_args] if download_mode == "full" else first_args)
     runner()
     saved = work_dir / "20261121T0000Z" / "prepared-graphcast-small-1deg.nc"
     assert saved.is_file()
+    if download_mode == "snapshot":
+        assert not publications.exists()
 
-    monkeypatch.setattr(sys, "argv", [*common, "--execution-id", "second", "--steps", "40",
+    monkeypatch.setattr(sys, "argv", [*common, *publish_args, "--execution-id", "second", "--steps", "40",
                                      "--mode", "inference", "--base-data", str(saved)])
     runner()
     assert downloads == [datetime(2026, 11, 21, tzinfo=UTC)]
-    assert forecast_steps == ["8", "40"]
+    assert forecast_steps == (["8", "40"] if download_mode == "full" else ["40"])
     assert list(work_dir.iterdir()) == [saved.parent]

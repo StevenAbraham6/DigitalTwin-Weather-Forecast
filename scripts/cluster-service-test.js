@@ -1,9 +1,10 @@
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { Readable } = require("node:stream");
+const { PassThrough, Readable } = require("node:stream");
 const zlib = require("node:zlib");
 const {
   ClusterService,
@@ -311,6 +312,7 @@ async function testSnapshotSync() {
     for (let pass = 0; pass < 24; pass++) {
       await master.cluster.snapshots.refresh();
       await Promise.all([...master.cluster.snapshots.rawTransfers.values()]);
+      await Promise.all([...master.cluster.snapshots.downloads.transfers.values()].map(({ task }) => task));
       if (condition()) return;
     }
     assert.fail("Snapshot sync did not converge.");
@@ -367,6 +369,79 @@ async function testSnapshotSync() {
     await c.cluster.registerWithMaster();
     await syncUntil(master, () => !fs.existsSync(path.join(c.admin.workDir, first, prepared)));
     assert.deepEqual(master.cluster.snapshots.rows(c.id, true).map((row) => row.id), [fresh, second]);
+
+    const downloads = master.cluster.snapshots.downloads;
+    const downloadPath = "/api/admin/snapshot-downloads";
+    master.cluster.calendarCoverage = async () => ({ start: "2026-01-01T00:00:00Z", end: "2026-11-26T00:00:00Z" });
+    const children = new Map();
+    master.admin.spawnSnapshotDownload = (key, initializationTime, workDir) => {
+      const child = new EventEmitter();
+      child.stderr = new PassThrough();
+      child.kill = (signal) => child.emit("close", null, signal);
+      children.set(key, { child, initializationTime, workDir });
+      return child;
+    };
+    const start = (date) => call(master.cluster, "POST", downloadPath, { date });
+    const stop = (key) => call(master.cluster, "DELETE", `${downloadPath}/${key}`, {});
+    const snapshots = () => call(master.cluster, "GET", `/api/admin/nodes/${master.id}/snapshots?detail=1`);
+
+    assert.equal((await call(a.cluster, "POST", downloadPath, { date: "2026-11-24" })).status, 400);
+    assert.equal((await call(master.cluster, "POST", downloadPath, { date: "2026-11-24" }, { origin: "https://other.example" })).status, 400);
+    assert.equal((await start("2026-11-27")).status, 400);
+    const firstDownload = await start("2026-11-24");
+    const secondDownload = await start("2026-11-25");
+    assert.equal(firstDownload.status, 202);
+    assert.equal(secondDownload.status, 202);
+    const complete = firstDownload.body.download;
+    const canceled = secondDownload.body.download;
+    assert.notEqual(complete.key, canceled.key);
+    assert.ok(Number.isFinite(Date.parse(complete.startedAt)));
+    assert.deepEqual((await start("2026-11-24")).body.download, complete);
+    assert.equal(children.size, 2);
+    assert.equal(children.get(complete.key).initializationTime, "2026-11-24T00:00:00Z");
+    const pending = (await snapshots()).body;
+    assert.equal(pending.downloads.length, 2);
+    assert.equal(pending.downloads.find(({ key }) => key === complete.key).startedAt, complete.startedAt);
+    assert.ok(Date.parse(pending.serverTime) >= Date.parse(complete.startedAt));
+    assert.equal(pending.snapshots.some(({ id }) => id === complete.id), false);
+    assert.equal(master.admin.activeProcess, null);
+    assert.equal(master.cluster.snapshotReady(a.id, "2026-11-23"), true);
+    assert.equal(await reserve(a, "wait-download", complete.id), "wait");
+
+    const early = (await start("2026-11-26")).body.download;
+    const earlyChild = children.get(early.key);
+    fs.mkdirSync(earlyChild.workDir, { recursive: true });
+    fs.writeFileSync(path.join(earlyChild.workDir, "partial"), "partial data");
+    assert.equal((await stop(early.key)).status, 200);
+    assert.equal(fs.existsSync(earlyChild.workDir), false);
+    assert.equal((await stop(early.key)).status, 404);
+
+    const preexisting = path.join(a.admin.workDir, canceled.id, "surface.nc");
+    fs.mkdirSync(path.dirname(preexisting), { recursive: true });
+    fs.writeFileSync(preexisting, "pre-existing raw file");
+    for (const download of [complete, canceled]) {
+      const { child, workDir } = children.get(download.key);
+      writeSnapshot({ admin: { workDir } }, download.id);
+      child.emit("close", 0);
+    }
+    master.cluster.registry.get(c.id).lastSeen = null;
+    const canceledStage = path.join(a.admin.workDir, ".snapshot-transfers", canceled.key);
+    await syncUntil(master, () => [master, a, b].every(({ admin }) => fs.existsSync(path.join(admin.workDir, complete.id, prepared)))
+      && fs.existsSync(path.join(canceledStage, canceled.id, prepared)));
+    assert.equal(fs.existsSync(path.join(c.admin.workDir, complete.id, prepared)), false);
+    assert.equal((await snapshots()).body.downloads.some(({ id }) => id === complete.id), false);
+    assert.equal(await reserve(a, "wait-download", complete.id), "reuse");
+    assert.equal((await stop(complete.key)).status, 404);
+    assert.equal((await start("2026-11-24")).status, 409);
+    assert.equal((await stop(canceled.key)).status, 200);
+    await syncUntil(master, () => !fs.existsSync(canceledStage));
+    assert.equal(fs.readFileSync(preexisting, "utf8"), "pre-existing raw file");
+    assert.equal(fs.existsSync(children.get(canceled.key).workDir), false);
+    assert.equal(fs.existsSync(path.join(a.admin.workDir, canceled.id, prepared)), false);
+    assert.equal((await snapshots()).body.downloads.length, 0);
+    await c.cluster.registerWithMaster();
+    await syncUntil(master, () => fs.existsSync(path.join(c.admin.workDir, complete.id, "precipitation-hourly.nc")));
+    assert.equal(downloads.list().length, 0);
   } finally {
     for (const { admin, cluster, server } of nodes) {
       cluster.close();

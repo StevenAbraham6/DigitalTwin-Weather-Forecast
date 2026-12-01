@@ -545,6 +545,19 @@ class AdminService {
     return process.env.PIPELINE_PYTHON || path.join(this.pipelineRoot, ".venv", "bin", "python");
   }
 
+  spawnSnapshotDownload(executionId, initializationTime, workDir) {
+    const python = this._pythonCommand();
+    if (!fs.existsSync(python)) throw new Error("Pipeline environment is not installed. Run npm run pipeline:setup first.");
+    return spawn(python, [
+      path.join(this.pipelineRoot, "scripts", "run_admin_pipeline.py"),
+      "--mode", "snapshot", "--execution-id", executionId,
+      "--initialization-time", initializationTime, "--work-dir", workDir,
+    ], {
+      cwd: this.pipelineRoot,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+  }
+
   async handleRequest(request, response, pathname) {
     if (pathname === "/api/admin/status" && request.method === "GET") {
       this._sendJson(response, 200, await this.status());

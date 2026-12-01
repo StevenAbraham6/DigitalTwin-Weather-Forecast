@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=33" />
+  <link rel="stylesheet" href="/admin/admin.css?v=35" />
   <link rel="stylesheet" href="/admin/chassis.css?v=10" />
 </head>
 <body>
@@ -81,13 +81,13 @@
       <p id="chassis-message" class="form-message" role="status"></p>
     </section>
 
-    <dialog id="execution-dialog" class="panel execution-dialog" aria-labelledby="execution-dialog-title">
+    <dialog id="execution-dialog" class="panel execution-dialog" aria-labelledby="execution-dialog-title" data-mode="execution">
       <div class="execution-settings">
         <div class="dialog-heading">
           <h2 id="execution-dialog-title">New Execution</h2>
           <button id="close-execution-dialog" class="quiet-button" type="button">Close</button>
         </div>
-        <div class="execution-fields">
+        <div class="execution-fields" data-execution-only>
           <label for="execution-node">Execution node
             <select id="execution-node"></select>
           </label>
@@ -140,7 +140,7 @@
           <div class="calendar-context">
             <div class="calendar-legend">
               <span><i class="calendar-mark saved" aria-hidden="true"></i> Saved snapshot</span>
-              <span><i class="calendar-mark reuse" aria-hidden="true"></i> 10-day reuse window</span>
+              <span data-execution-only><i class="calendar-mark reuse" aria-hidden="true"></i> 10-day reuse window</span>
             </div>
             <div class="calendar-legend storm-legend" aria-label="Historical storm symbols">
               <span class="storm-legend-label">Historical storms</span>
@@ -155,7 +155,7 @@
         </section>
       </div>
 
-      <div class="execution-toolbar">
+      <div class="execution-toolbar" data-execution-only>
         <div class="run-now-control">
           <button id="run-now" class="primary-button" type="button" disabled>
             <span class="button-icon">▶</span>
@@ -187,12 +187,12 @@
           </div>
         </div>
       </div>
-      <div class="execution-feedback">
+      <div class="execution-feedback" data-execution-only>
         <p id="run-message" class="form-message" role="status"></p>
         <p id="schedule-message" class="form-message" role="status"></p>
       </div>
-      <p id="schedule-hint" class="hint schedule-hint"></p>
-      <button id="schedule-use-latest" class="quiet-button schedule-use-latest" type="button" hidden>Switch schedule to latest data</button>
+      <p id="schedule-hint" class="hint schedule-hint" data-execution-only></p>
+      <button id="schedule-use-latest" class="quiet-button schedule-use-latest" type="button" data-execution-only hidden>Switch schedule to latest data</button>
     </dialog>
 
     <section id="active-run" class="panel active-panel" hidden>
@@ -281,7 +281,13 @@
     </section>
     <section id="data-view" class="snapshot-dashboard" role="tabpanel" aria-labelledby="data-tab" hidden>
       <section class="panel snapshot-panel" aria-labelledby="cluster-sync-heading">
-        <h2 id="cluster-sync-heading">Cluster Sync Status</h2>
+        <div class="panel-heading data-heading">
+          <h2 id="cluster-sync-heading">Cluster Sync Status</h2>
+          <div class="data-controls snapshot-download-controls">
+            <button id="download-snapshot" class="secondary-button" type="button" disabled>Download Snapshot</button>
+            <button class="quiet-button" type="button" disabled>Upload Snapshot</button>
+          </div>
+        </div>
         <div class="table-wrap">
           <table class="snapshot-table snapshot-node-table" aria-label="Snapshot sync by node">
             <thead><tr><th scope="col">Node</th><th scope="col">Lite snapshots</th><th scope="col">Full snapshots</th><th scope="col">Status</th></tr></thead>
@@ -299,6 +305,7 @@
           </div>
         </div>
         <p id="data-message" class="form-message" role="status"></p>
+        <p id="snapshot-download-error" class="form-message error" role="status" hidden></p>
         <div class="table-wrap">
           <table class="snapshot-table" aria-label="Saved input snapshots">
             <thead><tr><th scope="col">Snapshot (UTC)</th><th scope="col">Disk usage</th><th scope="col">Actions</th></tr></thead>
@@ -350,9 +357,9 @@
   </dialog>
 
   <script src="/admin/chassis-layout.js"></script>
-  <script src="/admin/chassis.js?v=6"></script>
-  <script src="/admin/snapshot-dates.js?v=3"></script>
+  <script src="/admin/chassis.js?v=7"></script>
+  <script src="/admin/snapshot-dates.js?v=4"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
-  <script src="/admin/admin.js?v=32"></script>
+  <script src="/admin/admin.js?v=34"></script>
 </body>
 </html>

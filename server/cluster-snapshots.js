@@ -3,7 +3,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
+const { snapshotForDate } = require("../admin/snapshot-dates.js");
 const { PREPARED, snapshotTime } = require("./snapshot-service.js");
+const { SnapshotDownloads } = require("./snapshot-downloads.js");
 const { SnapshotCatalog, SnapshotFiles, sameFile, snapshotError, validateInventory } = require("./snapshot-sync.js");
 
 const ROUTE = "/api/cluster/snapshot-sync";
@@ -22,6 +24,7 @@ class ClusterSnapshots {
     this.workerCatalogReceived = false;
     this.task = null;
     this.rawTransfers = new Map();
+    this.downloads = new SnapshotDownloads(this);
   }
 
   currentCatalog() { return this.cluster.isMaster() ? this.catalog : this.workerState; }
@@ -38,7 +41,11 @@ class ClusterSnapshots {
     return { total: rows.length, prepared, complete, conflicts, rawPending, unavailable, checked: Boolean(inventory), error: this.errors.get(nodeId) || null };
   }
 
-  isReady(nodeId) {
+  isReady(nodeId, requestedDate) {
+    if (requestedDate) {
+      const selected = snapshotForDate(this.rows(nodeId, false), requestedDate);
+      if (selected) return selected.snapshot.ready;
+    }
     const summary = this.summary(nodeId);
     return summary.checked && summary.prepared === summary.total;
   }
@@ -51,7 +58,7 @@ class ClusterSnapshots {
 
   inUse(id) {
     const initialization = snapshotTime(id);
-    return Boolean(this.cluster.isMaster() && (this.catalog.state.reservations[id]
+    return Boolean(this.cluster.isMaster() && (this.catalog.state.reservations[id] || this.catalog.state.downloads[id]
       || Object.values(this.catalog.state.readers).some((reader) => reader.id === id)))
       || this.cluster.adminService.state.runs.some((run) => run.status === "running"
       && (!run.initializationTime || Date.parse(run.initializationTime) === Date.parse(initialization)));
@@ -60,6 +67,7 @@ class ClusterSnapshots {
   reserve(nodeId, { id, runId, inference }) {
     if (!snapshotTime(id) || typeof runId !== "string" || !/^[a-zA-Z0-9-]{1,72}$/.test(runId)) throw snapshotError("Invalid snapshot execution.");
     const state = this.catalog.state;
+    if (state.downloads[id]) return { action: "wait" };
     const files = state.snapshots[id];
     if (files) {
       if (!sameFile(this.inventories.get(nodeId)?.[id]?.[PREPARED], files[PREPARED])) return { action: "wait" };
@@ -111,12 +119,12 @@ class ClusterSnapshots {
       () => sameFile(this.catalog.state.snapshots[id]?.[name], expected));
   }
 
-  async push(entry, id, name, expected) {
-    const file = this.files.filePath(id, name);
-    const body = fs.createReadStream(file, { flags: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW });
+  async push(entry, id, name, expected, { path = this.peerFile(id, name), source = this.files.filePath(id, name), signal } = {}) {
+    const body = fs.createReadStream(source, { flags: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW });
+    const timeout = AbortSignal.timeout(TRANSFER_TIMEOUT);
     try {
-      await this.peerJson(entry, this.peerFile(id, name), {
-        method: "PUT", body, duplex: "half", signal: AbortSignal.timeout(TRANSFER_TIMEOUT),
+      await this.peerJson(entry, path, {
+        method: "PUT", body, duplex: "half", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: { "Content-Type": "application/octet-stream", "Content-Length": String(expected.bytes), "X-Snapshot-Sha256": expected.sha256 },
       });
     } finally { body.destroy(); }
@@ -131,6 +139,7 @@ class ClusterSnapshots {
   }
 
   async reconcile(profile) {
+    this.downloads.recover();
     const finished = new Set(this.cluster.adminService.state.runs
       .filter((run) => ["complete", "failed", "canceled"].includes(run.status)).map((run) => run.id));
     const localRunning = this.localRunningExecutions();
@@ -164,6 +173,7 @@ class ClusterSnapshots {
     this.releaseFinishedRuns(finished, new Set([profile.id, ...peers.map(({ entry }) => entry.profile.id)]),
       new Set([...localRunning, ...peers.flatMap(({ running }) => running)]));
     await this.tellWorkers(peers);
+    if (await this.downloads.reconcile(profile, peers)) await this.tellWorkers(peers);
     await this.transferPrepared(profile, local, peers);
     if (profile !== this.cluster.profile) return;
     await this.tellWorkers(peers);
@@ -171,17 +181,22 @@ class ClusterSnapshots {
   }
 
   async tellWorkers(peers) {
-    await Promise.all(peers.map(async ({ entry, inventory }) => {
+    await Promise.all(peers.map(async (peer) => {
+      const { entry, inventory } = peer;
       try {
         const { deleted, snapshots } = this.catalog.state;
         const result = await this.peerJson(entry, "/state", {
           method: "PUT", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ deleted, snapshots }),
+          body: JSON.stringify({ deleted, snapshots, downloads: this.downloads.manifests() }),
         });
         const refreshed = validateInventory(result.inventory);
         for (const id of Object.keys(inventory)) delete inventory[id];
         Object.assign(inventory, refreshed);
-      } catch (error) { this.errors.set(entry.profile.id, error.message); }
+        peer.downloadInventory = result.downloadInventory;
+      } catch (error) {
+        delete peer.downloadInventory;
+        this.errors.set(entry.profile.id, error.message);
+      }
     }));
   }
 
@@ -236,8 +251,9 @@ class ClusterSnapshots {
     }
   }
 
-  async acceptState({ snapshots, deleted }) {
+  async acceptState({ snapshots, deleted, downloads = {} }) {
     const catalog = validateInventory(snapshots);
+    const manifests = this.downloads.validateManifests(downloads);
     if (!deleted || typeof deleted !== "object" || Array.isArray(deleted)
       || Object.entries(deleted).some(([id, stamp]) => !snapshotTime(id) || !Number.isFinite(Date.parse(stamp)))) {
       throw snapshotError("Invalid snapshot deletion history.");
@@ -249,12 +265,14 @@ class ClusterSnapshots {
         this.files.remove(id);
       }
     }
-    if (JSON.stringify(previous.snapshots) !== JSON.stringify(catalog) || JSON.stringify(previous.deleted) !== JSON.stringify(deleted)) {
-      this.workerState.save({ snapshots: catalog, deleted, reservations: {} });
+    if (JSON.stringify({ snapshots: previous.snapshots, deleted: previous.deleted, downloads: previous.downloads })
+      !== JSON.stringify({ snapshots: catalog, deleted, downloads: manifests })) {
+      this.workerState.save({ ...previous, snapshots: catalog, deleted, downloads: manifests });
     }
+    const downloadInventory = await this.downloads.reconcileWorker();
     const inventory = await this.refreshWorkerLocal();
     this.workerCatalogReceived = true;
-    return inventory;
+    return { inventory, downloadInventory };
   }
 
   async refreshWorkerLocal() {

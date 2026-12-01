@@ -270,7 +270,7 @@ class ChassisView {
       action.textContent = queued ? "▶" : "■";
       action.setAttribute("aria-label", text);
       action.title = node.connected ? text : `${node.name} is offline`;
-      action.disabled = !node.connected || pending || stopping || (queued && node.snapshotReady === false);
+      action.disabled = !node.connected || pending || stopping || (queued && (run.snapshotReady ?? node.snapshotReady) === false);
       action.onclick = () => (queued ? this.startRun : this.stopRun)(run, action);
     }
 

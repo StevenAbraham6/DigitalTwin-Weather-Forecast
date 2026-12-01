@@ -18,6 +18,7 @@ const elements = {
   chassisRegistrationMessage: document.querySelector("#chassis-registration-message"),
   editChassisSlot: document.querySelector("#edit-chassis-slot"),
   executionDialog: document.querySelector("#execution-dialog"),
+  executionDialogTitle: document.querySelector("#execution-dialog-title"),
   newExecution: document.querySelector("#new-execution"),
   closeExecutionDialog: document.querySelector("#close-execution-dialog"),
   executionNode: document.querySelector("#execution-node"),
@@ -62,6 +63,8 @@ const elements = {
   dataView: document.querySelector("#data-view"),
   dataNode: document.querySelector("#data-node"),
   dataMessage: document.querySelector("#data-message"),
+  startDownload: document.querySelector("#download-snapshot"),
+  downloadError: document.querySelector("#snapshot-download-error"),
   dataRefresh: document.querySelector("#refresh-data"),
   dataRows: document.querySelector("#saved-snapshots"),
   snapshotSyncNodes: document.querySelector("#snapshot-sync-nodes"),
@@ -130,16 +133,22 @@ let slaveAdminAllowed = false;
 let scheduleHydrated = false;
 let scheduleUseLatest = false;
 let submittingExecution = false;
+let submittingDownload = false;
+let downloadCalendarError = "";
 let selectedDate = null;
 let calendarMonth = null;
 let calendarInventory = null;
-let calendarCoverage = null;
 let calendarRequest = 0;
 let calendarRefreshAt = 0;
 let calendarNodeId = null;
 let calendarError = "";
 let dataRequest = 0;
 let dataNodeSignature = "";
+let dataRowsSignature = "";
+let loadingData = false;
+const stoppingDownloads = new Set();
+let downloadTimer = null;
+let downloadClockOffset = null;
 const historyPageSize = 10;
 let historyPage = 0;
 let openHistoryOptions = null;
@@ -372,7 +381,7 @@ async function refresh() {
     elements.dashboard.hidden = false;
     syncRunClocks(state);
     render(latestState);
-    scheduleNextPoll(latestState.pipeline.active ? 2500 : 10000);
+    scheduleNextPoll(latestState.pipeline.active ? 2500 : elements.dataView.hidden ? 10000 : 5000);
   } catch (error) {
     if (sequence !== refreshSequence) return;
     const now = performance.now();
@@ -486,7 +495,11 @@ function render(state) {
   }
   renderSchedulePolicy();
   if (elements.executionDialog.open) refreshCalendar();
-  if (renderDataNodeOptions(state.nodes) && !elements.dataView.hidden) loadData();
+  elements.startDownload.disabled = !state.canDownloadSnapshots || !state.pipeline.ready || submittingDownload;
+  elements.startDownload.title = !state.canDownloadSnapshots ? "Download snapshots from Main’s admin page."
+    : !state.pipeline.ready ? "Install the ERA5T pipeline on Main to download snapshots." : "";
+  const dataNodeChanged = renderDataNodeOptions(state.nodes);
+  if (!elements.dataView.hidden) loadData({ background: !dataNodeChanged });
   updateRunAvailability();
   chassis.render(state.nodes, activeRuns, elements.executionNode.value);
   renderActive(activeRuns.filter((run) => run.status === "running"));
@@ -505,6 +518,8 @@ function snapshotEndpoint(nodeId) {
   return `/api/admin/nodes/${encodeURIComponent(nodeId)}/snapshots`;
 }
 
+function isDownloadCalendar() { return elements.executionDialog.dataset.mode === "download"; }
+
 async function refreshCalendar(force = false) {
   if (!dateAction) {
     elements.datePrevious.disabled = true;
@@ -512,7 +527,8 @@ async function refreshCalendar(force = false) {
     renderDatePreview();
     return;
   }
-  const node = getSelectedNode();
+  const download = isDownloadCalendar();
+  const node = download ? latestState?.nodes.find((item) => item.self) : getSelectedNode();
   const nodeId = node?.id || null;
   const changed = nodeId !== calendarNodeId;
   calendarStorms.refresh();
@@ -530,8 +546,9 @@ async function refreshCalendar(force = false) {
     if (!node.snapshotDates) throw new Error(`${node.name} needs the date picker update.`);
     const inventory = await api(`${snapshotEndpoint(nodeId)}?calendar=1`);
     if (request !== calendarRequest) return;
-    calendarInventory = inventory;
-    calendarCoverage = inventory.coverage;
+    calendarInventory = download ? {
+      ...inventory, snapshots: inventory.snapshots.filter(({ initializationTime }) => initializationTime.endsWith("T00:00:00Z")),
+    } : inventory;
     calendarError = "";
   } catch (error) {
     if (request !== calendarRequest) return;
@@ -542,7 +559,7 @@ async function refreshCalendar(force = false) {
 }
 
 function selectedDateAction() {
-  return selectedDate && calendarInventory && calendarNodeId === getSelectedNode()?.id
+  return !isDownloadCalendar() && selectedDate && calendarInventory && calendarNodeId === getSelectedNode()?.id
     ? dateAction(calendarInventory.snapshots, selectedDate, calendarInventory.coverage) : null;
 }
 
@@ -551,6 +568,11 @@ function renderDatePreview() {
   const parts = [];
   if (!dateAction) parts.push("Could not load the calendar. Reload this page to try again.");
   else if (!calendarInventory) parts.push(calendarError || "Checking saved snapshots…");
+  else if (isDownloadCalendar()) {
+    parts.push(downloadCalendarError || (submittingDownload ? "Starting download…" : calendarInventory.coverage
+      ? "Select a date to download the 00:00 UTC snapshot."
+      : "Could not check ERA5T availability. Try opening the calendar again."));
+  }
   else if (!action) parts.push("Choose a date to see which inputs the run will use.");
   else if (action.kind === "pending") parts.push("Data not available yet.");
   else if (action.kind === "outside") parts.push("This date is outside the source archive.");
@@ -566,7 +588,9 @@ function renderDatePreview() {
 
 function renderCalendar() {
   if (!calendarMonth) return;
-  const { snapshots = [], coverage = null } = calendarInventory || {};
+  const { snapshots = [], downloads = [], coverage = null } = calendarInventory || {};
+  const download = isDownloadCalendar();
+  const pending = new Set(downloads.map(({ initializationTime }) => initializationTime.slice(0, 10)));
   elements.dateMonth.textContent = MONTH_FORMAT.format(calendarMonth);
   elements.dateSource.textContent = "";
   const offset = calendarMonth.getUTCDay();
@@ -576,13 +600,15 @@ function renderCalendar() {
   const cells = Array.from({ length: count }, (_, index) => {
     const day = new Date(+calendarMonth + (index - offset) * DAY_MS);
     const date = day.toISOString().slice(0, 10);
-    const action = dateAction(snapshots, date, coverage);
+    const action = download && pending.has(date) ? { kind: "downloading" }
+      : dateAction(snapshots, date, coverage, download ? 0 : REUSE_DAYS);
     const description = {
       saved: `saved snapshot, ${formatUtc(action.snapshot?.initializationTime)}`,
       reuse: `reuses ${formatUtc(action.snapshot?.initializationTime)}`,
       pending: "ERA5T not released",
       outside: "outside the source archive",
-      download: "downloads on run",
+      downloading: "download in progress",
+      download: download ? "available to download" : "downloads on run",
       unknown: "source availability unconfirmed",
     }[action.kind];
     const cell = document.createElement("button");
@@ -591,7 +617,9 @@ function renderCalendar() {
     cell.dataset.date = date;
     cell.dataset.kind = action.kind;
     cell.textContent = day.getUTCDate();
-    cell.disabled = !calendarInventory || ["pending", "outside"].includes(action.kind);
+    cell.disabled = !calendarInventory || (download
+      ? !["download", "downloading"].includes(action.kind)
+      : ["pending", "outside"].includes(action.kind));
     cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);
     cell.setAttribute("aria-pressed", String(date === selectedDate));
     if (action.kind === "reuse") cell.style.setProperty("--fade", `${45 + (REUSE_DAYS - action.age) * 4}%`);
@@ -600,6 +628,7 @@ function renderCalendar() {
       elements.dateDays.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
       cell.setAttribute("aria-pressed", "true");
       renderDatePreview();
+      if (download) startSnapshotDownload(date);
     });
     const wrapper = document.createElement("div");
     wrapper.className = "calendar-cell";
@@ -687,44 +716,149 @@ function renderDataNodeOptions(nodes) {
   return true;
 }
 
-async function loadData() {
+async function loadData({ background = false } = {}) {
+  if (background && loadingData) return;
   markSelectedSnapshotNode();
   const node = latestState?.nodes?.find((candidate) => candidate.id === elements.dataNode.value);
   const request = ++dataRequest;
-  clearTimeout(messageTimers.get(elements.dataMessage));
-  elements.dataRows.replaceChildren();
-  elements.emptySnapshots.hidden = true;
-  elements.dataRefresh.disabled = true;
-  elements.dataMessage.textContent = "Loading saved snapshots…";
-  elements.dataMessage.classList.remove("error");
+  loadingData = true;
+  if (!background) {
+    dataRowsSignature = "";
+    clearTimeout(messageTimers.get(elements.dataMessage));
+    elements.dataRows.replaceChildren();
+    elements.emptySnapshots.hidden = true;
+    elements.dataRefresh.disabled = true;
+    elements.dataMessage.textContent = "Loading saved snapshots…";
+    elements.dataMessage.classList.remove("error");
+  }
   try {
     if (!node) throw new Error("Choose a node to see its snapshots.");
-    const { snapshots } = await api(`${snapshotEndpoint(node.id)}?detail=1`);
+    const { snapshots, downloads = [], downloadError, serverTime } = await api(`${snapshotEndpoint(node.id)}?detail=1`);
     if (request !== dataRequest) return;
-    elements.dataMessage.textContent = "";
-    elements.emptySnapshots.hidden = snapshots.length > 0;
-    elements.dataRows.replaceChildren(...snapshots.map((snapshot) => {
-      const row = document.createElement("tr");
-      row.insertCell().textContent = formatUtc(snapshot.initializationTime);
-      row.insertCell().textContent = formatBytes(snapshot.bytes);
-      const action = row.insertCell();
-      const remove = document.createElement("button");
-      remove.className = "quiet-button snapshot-delete";
-      remove.type = "button";
-      remove.disabled = snapshot.inUse;
-      remove.textContent = snapshot.inUse ? "In use" : "Delete";
-      remove.setAttribute("aria-label", `${remove.textContent} snapshot from ${formatUtc(snapshot.initializationTime)}`);
-      remove.addEventListener("click", () => deleteSavedSnapshot(node, snapshot, remove));
-      action.append(remove);
-      return row;
-    }));
+    if (!background) elements.dataMessage.textContent = "";
+    if (elements.downloadError.textContent !== (downloadError || "")) elements.downloadError.textContent = downloadError || "";
+    elements.downloadError.hidden = !downloadError;
+    const timestamp = Date.parse(serverTime);
+    if (!downloads.length) downloadClockOffset = null;
+    else if (Number.isFinite(timestamp)) {
+      downloadClockOffset = Math.max(downloadClockOffset ?? -Infinity, timestamp - performance.now());
+    }
+    const signature = JSON.stringify([node.id, snapshots, downloads]);
+    if (signature !== dataRowsSignature) {
+      dataRowsSignature = signature;
+      const rows = [...snapshots, ...downloads].sort((left, right) => right.id.localeCompare(left.id));
+      const focused = elements.dataRows.contains(document.activeElement) && document.activeElement.dataset.snapshotAction;
+      elements.emptySnapshots.hidden = rows.length > 0;
+      elements.dataRows.replaceChildren(...rows.map((snapshot) => snapshotRow(node, snapshot)));
+      if (focused) [...elements.dataRows.querySelectorAll("[data-snapshot-action]")]
+        .find((button) => button.dataset.snapshotAction === focused)?.focus();
+    }
+    updateDownloadTimers();
   } catch (error) {
-    if (request !== dataRequest) return;
-    elements.dataMessage.classList.add("error");
-    elements.dataMessage.textContent = error.message;
+    if (request !== dataRequest || background) return;
+    setMessage(elements.dataMessage, error.message, true);
   } finally {
-    if (request === dataRequest) elements.dataRefresh.disabled = false;
+    if (request === dataRequest) {
+      loadingData = false;
+      elements.dataRefresh.disabled = false;
+    }
   }
+}
+
+function snapshotRow(node, snapshot) {
+  const row = document.createElement("tr");
+  const label = formatUtc(snapshot.initializationTime);
+  const date = row.insertCell();
+  date.textContent = label;
+  const button = document.createElement("button");
+  button.className = "quiet-button snapshot-delete";
+  button.type = "button";
+  button.dataset.snapshotAction = snapshot.key || snapshot.id;
+  row.insertCell().textContent = formatBytes(snapshot.bytes);
+  const action = row.insertCell();
+  if (snapshot.key) {
+    const icon = document.createElement("span");
+    icon.className = "snapshot-download-icon";
+    icon.textContent = "⤓";
+    icon.title = "Download in progress";
+    icon.setAttribute("role", "img");
+    icon.setAttribute("aria-label", icon.title);
+    date.append(icon);
+    button.disabled = snapshot.stopping || stoppingDownloads.has(snapshot.key);
+    button.textContent = "Stop Download";
+    button.addEventListener("click", () => stopSnapshotDownload(snapshot, button));
+    const timer = document.createElement("span");
+    timer.className = "snapshot-download-timer";
+    timer.dataset.downloadStartedAt = Date.parse(snapshot.startedAt);
+    timer.setAttribute("role", "timer");
+    timer.setAttribute("aria-label", "Elapsed download time");
+    const controls = document.createElement("div");
+    controls.className = "snapshot-download-actions";
+    controls.append(button, timer);
+    action.append(controls);
+  } else {
+    button.disabled = snapshot.inUse;
+    button.textContent = snapshot.inUse ? "In use" : "Delete";
+    button.addEventListener("click", () => deleteSavedSnapshot(node, snapshot, button));
+    action.append(button);
+  }
+  button.setAttribute("aria-label", `${button.textContent} for ${label}`);
+  return row;
+}
+
+function updateDownloadTimers() {
+  const timers = elements.dataView.hidden ? [] : elements.dataRows.querySelectorAll("[data-download-started-at]");
+  const now = downloadClockOffset === null ? Date.now() : performance.now() + downloadClockOffset;
+  for (const timer of timers) {
+    const text = formatRunElapsed(now - Number(timer.dataset.downloadStartedAt));
+    if (timer.textContent !== text) timer.textContent = text;
+  }
+  if (timers.length && downloadTimer === null) downloadTimer = setInterval(updateDownloadTimers, 1000);
+  else if (!timers.length && downloadTimer !== null) {
+    clearInterval(downloadTimer);
+    downloadTimer = null;
+  }
+}
+
+async function startSnapshotDownload(date) {
+  if (submittingDownload) return;
+  submittingDownload = true;
+  downloadCalendarError = "";
+  elements.startDownload.disabled = true;
+  renderDatePreview();
+  try {
+    await api("/api/admin/snapshot-downloads", { method: "POST", body: JSON.stringify({ date }) });
+    if (isDownloadCalendar() && elements.executionDialog.open) elements.executionDialog.close();
+    if (!elements.dataView.hidden) await loadData();
+  } catch (error) {
+    if (isDownloadCalendar() && elements.executionDialog.open) downloadCalendarError = error.message;
+    else setMessage(elements.dataMessage, error.message, true);
+  } finally {
+    submittingDownload = false;
+    elements.startDownload.disabled = !latestState?.canDownloadSnapshots || !latestState.pipeline.ready;
+    if (isDownloadCalendar() && elements.executionDialog.open) {
+      renderDatePreview();
+      if (!downloadCalendarError) refreshCalendar(true);
+    }
+  }
+}
+
+async function stopSnapshotDownload(snapshot, button) {
+  if (stoppingDownloads.has(snapshot.key)) return;
+  const label = formatUtc(snapshot.initializationTime);
+  if (!window.confirm(`Stop downloading the ${label} snapshot and remove the files from this download?`)) return;
+  stoppingDownloads.add(snapshot.key);
+  button.disabled = true;
+  let message;
+  try {
+    await api(`/api/admin/snapshot-downloads/${encodeURIComponent(snapshot.key)}`, { method: "DELETE", body: "{}" });
+  } catch (error) {
+    message = error.message;
+  } finally {
+    stoppingDownloads.delete(snapshot.key);
+    await loadData();
+  }
+  if (message) setMessage(elements.dataMessage, message, true);
 }
 
 async function deleteSavedSnapshot(node, snapshot, button) {
@@ -1528,10 +1662,11 @@ function updateRunAvailability() {
   const node = getSelectedNode();
   const action = selectedDateAction();
   const dateReady = action && !["pending", "outside"].includes(action.kind);
-  elements.runNow.disabled = submittingExecution || !node?.connected || node.active || !node.pipelineReady || node.snapshotReady === false || !node.snapshotDates || !dateReady;
+  const snapshotReady = action?.snapshot?.ready ?? node?.snapshotReady;
+  elements.runNow.disabled = submittingExecution || !node?.connected || node.active || !node.pipelineReady || snapshotReady === false || !node.snapshotDates || !dateReady;
   elements.queueRun.disabled = elements.runNow.disabled;
   elements.runNow.title = node?.active ? "This node already has an execution."
-    : node?.snapshotReady === false ? "This node is still syncing prepared snapshots."
+    : snapshotReady === false ? "This node is still syncing prepared snapshots."
     : !dateReady ? "Choose an available date." : "Start an execution for the selected date.";
   elements.queueRun.title = elements.runNow.disabled
     ? elements.runNow.title
@@ -1552,6 +1687,7 @@ function selectDashboardTab(tab, focus = false) {
     view.hidden = !selected;
   }
   if (tab === elements.dataTab) loadData();
+  updateDownloadTimers();
   if (focus) tab.focus();
 }
 for (const [index, [tab]] of dashboardTabs.entries()) {
@@ -1590,14 +1726,19 @@ elements.historyNext.addEventListener("click", () => {
   if (latestState && (historyPage + 1) * historyPageSize < latestState.runs.length) { historyPage++; renderHistory(latestState.runs); }
 });
 
-elements.newExecution.addEventListener("click", () => {
+function openDatePicker(mode) {
   setMessage(elements.runMessage, "");
+  elements.executionDialog.dataset.mode = mode;
+  elements.executionDialogTitle.textContent = mode === "download" ? "Download Snapshot" : "New Execution";
+  downloadCalendarError = "";
   const now = new Date(latestState?.serverTime || Date.now());
   selectedDate = null;
   calendarMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   elements.executionDialog.showModal();
   refreshCalendar(true);
-});
+}
+elements.newExecution.addEventListener("click", () => openDatePicker("execution"));
+elements.startDownload.addEventListener("click", () => openDatePicker("download"));
 elements.datePrevious.addEventListener("click", () => changeCalendarMonth(-1));
 elements.dateNext.addEventListener("click", () => changeCalendarMonth(1));
 elements.forecastSteps.addEventListener("change", renderDatePreview);
