@@ -63,6 +63,7 @@ const elements = {
   dataView: document.querySelector("#data-view"),
   dataNode: document.querySelector("#data-node"),
   dataMessage: document.querySelector("#data-message"),
+  snapshotDownloadControls: document.querySelector("#snapshot-download-controls"),
   startDownload: document.querySelector("#download-snapshot"),
   downloadError: document.querySelector("#snapshot-download-error"),
   dataRefresh: document.querySelector("#refresh-data"),
@@ -1686,7 +1687,9 @@ function selectDashboardTab(tab, focus = false) {
     button.tabIndex = selected ? 0 : -1;
     view.hidden = !selected;
   }
-  if (tab === elements.dataTab) loadData();
+  const showData = tab === elements.dataTab;
+  elements.snapshotDownloadControls.hidden = !showData;
+  if (showData) loadData();
   updateDownloadTimers();
   if (focus) tab.focus();
 }

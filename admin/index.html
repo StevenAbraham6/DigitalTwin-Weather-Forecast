@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=35" />
+  <link rel="stylesheet" href="/admin/admin.css?v=39" />
   <link rel="stylesheet" href="/admin/chassis.css?v=10" />
 </head>
 <body>
@@ -55,10 +55,16 @@
 
     <div id="admin-dashboard" hidden>
 
-    <div class="dashboard-tabs" role="tablist" aria-label="Dashboard views">
-      <button id="live-tab" class="dashboard-tab" type="button" role="tab" aria-selected="true" aria-controls="live-view">Live</button>
-      <button id="history-tab" class="dashboard-tab" type="button" role="tab" aria-selected="false" aria-controls="history-view" tabindex="-1">History</button>
-      <button id="data-tab" class="dashboard-tab" type="button" role="tab" aria-selected="false" aria-controls="data-view" tabindex="-1">Data</button>
+    <div class="dashboard-toolbar">
+      <div class="dashboard-tabs" role="tablist" aria-label="Dashboard views">
+        <button id="live-tab" class="dashboard-tab" type="button" role="tab" aria-selected="true" aria-controls="live-view">Live</button>
+        <button id="history-tab" class="dashboard-tab" type="button" role="tab" aria-selected="false" aria-controls="history-view" tabindex="-1">History</button>
+        <button id="data-tab" class="dashboard-tab" type="button" role="tab" aria-selected="false" aria-controls="data-view" tabindex="-1">Data</button>
+      </div>
+      <div id="snapshot-download-controls" class="snapshot-download-controls" role="group" aria-label="Snapshot transfers" hidden>
+        <button id="download-snapshot" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="execution-dialog" disabled>Download Snapshot</button>
+        <button class="quiet-button" type="button" disabled>Upload Snapshot</button>
+      </div>
     </div>
 
     <div id="live-view" role="tabpanel" aria-labelledby="live-tab">
@@ -80,120 +86,6 @@
       </div>
       <p id="chassis-message" class="form-message" role="status"></p>
     </section>
-
-    <dialog id="execution-dialog" class="panel execution-dialog" aria-labelledby="execution-dialog-title" data-mode="execution">
-      <div class="execution-settings">
-        <div class="dialog-heading">
-          <h2 id="execution-dialog-title">New Execution</h2>
-          <button id="close-execution-dialog" class="quiet-button" type="button">Close</button>
-        </div>
-        <div class="execution-fields" data-execution-only>
-          <label for="execution-node">Execution node
-            <select id="execution-node"></select>
-          </label>
-          <label for="run-name">Execution name
-            <input id="run-name" type="text" maxlength="70" value="Forecast run" autocomplete="off" />
-          </label>
-          <label for="compute-device">Compute
-            <select id="compute-device"></select>
-          </label>
-          <label for="forecast-steps">Forecast frames
-            <select id="forecast-steps">
-              <option value="4">4 · 24 hours</option>
-              <option value="8" selected>8 · 48 hours</option>
-              <option value="12">12 · 72 hours</option>
-              <option value="20">20 · 5 days</option>
-              <option value="40">40 · 10 days</option>
-            </select>
-          </label>
-        </div>
-        <section class="execution-calendar" aria-labelledby="execution-date-label">
-          <svg class="storm-icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <symbol id="storm-icon-hurricane" viewBox="0 0 24 24">
-              <path id="storm-hurricane-arm" d="M21 5c-3 3.5-5.6 4.4-8.8 4a3.1 3.1 0 0 0-2.6 5.4C5 13 3.5 9.8 6.2 6.8 9.2 3.6 15.5 3.6 21 5Z" fill="currentColor" />
-              <use href="#storm-hurricane-arm" transform="rotate(180 12 12)" />
-            </symbol>
-            <symbol id="storm-icon-typhoon" viewBox="0 0 24 24">
-              <path id="storm-typhoon-arm" d="M12 10c-1.6-3.5.7-7.7 5.8-8.5-1.6 1.8-2.1 3.3-1.7 5.3.5 2.5-2 4.4-4.1 3.2Z" fill="currentColor" />
-              <use href="#storm-typhoon-arm" transform="rotate(120 12 12)" />
-              <use href="#storm-typhoon-arm" transform="rotate(240 12 12)" />
-            </symbol>
-            <symbol id="storm-icon-cyclone" viewBox="0 0 24 24">
-              <path d="M21 15.2a9.4 9.4 0 0 1-18-4.3 7.1 7.1 0 0 1 7.8-6.2 5.3 5.3 0 0 1 4.8 5.8 3.8 3.8 0 0 1-4.3 3.3 2.3 2.3 0 0 1-2-2.6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
-            </symbol>
-            <symbol id="storm-icon-multiple" viewBox="0 0 24 24">
-              <path d="M6 3h12a3 3 0 0 1 3 3v12M6 7h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-              <path d="M8 13.5h5m-2.5-2.5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-            </symbol>
-          </svg>
-          <div class="date-calendar">
-            <h3 id="execution-date-label">Date</h3>
-            <div class="calendar-month-bar">
-              <button id="date-previous" class="quiet-button" type="button" aria-label="Previous month">‹</button>
-              <span id="date-month" aria-live="polite"></span>
-              <button id="date-next" class="quiet-button" type="button" aria-label="Next month">›</button>
-            </div>
-            <div class="calendar-weekdays" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
-            <div id="date-days" class="calendar-days" role="group" aria-label="Choose a date" aria-describedby="date-source"></div>
-            <div id="storm-details" class="calendar-storm-details" role="region" aria-label="Historical storms" hidden></div>
-          </div>
-          <div class="calendar-context">
-            <div class="calendar-legend">
-              <span><i class="calendar-mark saved" aria-hidden="true"></i> Saved snapshot</span>
-              <span data-execution-only><i class="calendar-mark reuse" aria-hidden="true"></i> 10-day reuse window</span>
-            </div>
-            <div class="calendar-legend storm-legend" aria-label="Historical storm symbols">
-              <span class="storm-legend-label">Historical storms</span>
-              <span><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-hurricane" /></svg> Hurricane</span>
-              <span><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-typhoon" /></svg> Typhoon</span>
-              <span><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-cyclone" /></svg> Cyclone</span>
-            </div>
-            <p id="storm-status" class="hint storm-status" role="status"></p>
-            <p id="date-source" class="hint" aria-live="polite"></p>
-            <div id="date-preview" class="date-preview" role="status"></div>
-          </div>
-        </section>
-      </div>
-
-      <div class="execution-toolbar" data-execution-only>
-        <div class="run-now-control">
-          <button id="run-now" class="primary-button" type="button" disabled>
-            <span class="button-icon">▶</span>
-            <span>Run now</span>
-          </button>
-          <button id="queue-run" class="secondary-button" type="button" disabled>Queue</button>
-        </div>
-
-        <div class="schedule-inline">
-          <div class="schedule-toggle">
-            <span class="eyebrow">Schedule</span>
-            <label class="switch">
-              <input id="schedule-enabled" type="checkbox" />
-              <span aria-hidden="true"></span>
-              <b>Enabled</b>
-            </label>
-          </div>
-          <div class="schedule-fields">
-            <label>Runs
-              <input id="runs-per-period" type="number" min="1" max="24" value="1" />
-            </label>
-            <label>Per
-              <select id="schedule-period">
-                <option value="day">day</option>
-                <option value="week">week</option>
-              </select>
-            </label>
-            <button id="save-schedule" class="secondary-button" type="button">Save schedule</button>
-          </div>
-        </div>
-      </div>
-      <div class="execution-feedback" data-execution-only>
-        <p id="run-message" class="form-message" role="status"></p>
-        <p id="schedule-message" class="form-message" role="status"></p>
-      </div>
-      <p id="schedule-hint" class="hint schedule-hint" data-execution-only></p>
-      <button id="schedule-use-latest" class="quiet-button schedule-use-latest" type="button" data-execution-only hidden>Switch schedule to latest data</button>
-    </dialog>
 
     <section id="active-run" class="panel active-panel" hidden>
       <div id="active-run-tabs" class="active-run-tabs" role="group" aria-label="Running executions"></div>
@@ -281,13 +173,7 @@
     </section>
     <section id="data-view" class="snapshot-dashboard" role="tabpanel" aria-labelledby="data-tab" hidden>
       <section class="panel snapshot-panel" aria-labelledby="cluster-sync-heading">
-        <div class="panel-heading data-heading">
-          <h2 id="cluster-sync-heading">Cluster Sync Status</h2>
-          <div class="data-controls snapshot-download-controls">
-            <button id="download-snapshot" class="secondary-button" type="button" disabled>Download Snapshot</button>
-            <button class="quiet-button" type="button" disabled>Upload Snapshot</button>
-          </div>
-        </div>
+        <h2 id="cluster-sync-heading">Cluster Sync Status</h2>
         <div class="table-wrap">
           <table class="snapshot-table snapshot-node-table" aria-label="Snapshot sync by node">
             <thead><tr><th scope="col">Node</th><th scope="col">Lite snapshots</th><th scope="col">Full snapshots</th><th scope="col">Status</th></tr></thead>
@@ -296,9 +182,9 @@
         </div>
       </section>
       <section id="snapshot-list" class="panel snapshot-panel" aria-labelledby="snapshot-list-heading">
-        <div class="panel-heading data-heading">
+        <div class="snapshot-list-heading">
           <h2 id="snapshot-list-heading">Snapshot List</h2>
-          <div class="data-controls">
+          <div class="snapshot-node-controls">
             <label for="data-node">Node</label>
             <select id="data-node"></select>
             <button id="refresh-data" class="quiet-button" type="button">Refresh</button>
@@ -317,6 +203,120 @@
     </section>
     </div>
   </main>
+
+  <dialog id="execution-dialog" class="panel execution-dialog" aria-labelledby="execution-dialog-title" data-mode="execution">
+    <div class="execution-settings">
+      <div class="dialog-heading">
+        <h2 id="execution-dialog-title">New Execution</h2>
+        <button id="close-execution-dialog" class="quiet-button" type="button">Close</button>
+      </div>
+      <div class="execution-fields" data-execution-only>
+        <label for="execution-node">Execution node
+          <select id="execution-node"></select>
+        </label>
+        <label for="run-name">Execution name
+          <input id="run-name" type="text" maxlength="70" value="Forecast run" autocomplete="off" />
+        </label>
+        <label for="compute-device">Compute
+          <select id="compute-device"></select>
+        </label>
+        <label for="forecast-steps">Forecast frames
+          <select id="forecast-steps">
+            <option value="4">4 · 24 hours</option>
+            <option value="8" selected>8 · 48 hours</option>
+            <option value="12">12 · 72 hours</option>
+            <option value="20">20 · 5 days</option>
+            <option value="40">40 · 10 days</option>
+          </select>
+        </label>
+      </div>
+      <section class="execution-calendar" aria-labelledby="execution-date-label">
+        <svg class="storm-icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <symbol id="storm-icon-hurricane" viewBox="0 0 24 24">
+            <path id="storm-hurricane-arm" d="M21 5c-3 3.5-5.6 4.4-8.8 4a3.1 3.1 0 0 0-2.6 5.4C5 13 3.5 9.8 6.2 6.8 9.2 3.6 15.5 3.6 21 5Z" fill="currentColor" />
+            <use href="#storm-hurricane-arm" transform="rotate(180 12 12)" />
+          </symbol>
+          <symbol id="storm-icon-typhoon" viewBox="0 0 24 24">
+            <path id="storm-typhoon-arm" d="M12 10c-1.6-3.5.7-7.7 5.8-8.5-1.6 1.8-2.1 3.3-1.7 5.3.5 2.5-2 4.4-4.1 3.2Z" fill="currentColor" />
+            <use href="#storm-typhoon-arm" transform="rotate(120 12 12)" />
+            <use href="#storm-typhoon-arm" transform="rotate(240 12 12)" />
+          </symbol>
+          <symbol id="storm-icon-cyclone" viewBox="0 0 24 24">
+            <path d="M21 15.2a9.4 9.4 0 0 1-18-4.3 7.1 7.1 0 0 1 7.8-6.2 5.3 5.3 0 0 1 4.8 5.8 3.8 3.8 0 0 1-4.3 3.3 2.3 2.3 0 0 1-2-2.6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+          </symbol>
+          <symbol id="storm-icon-multiple" viewBox="0 0 24 24">
+            <path d="M6 3h12a3 3 0 0 1 3 3v12M6 7h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <path d="M8 13.5h5m-2.5-2.5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </symbol>
+        </svg>
+        <div class="date-calendar">
+          <h3 id="execution-date-label">Date</h3>
+          <div class="calendar-month-bar">
+            <button id="date-previous" class="quiet-button" type="button" aria-label="Previous month">‹</button>
+            <span id="date-month" aria-live="polite"></span>
+            <button id="date-next" class="quiet-button" type="button" aria-label="Next month">›</button>
+          </div>
+          <div class="calendar-weekdays" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+          <div id="date-days" class="calendar-days" role="group" aria-label="Choose a date" aria-describedby="date-source"></div>
+          <div id="storm-details" class="calendar-storm-details" role="region" aria-label="Historical storms" hidden></div>
+        </div>
+        <div class="calendar-context">
+          <div class="calendar-legend">
+            <span><i class="calendar-mark saved" aria-hidden="true"></i> Saved snapshot</span>
+            <span data-execution-only><i class="calendar-mark reuse" aria-hidden="true"></i> 10-day reuse window</span>
+          </div>
+          <div class="calendar-legend storm-legend" aria-label="Historical storm symbols">
+            <span class="storm-legend-label">Historical storms</span>
+            <span><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-hurricane" /></svg> Hurricane</span>
+            <span><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-typhoon" /></svg> Typhoon</span>
+            <span><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-cyclone" /></svg> Cyclone</span>
+          </div>
+          <p id="storm-status" class="hint storm-status" role="status"></p>
+          <p id="date-source" class="hint" aria-live="polite"></p>
+          <div id="date-preview" class="date-preview" role="status"></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="execution-toolbar" data-execution-only>
+      <div class="run-now-control">
+        <button id="run-now" class="primary-button" type="button" disabled>
+          <span class="button-icon">▶</span>
+          <span>Run now</span>
+        </button>
+        <button id="queue-run" class="secondary-button" type="button" disabled>Queue</button>
+      </div>
+
+      <div class="schedule-inline">
+        <div class="schedule-toggle">
+          <span class="eyebrow">Schedule</span>
+          <label class="switch">
+            <input id="schedule-enabled" type="checkbox" />
+            <span aria-hidden="true"></span>
+            <b>Enabled</b>
+          </label>
+        </div>
+        <div class="schedule-fields">
+          <label>Runs
+            <input id="runs-per-period" type="number" min="1" max="24" value="1" />
+          </label>
+          <label>Per
+            <select id="schedule-period">
+              <option value="day">day</option>
+              <option value="week">week</option>
+            </select>
+          </label>
+          <button id="save-schedule" class="secondary-button" type="button">Save schedule</button>
+        </div>
+      </div>
+    </div>
+    <div class="execution-feedback" data-execution-only>
+      <p id="run-message" class="form-message" role="status"></p>
+      <p id="schedule-message" class="form-message" role="status"></p>
+    </div>
+    <p id="schedule-hint" class="hint schedule-hint" data-execution-only></p>
+    <button id="schedule-use-latest" class="quiet-button schedule-use-latest" type="button" data-execution-only hidden>Switch schedule to latest data</button>
+  </dialog>
 
   <dialog id="log-dialog">
     <div class="dialog-heading">
@@ -360,6 +360,6 @@
   <script src="/admin/chassis.js?v=7"></script>
   <script src="/admin/snapshot-dates.js?v=4"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
-  <script src="/admin/admin.js?v=34"></script>
+  <script src="/admin/admin.js?v=35"></script>
 </body>
 </html>
