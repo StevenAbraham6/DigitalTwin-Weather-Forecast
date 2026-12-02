@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=43" />
+  <link rel="stylesheet" href="/admin/admin.css?v=44" />
   <link rel="stylesheet" href="/admin/chassis.css?v=10" />
 </head>
 <body>
@@ -157,7 +157,9 @@
       </div>
       <template id="history-pin-icon">
         <svg class="history-pin-icon" viewBox="0 0 24 24" role="img" aria-label="Pinned">
-          <path d="M6 3h12l.8 10.5L21 17H3l2.2-3.5L6 3Zm5.25 14h1.5L12 23l-.75-6Z" fill="currentColor"/>
+          <path d="M8 3h8v2h-1l.7 7 2.5 3.5H5.8L8.3 12 9 5H8Z" fill="currentColor"/>
+          <path d="M8 3h4v12.5H5.8L8.3 12 9 5H8Z" fill="var(--text)" opacity=".18"/>
+          <path d="M12 15.5V21" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
         </svg>
       </template>
       <nav id="history-pagination" class="history-pagination" aria-label="History pages" hidden>
@@ -375,9 +377,9 @@
   </dialog>
 
   <script src="/admin/chassis-layout.js"></script>
-  <script src="/admin/chassis.js?v=7"></script>
+  <script src="/admin/chassis.js?v=8"></script>
   <script src="/admin/snapshot-dates.js?v=4"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
-  <script src="/admin/admin.js?v=38"></script>
+  <script src="/admin/admin.js?v=39"></script>
 </body>
 </html>

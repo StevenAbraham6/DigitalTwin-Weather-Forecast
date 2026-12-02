@@ -69,7 +69,7 @@ function chassisDetails(node, { run, telemetry, status, slot }) {
   content.append(header, subtitle);
 
   const hardware = [telemetry?.cpu?.model, ...(node.configLabels || [])].filter(Boolean);
-  if (hardware.length) content.append(chassisElement("p", "chassis-details-hardware", hardware.join(" · ")));
+  if (hardware.length) content.append(chassisElement("p", "chassis-details-hardware", shortenGpuNames(hardware.join(" · "))));
 
   if (run?.name) {
     const job = chassisElement("div", "chassis-details-job");
@@ -98,7 +98,7 @@ function chassisDetails(node, { run, telemetry, status, slot }) {
     ];
     if (Number.isFinite(gpu.temperatureC)) readings.push(["GPU temperature", formatTemperature(gpu.temperatureC)]);
     if (Number.isFinite(gpu.powerWatts)) readings.push(["GPU power", `${Math.round(gpu.powerWatts)} W`]);
-    group.append(chassisElement("strong", "", gpu.name || `GPU ${index + 1}`), chassisMetrics(readings));
+    group.append(chassisElement("strong", "", shortenGpuNames(gpu.name || `GPU ${index + 1}`)), chassisMetrics(readings));
     content.append(group);
   }
   if (telemetry.sampledAt) {

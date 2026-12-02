@@ -275,7 +275,7 @@ function formatInferenceDuration(milliseconds, { compact = false } = {}) {
   const roundedMilliseconds = Math.max(0, Math.round(milliseconds));
   const hours = Math.floor(roundedMilliseconds / 3600000);
   const minutes = Math.floor((roundedMilliseconds % 3600000) / 60000);
-  const seconds = ((roundedMilliseconds % 60000) / 1000).toFixed(3);
+  const seconds = ((roundedMilliseconds % 60000) / 1000).toFixed(compact ? 1 : 3);
   const display = compact ? seconds.replace(/\.?0+$/, "") : seconds;
   if (hours) return `${hours}h ${minutes}m ${display}s`;
   if (minutes) return `${minutes}m ${display}s`;
@@ -1208,7 +1208,8 @@ function renderRunInference(run) {
   const entries = Array.isArray(run.inferenceTimings) ? run.inferenceTimings : [];
   for (const timing of entries) {
     if (Number.isFinite(timing?.durationMs) && timing.durationMs >= 0) {
-      timings.set(timing.name, Math.round(timing.durationMs));
+      // Add up the displayed tenths so the group and its substeps agree.
+      timings.set(timing.name, Math.floor(timing.durationMs / 100) * 100);
     }
   }
   const waiting = ["queued", "running"].includes(run.status) ? "Pending" : "Not recorded";
@@ -1274,11 +1275,12 @@ function showRun(run) {
   const hasInputSnapshot = Boolean(run.baseDataPath && run.initializationTime);
   elements.dialogSnapshotUsed.hidden = !hasInputSnapshot;
   elements.dialogSnapshotUsed.textContent = hasInputSnapshot ? `Input snapshot ${formatUtc(run.initializationTime)}` : "";
-  elements.dialogRunError.hidden = !run.error;
-  elements.dialogRunError.textContent = run.error || "";
+  const error = shortenGpuNames(run.error || "");
+  elements.dialogRunError.hidden = !error;
+  elements.dialogRunError.textContent = error;
   renderRunInference(run);
   elements.dialogLogs.open = false;
-  const logs = `${run.error ? `ERROR: ${run.error}\n\n` : ""}${logText(run.logs)}`;
+  const logs = `${error ? `ERROR: ${error}\n\n` : ""}${logText(run.logs)}`;
   elements.dialogLog.textContent = logs || "No logs were recorded.";
   if (!elements.logDialog.open) elements.logDialog.showModal();
   elements.logDialog.scrollTop = 0;
@@ -1314,7 +1316,7 @@ function chartSeries(samples, includeGpu) {
     const readings = new Map();
     for (const gpu of includeGpu ? sample.gpus || [] : []) {
       readings.set(gpu.id, gpu);
-      gpuNames.set(gpu.id, gpu.name || gpuNames.get(gpu.id) || "GPU");
+      gpuNames.set(gpu.id, gpu.name ? shortenGpuNames(gpu.name) : gpuNames.get(gpu.id) || "GPU");
     }
     return readings;
   });
@@ -1325,7 +1327,7 @@ function chartSeries(samples, includeGpu) {
     return {
       label: memory ? `${uniqueName} VRAM` : uniqueName,
       color: "--chart-gpu",
-      dash: memory || index ? (index % 2 ? [2, 3] : [6, 4]) : [],
+      dash: !memory && index ? (index % 2 ? [2, 3] : [6, 4]) : [],
       values: gpuSamples.map((readings) => readings.get(id)?.[field]),
       memoryValues: memory ? gpuSamples.map((readings) => {
         const gpu = readings.get(id);
@@ -1656,8 +1658,13 @@ async function loadRunTelemetry() {
   }
 }
 
+function shortenGpuNames(text) {
+  return text.replace(/\b(RTX\s+PRO\s+4500)\s+Blackwell(?:\s+Server\s+Edition)?\b/gi, "$1");
+}
+
 function logText(logs = []) {
-  return logs.map((entry) => `${new Date(entry.at).toLocaleTimeString()}  ${entry.source === "stderr" ? "ERR" : "OUT"}  ${entry.message}`).join("\n");
+  const text = logs.map((entry) => `${new Date(entry.at).toLocaleTimeString()}  ${entry.source === "stderr" ? "ERR" : "OUT"}  ${entry.message}`).join("\n");
+  return shortenGpuNames(text);
 }
 
 function capitalize(value = "") { return value.charAt(0).toUpperCase() + value.slice(1); }
