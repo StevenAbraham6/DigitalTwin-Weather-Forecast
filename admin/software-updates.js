@@ -109,7 +109,7 @@
         if (this.pollError) { this.showError(""); this.pollError = false; }
       } catch (error) {
         if (sequence !== this.sequence) return;
-        if (this.state?.maintenance) {
+        if (this.state?.maintenance && !byId("software-rollout").hidden) {
           text(byId("software-rollout-stage"), this.state.rollout?.phase === "master"
             ? rolloutLabels.master : "Connection interrupted. Reconnecting…");
         } else {
@@ -128,6 +128,9 @@
 
     async action(action, body) {
       if (this.busy) return;
+      if (action === "check" && this.state?.rollout?.phase === "complete") {
+        this.dismissedRolloutId = this.state.rollout.id;
+      }
       this.busy = true;
       this.sequence += 1;
       clearTimeout(this.timer);
@@ -204,8 +207,10 @@
 
     renderRollout(state) {
       const { rollout } = state;
-      byId("software-rollout").hidden = !rollout;
-      if (!rollout) return;
+      const dismissed = rollout?.phase === "complete" && (rollout.progressDismissed || rollout.id === this.dismissedRolloutId);
+      const section = byId("software-rollout");
+      section.hidden = !rollout || dismissed;
+      if (section.hidden) return;
       const failed = state.nodes.some((node) => node.phase === "catchup-failed");
       const title = rollout.phase === "complete" && failed ? "A node needs attention" : rolloutLabels[rollout.phase];
       text(byId("software-rollout-stage"), title);

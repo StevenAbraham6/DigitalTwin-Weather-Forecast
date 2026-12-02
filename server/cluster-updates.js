@@ -146,6 +146,10 @@ class ClusterUpdates {
   }
 
   async check(branch) {
+    if (this.rollout?.phase === "complete" && !this.rollout.progressDismissed) {
+      this.rollout.progressDismissed = true;
+      this.save();
+    }
     this.branches = await listBranches(this.root);
     const selected = branch || this.release.branch || (Object.hasOwn(this.branches, "main") ? "main" : Object.keys(this.branches).sort()[0]);
     for (const [name, prior] of this.checks) if (this.branches[name] !== prior.commit) this.checks.delete(name);
@@ -403,7 +407,7 @@ class ClusterUpdates {
       runningJob: this.runningJob(), maintenance: Boolean(this.maintenance()), nodes,
       rollout: deployment && {
         id: deployment.requested.id, phase: deployment.phase, branch: deployment.target.branch, targetCommit: deployment.target.commit,
-        error: deployment.error || null,
+        error: deployment.error || null, progressDismissed: Boolean(deployment.progressDismissed),
         total: counted.length, updated: counted.filter((node) => ["updated", "complete"].includes(node.phase)).length,
       },
     };

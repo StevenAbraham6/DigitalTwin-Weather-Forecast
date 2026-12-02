@@ -156,9 +156,16 @@ async function test() {
   assert.equal(complete.commit, target);
   assert.equal(complete.rollout.total, 2);
   assert.equal(complete.rollout.updated, 2);
+  assert.equal(complete.rollout.progressDismissed, false);
   assert.equal(complete.nodes.find((item) => item.id === offlineProfile.id).phase, "pending");
   assert.equal((await call(master, "/api/node/config")).body.profile.id, profile.id);
   assert.equal((await call(worker, "/api/node/config")).body.profile.id, workerProfile.id);
+
+  const recheck = await call(master, "/api/admin/software/check", "POST", { branch: "staging" });
+  assert.equal(recheck.code, 200);
+  assert.equal(recheck.body.rollout.phase, "complete");
+  assert.equal(recheck.body.rollout.progressDismissed, true);
+  assert.equal((await status()).rollout.progressDismissed, true);
 
   assert.equal((await start(offline)).body.configured, false);
   await configure(offline);
@@ -174,6 +181,7 @@ async function test() {
   const restored = await until("Failed master startup restores the cluster", status, (state) => state.rollout?.phase === "failed"
     && state.nodes?.filter((item) => item.phase === "complete").length === 2, 90_000);
   assert.equal(restored.commit, target);
+  assert.equal(restored.rollout.progressDismissed, false);
   assert.equal(git(worker.root, "rev-parse", "HEAD"), target);
   assert.equal(git(offline.root, "rev-parse", "HEAD"), target);
   assert.equal((await call(master, "/api/node/config")).body.profile.id, profile.id);

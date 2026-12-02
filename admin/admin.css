@@ -195,7 +195,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .software-heading p, .software-controls p { margin: 0; }
 .software-heading strong { margin-inline-start: 4px; color: var(--text); }
 .software-controls { display: grid; gap: 10px; margin-top: 16px; }
-.software-fields { align-items: flex-end; gap: 8px; }
+.software-fields { align-items: flex-end; gap: 12px 16px; }
 .software-fields label { display: grid; gap: 6px; min-width: min(170px, 100%); }
 .software-fields select { max-width: min(100%, 28rem); }
 .software-check-result, .software-progress-caption { font-size: .875rem; }
