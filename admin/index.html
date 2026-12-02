@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=42" />
+  <link rel="stylesheet" href="/admin/admin.css?v=43" />
   <link rel="stylesheet" href="/admin/chassis.css?v=10" />
 </head>
 <body>
@@ -317,48 +317,67 @@
     <button id="schedule-use-latest" class="quiet-button schedule-use-latest" type="button" data-execution-only hidden>Switch schedule to latest data</button>
   </dialog>
 
-  <dialog id="log-dialog">
-    <div class="dialog-heading">
-      <div>
-        <span class="eyebrow">Execution details</span>
-        <h2 id="dialog-title">Pipeline log</h2>
+  <dialog id="log-dialog" aria-labelledby="dialog-title">
+    <header class="run-details-header">
+      <div class="dialog-heading">
+        <h2 id="dialog-title">Run details</h2>
+        <button id="close-dialog" class="quiet-button" type="button" autofocus>Close</button>
       </div>
-      <button id="close-dialog" class="quiet-button" type="button">Close</button>
+      <dl class="dialog-summary">
+        <div><dt class="sr-only">Compute</dt><dd id="dialog-compute"></dd></div>
+        <div><dt class="sr-only">Snapshot count</dt><dd id="dialog-snapshot-count"></dd></div>
+        <div class="dialog-summary-inference"><dt>Inference</dt><dd id="dialog-inference-duration"></dd></div>
+      </dl>
+      <p class="run-details-meta"><span id="dialog-started" hidden></span><span id="dialog-snapshot-used" hidden></span></p>
+    </header>
+    <div class="run-details-body">
+      <p id="dialog-run-error" class="form-message error" hidden></p>
+      <section class="run-details-panel" aria-labelledby="dialog-inference-heading">
+        <h3 id="dialog-inference-heading">Inference steps</h3>
+        <ol id="dialog-inference-step-list" class="run-step-list"></ol>
+      </section>
+      <section class="run-details-panel" aria-labelledby="dialog-telemetry-heading">
+        <h3 id="dialog-telemetry-heading">Hardware performance</h3>
+        <p id="telemetry-message" class="telemetry-message" role="status" hidden></p>
+        <button id="retry-telemetry" class="secondary-button" type="button" hidden>Retry loading charts</button>
+        <div id="telemetry-content" hidden>
+          <div class="telemetry-chart-grid">
+            <figure class="telemetry-chart" data-telemetry-chart="cpuLoad">
+              <figcaption id="cpu-chart-label">CPU load</figcaption>
+              <div class="chart-legend"></div>
+              <div class="telemetry-plot"><canvas tabindex="0" role="img" aria-labelledby="cpu-chart-label"></canvas></div>
+            </figure>
+            <figure class="telemetry-chart" data-telemetry-chart="gpuLoad">
+              <figcaption id="gpu-chart-label">GPU load</figcaption>
+              <div class="chart-legend"></div>
+              <div class="telemetry-plot"><canvas tabindex="0" role="img" aria-labelledby="gpu-chart-label"></canvas></div>
+            </figure>
+            <figure class="telemetry-chart" data-telemetry-chart="memory">
+              <figcaption id="memory-chart-label">Memory use</figcaption>
+              <div class="chart-legend"></div>
+              <div class="telemetry-plot"><canvas tabindex="0" role="img" aria-labelledby="memory-chart-label"></canvas></div>
+            </figure>
+            <figure class="telemetry-chart" data-telemetry-chart="temperature">
+              <figcaption id="temperature-chart-label">Temperature</figcaption>
+              <div class="chart-legend"></div>
+              <div class="telemetry-plot"><canvas tabindex="0" role="img" aria-labelledby="temperature-chart-label"></canvas></div>
+            </figure>
+          </div>
+          <p class="telemetry-axis-label">Elapsed time (m:ss)</p>
+        </div>
+        <div id="telemetry-tooltip" class="telemetry-tooltip" role="tooltip" hidden></div>
+      </section>
+      <details id="dialog-logs" class="run-details-logs">
+        <summary class="quiet-button">View logs</summary>
+        <pre id="dialog-log" class="log-view"></pre>
+      </details>
     </div>
-    <dl id="dialog-summary" class="dialog-summary"></dl>
-    <section id="dialog-telemetry" class="telemetry-details" aria-labelledby="dialog-telemetry-heading">
-      <div class="telemetry-details-heading">
-        <div>
-          <span class="eyebrow">Advanced details</span>
-          <h3 id="dialog-telemetry-heading">Execution telemetry</h3>
-        </div>
-        <button id="load-telemetry" class="secondary-button" type="button">Load graphs</button>
-      </div>
-      <p id="telemetry-message" class="telemetry-message">Hardware samples are loaded only when requested.</p>
-      <div id="telemetry-content" hidden>
-        <div id="telemetry-summary" class="telemetry-summary"></div>
-        <div id="telemetry-hover" class="telemetry-hover">Move across a graph to inspect a synchronized point in time.</div>
-        <div class="telemetry-chart-grid">
-          <figure class="telemetry-chart"><figcaption>CPU and GPU utilization</figcaption><canvas id="utilization-chart"></canvas><div id="utilization-legend" class="chart-legend"></div></figure>
-          <figure class="telemetry-chart"><figcaption>System memory and GPU VRAM</figcaption><canvas id="memory-chart"></canvas><div id="memory-legend" class="chart-legend"></div></figure>
-          <figure class="telemetry-chart"><figcaption>CPU and GPU temperature</figcaption><canvas id="temperature-chart"></canvas><div id="temperature-legend" class="chart-legend"></div></figure>
-        </div>
-      </div>
-    </section>
-    <section id="dialog-inference-steps" class="inference-steps dialog-inference-steps" aria-labelledby="dialog-inference-heading">
-      <div class="inference-steps-heading">
-        <span id="dialog-inference-heading" class="eyebrow">Inference steps</span>
-        <small>Completion time by step</small>
-      </div>
-      <ul id="dialog-inference-step-list" class="inference-step-list"></ul>
-    </section>
-    <pre id="dialog-log" class="log-view"></pre>
   </dialog>
 
   <script src="/admin/chassis-layout.js"></script>
   <script src="/admin/chassis.js?v=7"></script>
   <script src="/admin/snapshot-dates.js?v=4"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
-  <script src="/admin/admin.js?v=37"></script>
+  <script src="/admin/admin.js?v=38"></script>
 </body>
 </html>

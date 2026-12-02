@@ -86,22 +86,19 @@ const elements = {
   refresh: document.querySelector("#refresh"),
   logDialog: document.querySelector("#log-dialog"),
   dialogTitle: document.querySelector("#dialog-title"),
-  dialogSummary: document.querySelector("#dialog-summary"),
-  dialogInferenceSteps: document.querySelector("#dialog-inference-steps"),
+  dialogCompute: document.querySelector("#dialog-compute"),
+  dialogSnapshotCount: document.querySelector("#dialog-snapshot-count"),
+  dialogInferenceDuration: document.querySelector("#dialog-inference-duration"),
+  dialogStarted: document.querySelector("#dialog-started"),
+  dialogSnapshotUsed: document.querySelector("#dialog-snapshot-used"),
+  dialogRunError: document.querySelector("#dialog-run-error"),
   dialogInferenceStepList: document.querySelector("#dialog-inference-step-list"),
+  dialogLogs: document.querySelector("#dialog-logs"),
   dialogLog: document.querySelector("#dialog-log"),
-  dialogTelemetry: document.querySelector("#dialog-telemetry"),
-  loadTelemetry: document.querySelector("#load-telemetry"),
+  retryTelemetry: document.querySelector("#retry-telemetry"),
   telemetryMessage: document.querySelector("#telemetry-message"),
   telemetryContent: document.querySelector("#telemetry-content"),
-  telemetrySummary: document.querySelector("#telemetry-summary"),
-  telemetryHover: document.querySelector("#telemetry-hover"),
-  utilizationChart: document.querySelector("#utilization-chart"),
-  utilizationLegend: document.querySelector("#utilization-legend"),
-  memoryChart: document.querySelector("#memory-chart"),
-  memoryLegend: document.querySelector("#memory-legend"),
-  temperatureChart: document.querySelector("#temperature-chart"),
-  temperatureLegend: document.querySelector("#temperature-legend"),
+  telemetryTooltip: document.querySelector("#telemetry-tooltip"),
   closeDialog: document.querySelector("#close-dialog"),
 };
 
@@ -159,6 +156,7 @@ let selectedActiveRunId = null;
 let runClockInterval = null;
 const runClocks = new Map();
 let selectedDialogRun = null;
+let telemetryRequest = null;
 let telemetryChartState = null;
 const pendingRunActions = new Set();
 const messageTimers = new WeakMap();
@@ -272,15 +270,16 @@ function renderRunClocks() {
   }
 }
 
-function formatInferenceDuration(milliseconds) {
+function formatInferenceDuration(milliseconds, { compact = false } = {}) {
   if (!Number.isFinite(milliseconds)) return "—";
   const roundedMilliseconds = Math.max(0, Math.round(milliseconds));
   const hours = Math.floor(roundedMilliseconds / 3600000);
   const minutes = Math.floor((roundedMilliseconds % 3600000) / 60000);
-  const seconds = (roundedMilliseconds % 60000) / 1000;
-  if (hours) return `${hours}h ${minutes}m ${seconds.toFixed(3)}s`;
-  if (minutes) return `${minutes}m ${seconds.toFixed(3)}s`;
-  return `${seconds.toFixed(3)}s`;
+  const seconds = ((roundedMilliseconds % 60000) / 1000).toFixed(3);
+  const display = compact ? seconds.replace(/\.?0+$/, "") : seconds;
+  if (hours) return `${hours}h ${minutes}m ${display}s`;
+  if (minutes) return `${minutes}m ${display}s`;
+  return `${display}s`;
 }
 
 function formatDate(value, options = {}) {
@@ -290,13 +289,6 @@ function formatDate(value, options = {}) {
 
 function formatUtc(value) {
   return value ? `${UTC_TIME_FORMAT.format(new Date(value))} UTC` : "—";
-}
-
-function formatEnergy(wattHours) {
-  if (!Number.isFinite(wattHours)) return "—";
-  if (wattHours >= 1000) return `${(wattHours / 1000).toFixed(wattHours >= 10000 ? 1 : 2)} kWh`;
-  if (wattHours >= 1) return `${wattHours.toFixed(wattHours >= 100 ? 1 : 2)} Wh`;
-  return `${(wattHours * 1000).toFixed(wattHours >= 0.1 ? 1 : 2)} mWh`;
 }
 
 function setMessage(element, message, error = false) {
@@ -1195,64 +1187,120 @@ async function saveRunName(run, input) {
   }
 }
 
-function showRun(run) {
-  selectedDialogRun = run;
-  elements.dialogTitle.textContent = run.name || run.publishedRunId || `Execution ${run.id.slice(0, 8)}`;
-  const energy = run.telemetry?.summary?.energy || {};
-  const snapshotEnergyWh = Number.isFinite(energy.totalEnergyWh) && run.snapshotCount > 0
-    ? energy.totalEnergyWh / run.snapshotCount
-    : null;
-  const details = [
-    ["Model", run.modelName || "GraphCast Small"],
-    ["Compute used", computeLabel(run.computeConfig || run.computeDevice)],
-    ["Start date & time", formatDate(run.startedAt)],
-    ["Total time", formatRunElapsed(run.durationMs)],
-    ["Date selected", run.requestedDate ? UTC_DAY_FORMAT.format(new Date(`${run.requestedDate}T00:00:00Z`)) : "—"],
-    ["Snapshot used", run.baseDataPath ? formatUtc(run.initializationTime) : "—"],
-    ["Download & preparation", runInputAction(run)],
-    ["Inference time", formatDuration(run.inferenceDurationMs)],
-    ["Publish time", formatDuration(run.publishDurationMs)],
-    ["Snapshot count", run.snapshotCount == null ? "—" : run.snapshotCount.toLocaleString()],
-  ];
-  const energyDetails = [
-    ["Total energy", formatEnergy(energy.totalEnergyWh)],
-    ["CPU energy", formatEnergy(energy.cpuEnergyWh)],
-    ["GPU energy", formatEnergy(energy.gpuEnergyWh)],
-    ["Energy / snapshot", formatEnergy(snapshotEnergyWh)],
-  ];
-  const row = ([label, value]) => {
-    const item = document.createElement("div");
-    item.className = "dialog-summary-row";
-    const term = document.createElement("dt"); term.textContent = label;
-    const description = document.createElement("dd"); description.textContent = value;
-    item.append(term, description);
+const runInferenceGroups = [
+  { label: "Set up and load inputs", steps: [
+    ["processSetup", "Set up process and hardware"],
+    ["inputLoad", "Load prepared weather data"],
+    ["targetPreparation", "Set forecast time steps"],
+    ["checkpointLoad", "Load model weights and statistics"],
+    ["inputExtraction", "Extract model inputs and forcings"],
+  ] },
+  { label: "Compile for this hardware", steps: [["jaxCompilation"]] },
+  { label: "Run the forecast model", steps: [["modelRollout"]] },
+  { label: "Save forecast output", steps: [
+    ["deviceToHost", "Transfer forecast to host"],
+    ["netcdfWrite", "Write NetCDF forecast"],
+  ] },
+];
+
+function renderRunInference(run) {
+  const timings = new Map();
+  const entries = Array.isArray(run.inferenceTimings) ? run.inferenceTimings : [];
+  for (const timing of entries) {
+    if (Number.isFinite(timing?.durationMs) && timing.durationMs >= 0) {
+      timings.set(timing.name, Math.round(timing.durationMs));
+    }
+  }
+  const waiting = ["queued", "running"].includes(run.status) ? "Pending" : "Not recorded";
+  const durationText = (milliseconds) => milliseconds == null
+    ? waiting : formatInferenceDuration(milliseconds, { compact: true });
+
+  elements.dialogInferenceStepList.replaceChildren(...runInferenceGroups.map(({ label, steps }) => {
+    const recorded = steps.map(([name]) => timings.get(name)).filter(Number.isFinite);
+    const total = recorded.length ? recorded.reduce((sum, milliseconds) => sum + milliseconds, 0) : null;
+    const item = document.createElement("li");
+    const grouped = steps.length > 1;
+    const row = document.createElement(grouped ? "summary" : "div");
+    row.className = "run-step-row";
+    const name = document.createElement("span");
+    name.textContent = label;
+    const duration = document.createElement("span");
+    duration.className = "run-step-duration";
+    duration.textContent = durationText(total);
+    if (recorded.length < steps.length) {
+      duration.classList.add("run-step-incomplete");
+      if (recorded.length) duration.textContent += " recorded";
+    }
+    row.append(name, duration);
+    if (!grouped) {
+      item.append(row);
+      return item;
+    }
+
+    const disclosure = document.createElement("details");
+    const substeps = document.createElement("dl");
+    substeps.className = "run-substeps";
+    for (const [stepId, stepLabel] of steps) {
+      const entry = document.createElement("div");
+      const term = document.createElement("dt");
+      term.textContent = stepLabel;
+      const reading = document.createElement("dd");
+      reading.textContent = durationText(timings.get(stepId));
+      entry.append(term, reading);
+      substeps.append(entry);
+    }
+    disclosure.append(row, substeps);
+    item.append(disclosure);
     return item;
-  };
-  const energyHeading = document.createElement("div");
-  energyHeading.className = "dialog-summary-section";
-  energyHeading.textContent = "Energy";
-  elements.dialogSummary.replaceChildren(...details.map(row), energyHeading, ...energyDetails.map(row));
-  renderInferenceSteps(elements.dialogInferenceSteps, elements.dialogInferenceStepList, run);
-  elements.dialogLog.textContent = `${run.error ? `ERROR: ${run.error}\n\n` : ""}${logText(run.logs)}`;
-  elements.telemetryContent.hidden = true;
-  telemetryChartState = null;
-  elements.telemetryHover.textContent = "Move across a graph to inspect a synchronized point in time.";
-  elements.telemetrySummary.replaceChildren();
-  elements.loadTelemetry.hidden = !run.telemetry?.available;
-  elements.loadTelemetry.disabled = false;
-  elements.loadTelemetry.textContent = "Load graphs";
-  elements.telemetryMessage.classList.remove("error");
-  elements.telemetryMessage.textContent = run.telemetry?.available
-    ? `${run.telemetry.sampleCount.toLocaleString()} hardware samples are available. Graphs load on request.`
-    : run.status === "running"
-      ? "Telemetry will be available after this execution finishes."
-      : "No hardware telemetry was recorded for this execution.";
-  elements.logDialog.showModal();
+  }));
 }
 
-const cpuChartColor = "#69b1fc";
-const gpuChartColor = "#66d69a";
-const telemetryChartBounds = { left: 38, right: 22, top: 12, bottom: 24 };
+function showRun(run) {
+  telemetryRequest?.abort();
+  telemetryRequest = null;
+  telemetryChartState?.activeChart?.canvas.removeAttribute("aria-describedby");
+  telemetryChartState = null;
+  selectedDialogRun = run;
+  elements.telemetryTooltip.hidden = true;
+  elements.telemetryContent.hidden = true;
+  elements.dialogTitle.textContent = run.name || run.publishedRunId || `Execution ${run.id.slice(0, 8)}`;
+  elements.dialogCompute.textContent = computeLabel(run.computeConfig || run.computeDevice)
+    .replace(/^CPU (\d+)c$/, "$1-core CPU").replace("Nvidia", "NVIDIA");
+  elements.dialogSnapshotCount.textContent = Number.isFinite(run.snapshotCount)
+    ? `${run.snapshotCount.toLocaleString()} ${run.snapshotCount === 1 ? "snapshot" : "snapshots"}` : "— snapshots";
+  elements.dialogInferenceDuration.textContent = formatDuration(run.inferenceDurationMs);
+  elements.dialogStarted.hidden = !run.startedAt;
+  elements.dialogStarted.textContent = run.startedAt ? `Started ${formatDate(run.startedAt)}` : "";
+  const hasInputSnapshot = Boolean(run.baseDataPath && run.initializationTime);
+  elements.dialogSnapshotUsed.hidden = !hasInputSnapshot;
+  elements.dialogSnapshotUsed.textContent = hasInputSnapshot ? `Input snapshot ${formatUtc(run.initializationTime)}` : "";
+  elements.dialogRunError.hidden = !run.error;
+  elements.dialogRunError.textContent = run.error || "";
+  renderRunInference(run);
+  elements.dialogLogs.open = false;
+  const logs = `${run.error ? `ERROR: ${run.error}\n\n` : ""}${logText(run.logs)}`;
+  elements.dialogLog.textContent = logs || "No logs were recorded.";
+  if (!elements.logDialog.open) elements.logDialog.showModal();
+  elements.logDialog.scrollTop = 0;
+
+  if (run.telemetry?.available) {
+    loadRunTelemetry();
+  } else {
+    setTelemetryMessage(["running", "queued"].includes(run.status)
+      ? "Charts will be available after the run finishes."
+      : "No hardware readings were recorded for this run.");
+  }
+}
+
+const telemetryCharts = [...elements.telemetryContent.querySelectorAll("[data-telemetry-chart]")].map((figure) => ({
+  figure,
+  kind: figure.dataset.telemetryChart,
+  title: figure.querySelector("figcaption"),
+  canvas: figure.querySelector("canvas"),
+  plot: figure.querySelector(".telemetry-plot"),
+  legend: figure.querySelector(".chart-legend"),
+}));
+const telemetryChartBounds = { left: 44, right: 28, top: 12, bottom: 24 };
 
 function elapsedLabel(milliseconds) {
   const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
@@ -1260,264 +1308,351 @@ function elapsedLabel(milliseconds) {
   return `${minutes}:${String(totalSeconds % 60).padStart(2, "0")}`;
 }
 
-function chartSeries(telemetryDocument, kind) {
-  const samples = telemetryDocument.samples || [];
-  const gpuIds = [...new Set(samples.flatMap((sample) => sample.gpus || []).map((gpu) => gpu.id))];
-  const gpuName = (id) => samples.flatMap((sample) => sample.gpus || []).find((gpu) => gpu.id === id)?.name || "GPU";
-  if (kind === "utilization") return [
-    { label: "CPU", color: cpuChartColor, values: samples.map((sample) => sample.cpu?.utilizationPercent) },
-    ...gpuIds.map((id) => ({ label: gpuName(id), color: gpuChartColor, values: samples.map((sample) => sample.gpus?.find((gpu) => gpu.id === id)?.utilizationPercent) })),
-  ];
-  if (kind === "memory") return [
-    {
+function chartSeries(samples, includeGpu) {
+  const gpuNames = new Map();
+  const gpuSamples = samples.map((sample) => {
+    const readings = new Map();
+    for (const gpu of includeGpu ? sample.gpus || [] : []) {
+      readings.set(gpu.id, gpu);
+      gpuNames.set(gpu.id, gpu.name || gpuNames.get(gpu.id) || "GPU");
+    }
+    return readings;
+  });
+  const names = [...gpuNames.values()];
+  const gpuSeries = (field, options = {}) => [...gpuNames].map(([id, name], index) => {
+    const uniqueName = names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} ${index + 1}`;
+    const memory = field === "memoryPercent";
+    return {
+      label: memory ? `${uniqueName} VRAM` : uniqueName,
+      color: "--chart-gpu",
+      dash: memory || index ? (index % 2 ? [2, 3] : [6, 4]) : [],
+      values: gpuSamples.map((readings) => readings.get(id)?.[field]),
+      memoryValues: memory ? gpuSamples.map((readings) => {
+        const gpu = readings.get(id);
+        return { usedBytes: gpu?.memoryUsedBytes, totalBytes: gpu?.memoryTotalBytes };
+      }) : null,
+      ...options,
+    };
+  });
+  return {
+    cpuLoad: [{ label: "CPU", color: "--chart-cpu", fill: true, values: samples.map((sample) => sample.cpu?.utilizationPercent) }],
+    gpuLoad: gpuSeries("utilizationPercent", { fill: gpuNames.size === 1 }),
+    memory: [{
       label: "System RAM",
-      color: cpuChartColor,
+      color: "--chart-memory",
+      fill: true,
       values: samples.map((sample) => sample.memory?.utilizationPercent),
       memoryValues: samples.map((sample) => ({ usedBytes: sample.memory?.usedBytes, totalBytes: sample.memory?.totalBytes })),
-    },
-    ...gpuIds.map((id) => ({
-      label: `${gpuName(id)} VRAM`,
-      color: gpuChartColor,
-      values: samples.map((sample) => sample.gpus?.find((gpu) => gpu.id === id)?.memoryPercent),
-      memoryValues: samples.map((sample) => {
-        const gpu = sample.gpus?.find((candidate) => candidate.id === id);
-        return { usedBytes: gpu?.memoryUsedBytes, totalBytes: gpu?.memoryTotalBytes };
-      }),
-    })),
-  ];
-  return [
-    { label: "CPU", color: cpuChartColor, values: samples.map((sample) => sample.cpu?.temperatureC) },
-    ...gpuIds.map((id) => ({ label: gpuName(id), color: gpuChartColor, values: samples.map((sample) => sample.gpus?.find((gpu) => gpu.id === id)?.temperatureC) })),
-  ];
+    }, ...gpuSeries("memoryPercent")],
+    temperature: [
+      { label: "CPU", color: "--chart-cpu", values: samples.map((sample) => sample.cpu?.temperatureC) },
+      ...gpuSeries("temperatureC"),
+    ],
+  };
 }
 
-function renderLegend(element, series) {
-  element.replaceChildren(...series.filter((item) => item.values.some(Number.isFinite)).map((item) => {
-    const label = document.createElement("span");
-    label.style.setProperty("--legend-color", item.color);
-    label.textContent = item.label;
-    return label;
+function measuredSeries(series) {
+  return series.flatMap((item) => {
+    const values = item.values.filter(Number.isFinite);
+    if (!values.length) return [];
+    let minimum = Infinity;
+    let peak = -Infinity;
+    let total = 0;
+    for (const value of values) {
+      minimum = Math.min(minimum, value);
+      peak = Math.max(peak, value);
+      total += value;
+    }
+    return [{ ...item, minimum, peak, average: total / values.length }];
+  });
+}
+
+function formatTelemetryValue(value, percentScale) {
+  return `${Math.round(value * 10) / 10}${percentScale ? "%" : " °C"}`;
+}
+
+function renderLegend(chart) {
+  chart.legend.replaceChildren(...chart.series.map((item) => {
+    const entry = document.createElement("span");
+    entry.className = "chart-legend-entry";
+    entry.classList.toggle("dashed", Boolean(item.dash?.length));
+    entry.style.setProperty("--series-color", `var(${item.color})`);
+    const name = document.createElement("strong");
+    name.textContent = item.label;
+    const average = formatTelemetryValue(item.average, chart.percentScale);
+    const peak = formatTelemetryValue(item.peak, chart.percentScale);
+    entry.append(name, ` ${average} avg · ${peak} peak`);
+    return entry;
   }));
 }
 
-function drawTelemetryChart(canvas, samples, series, { theme, percentScale = false, hoverIndex = null }) {
-  const ratio = window.devicePixelRatio || 1;
-  const { clientWidth: width, clientHeight: height } = canvas;
-  const bounds = telemetryChartBounds;
-  const chartWidth = width - bounds.left - bounds.right;
-  const chartHeight = height - bounds.top - bounds.bottom;
-  if (chartWidth <= 0 || chartHeight <= 0) return;
-  canvas.width = Math.floor(width * ratio);
-  canvas.height = Math.floor(height * ratio);
-  const context = canvas.getContext("2d");
-  context.scale(ratio, ratio);
-  context.clearRect(0, 0, width, height);
-  const maxTime = Math.max(1, ...samples.map((sample) => sample.elapsedMs));
-  const validValues = series.flatMap((item) => item.values).filter(Number.isFinite);
-  const minimum = percentScale ? 0 : Math.max(0, Math.floor((Math.min(...validValues, 20) - 10) / 10) * 10);
-  const maximum = percentScale ? 100 : Math.max(minimum + 20, Math.ceil((Math.max(...validValues, 80) + 10) / 10) * 10);
-  const x = (elapsedMs) => bounds.left + elapsedMs / maxTime * chartWidth;
-  const y = (value) => bounds.top + (maximum - value) / (maximum - minimum) * chartHeight;
-
-  const stageColors = { download: "rgba(147,191,255,.045)", preparation: "rgba(245,198,117,.045)", inference: "rgba(169,180,194,.055)", publish: "rgba(194,164,255,.045)" };
-  samples.forEach((sample, index) => {
-    const next = samples[index + 1];
-    context.fillStyle = stageColors[sample.stage] || "transparent";
-    context.fillRect(x(sample.elapsedMs), bounds.top, x(next?.elapsedMs ?? maxTime) - x(sample.elapsedMs), chartHeight);
-  });
-  context.font = `10px ${theme.fontFamily}`;
-  context.textAlign = "left";
-  context.fillStyle = theme.getPropertyValue("--muted");
-  samples.forEach((sample, index) => {
-    if (index && samples[index - 1].stage === sample.stage) return;
-    const nextStageIndex = samples.findIndex((candidate, candidateIndex) => candidateIndex > index && candidate.stage !== sample.stage);
-    const end = nextStageIndex === -1 ? maxTime : samples[nextStageIndex].elapsedMs;
-    const label = stageLabels[sample.stage] || capitalize(sample.stage);
-    if (x(end) - x(sample.elapsedMs) >= context.measureText(label).width + 8) {
-      context.fillText(label, x(sample.elapsedMs) + 4, bounds.top + 12);
+function drawTelemetrySeries(context, item, samples, x, y, baseline, color) {
+  const segments = [];
+  let segment = null;
+  item.values.forEach((value, index) => {
+    if (!Number.isFinite(value)) {
+      segment = null;
+      return;
     }
+    if (!segment) {
+      segment = [];
+      segments.push(segment);
+    }
+    segment.push([x(samples[index].elapsedMs), y(value)]);
   });
-  context.strokeStyle = theme.getPropertyValue("--hairline");
-  context.font = `11px ${theme.fontFamily}`;
+  context.setLineDash(item.dash || []);
+  context.strokeStyle = color;
+  context.lineWidth = 1.8;
+  for (const points of segments) {
+    const [firstX, firstY] = points[0];
+    if (points.length === 1) {
+      context.fillStyle = color;
+      context.beginPath();
+      context.arc(firstX, firstY, 2.5, 0, Math.PI * 2);
+      context.fill();
+      continue;
+    }
+    const line = new Path2D();
+    line.moveTo(firstX, firstY);
+    for (const [pointX, pointY] of points.slice(1)) line.lineTo(pointX, pointY);
+    if (item.fill) {
+      const fill = new Path2D(line);
+      fill.lineTo(points.at(-1)[0], baseline);
+      fill.lineTo(firstX, baseline);
+      fill.closePath();
+      const gradient = context.createLinearGradient(0, telemetryChartBounds.top, 0, baseline);
+      gradient.addColorStop(0, color);
+      gradient.addColorStop(1, "transparent");
+      context.fillStyle = gradient;
+      context.globalAlpha = 0.23;
+      context.fill(fill);
+      context.globalAlpha = 1;
+    }
+    context.stroke(line);
+  }
+}
+
+function drawTelemetryChart(chart, { samples, maxTime, hoverIndex }, theme) {
+  const { canvas, series, percentScale } = chart;
+  const { clientWidth: width, clientHeight: height } = canvas;
+  const { left, right, top, bottom } = telemetryChartBounds;
+  const chartWidth = width - left - right;
+  const chartHeight = height - top - bottom;
+  if (chartWidth <= 0 || chartHeight <= 0) return;
+  const ratio = window.devicePixelRatio || 1;
+  const pixelWidth = Math.round(width * ratio);
+  const pixelHeight = Math.round(height * ratio);
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  context.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0);
+  context.clearRect(0, 0, width, height);
+
+  const low = Math.min(...series.map((item) => item.minimum));
+  const high = Math.max(...series.map((item) => item.peak));
+  const tickStep = percentScale ? 25 : Math.max(5, Math.ceil((high - low) / 30) * 5);
+  const minimum = percentScale ? 0 : Math.floor((low - 2) / tickStep) * tickStep;
+  const maximum = percentScale ? 100 : Math.ceil((high + 2) / tickStep) * tickStep;
+  const baseline = height - bottom;
+  const x = (elapsedMs) => left + elapsedMs / maxTime * chartWidth;
+  const y = (value) => top + (maximum - value) / (maximum - minimum) * chartHeight;
+
+  context.font = `12px ${theme.fontFamily}`;
   context.textAlign = "right";
-  for (let index = 0; index <= 4; index += 1) {
-    const value = minimum + (maximum - minimum) * index / 4;
+  context.fillStyle = theme.getPropertyValue("--muted");
+  context.strokeStyle = theme.getPropertyValue("--hairline");
+  context.lineWidth = 1;
+  context.setLineDash([2, 3]);
+  context.beginPath();
+  for (let value = minimum; value <= maximum; value += tickStep) {
     const position = y(value);
-    context.beginPath();
-    context.moveTo(bounds.left, position);
-    context.lineTo(width - bounds.right, position);
-    context.stroke();
-    context.fillText(`${Math.round(value)}${percentScale ? "%" : "°"}`, bounds.left - 7, position + 3);
+    context.moveTo(left, position);
+    context.lineTo(width - right, position);
+    context.fillText(`${value}${percentScale ? "%" : "°C"}`, left - 6, position + 4);
   }
   context.textAlign = "center";
-  const timeIntervals = chartWidth < 240 ? 2 : 4;
-  for (let index = 0; index <= timeIntervals; index += 1) {
-    const elapsed = maxTime * index / timeIntervals;
-    context.fillText(elapsedLabel(elapsed), x(elapsed), height - 7);
+  const tickCount = Math.min(chartWidth < 240 ? 2 : 4, Math.floor(maxTime / 1000));
+  for (let index = 0; index <= tickCount; index += 1) {
+    const elapsed = maxTime * index / tickCount;
+    const position = x(elapsed);
+    context.moveTo(position, top);
+    context.lineTo(position, baseline);
+    context.fillText(elapsedLabel(elapsed), position, height - 6);
   }
+  context.stroke();
+
   for (const item of series) {
-    context.strokeStyle = item.color;
-    context.lineWidth = 2;
-    context.beginPath();
-    let drawing = false;
-    item.values.forEach((value, index) => {
-      if (!Number.isFinite(value)) { drawing = false; return; }
-      const pointX = x(samples[index].elapsedMs);
-      const pointY = y(value);
-      if (!drawing) context.moveTo(pointX, pointY);
-      else context.lineTo(pointX, pointY);
-      drawing = true;
-    });
-    context.stroke();
+    drawTelemetrySeries(context, item, samples, x, y, baseline, theme.getPropertyValue(item.color).trim());
   }
-  if (Number.isInteger(hoverIndex) && samples[hoverIndex]) {
-    const hoverX = x(samples[hoverIndex].elapsedMs);
-    context.strokeStyle = theme.getPropertyValue("--control-border");
-    context.lineWidth = 1;
+  if (hoverIndex === null) return;
+
+  const hoverX = x(samples[hoverIndex].elapsedMs);
+  context.setLineDash([4, 3]);
+  context.strokeStyle = theme.getPropertyValue("--muted");
+  context.lineWidth = 1;
+  context.beginPath();
+  context.moveTo(hoverX, top);
+  context.lineTo(hoverX, baseline);
+  context.stroke();
+  for (const item of series) {
+    const value = item.values[hoverIndex];
+    if (!Number.isFinite(value)) continue;
+    context.fillStyle = theme.getPropertyValue(item.color).trim();
     context.beginPath();
-    context.moveTo(hoverX, bounds.top);
-    context.lineTo(hoverX, bounds.top + chartHeight);
-    context.stroke();
-    for (const item of series) {
-      const value = item.values[hoverIndex];
-      if (!Number.isFinite(value)) continue;
-      context.fillStyle = item.color;
-      context.beginPath();
-      context.arc(hoverX, y(value), 3, 0, Math.PI * 2);
-      context.fill();
-    }
-    const tooltipValues = series
-      .map((item) => ({ ...item, value: item.values[hoverIndex] }))
-      .filter((item) => Number.isFinite(item.value));
-    if (tooltipValues.length) {
-      const title = `${elapsedLabel(samples[hoverIndex].elapsedMs)} · ${stageLabels[samples[hoverIndex].stage] || capitalize(samples[hoverIndex].stage)}`;
-      const valueSuffix = percentScale ? "%" : "°C";
-      const lines = tooltipValues.map((item) => {
-        const percent = `${Math.round(item.value * 10) / 10}${valueSuffix}`;
-        const memory = item.memoryValues?.[hoverIndex];
-        if (!memory || !Number.isFinite(memory.usedBytes) || !Number.isFinite(memory.totalBytes)) return `${item.label}: ${percent}`;
-        return `${item.label}: ${percent} · ${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`;
-      });
-      context.font = `11px ${theme.fontFamily}`;
-      const tooltipWidth = Math.min(width - 8, Math.max(130, ...[title, ...lines].map((line) => context.measureText(line).width + 28)));
-      const tooltipHeight = 25 + lines.length * 17;
-      const besidePoint = hoverX + tooltipWidth + 12 <= width ? hoverX + 8 : hoverX - tooltipWidth - 8;
-      const tooltipX = Math.max(4, Math.min(width - tooltipWidth - 4, besidePoint));
-      const tooltipY = bounds.top + 15;
-      context.fillStyle = theme.getPropertyValue("--surface-raised");
-      context.strokeStyle = theme.getPropertyValue("--control-border");
-      context.lineWidth = 1;
-      context.fillRect(tooltipX, tooltipY, tooltipWidth, tooltipHeight);
-      context.strokeRect(tooltipX, tooltipY, tooltipWidth, tooltipHeight);
-      context.fillStyle = theme.getPropertyValue("--text");
-      context.textAlign = "left";
-      context.font = `700 11px ${theme.fontFamily}`;
-      context.fillText(title, tooltipX + 10, tooltipY + 15, tooltipWidth - 20);
-      context.font = `11px ${theme.fontFamily}`;
-      tooltipValues.forEach((item, index) => {
-        const lineY = tooltipY + 32 + index * 17;
-        context.fillStyle = item.color;
-        context.beginPath();
-        context.arc(tooltipX + 11, lineY - 3, 3, 0, Math.PI * 2);
-        context.fill();
-        context.fillStyle = theme.getPropertyValue("--subtext");
-        context.fillText(lines[index], tooltipX + 20, lineY, tooltipWidth - 28);
-      });
-    }
+    context.arc(hoverX, y(value), 3, 0, Math.PI * 2);
+    context.fill();
   }
 }
 
-function redrawTelemetryCharts(hoverIndex = null) {
+function redrawTelemetryCharts() {
   if (!telemetryChartState) return;
-  const { telemetryDocument, utilization, memory, temperature } = telemetryChartState;
   const theme = getComputedStyle(elements.telemetryContent);
-  drawTelemetryChart(elements.utilizationChart, telemetryDocument.samples, utilization, { theme, percentScale: true, hoverIndex });
-  drawTelemetryChart(elements.memoryChart, telemetryDocument.samples, memory, { theme, percentScale: true, hoverIndex });
-  drawTelemetryChart(elements.temperatureChart, telemetryDocument.samples, temperature, { theme, hoverIndex });
-  if (!Number.isInteger(hoverIndex)) {
-    elements.telemetryHover.textContent = "Move across a graph to inspect a synchronized point in time.";
+  for (const chart of telemetryChartState.charts) drawTelemetryChart(chart, telemetryChartState, theme);
+}
+
+function renderTelemetryTooltip(chart, index, elapsedMs) {
+  const title = document.createElement("strong");
+  title.textContent = elapsedLabel(elapsedMs);
+  const lines = chart.series.flatMap((item) => {
+    const reading = item.values[index];
+    if (!Number.isFinite(reading)) return [];
+    const line = document.createElement("div");
+    line.className = "telemetry-tooltip-reading";
+    line.style.setProperty("--series-color", `var(${item.color})`);
+    const value = formatTelemetryValue(reading, chart.percentScale);
+    const memory = item.memoryValues?.[index];
+    const capacity = Number.isFinite(memory?.usedBytes) && Number.isFinite(memory.totalBytes)
+      ? ` · ${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}` : "";
+    line.textContent = `${item.label} ${value}${capacity}`;
+    return line;
+  });
+  elements.telemetryTooltip.replaceChildren(title, ...(lines.length ? lines : ["No reading at this time."]));
+}
+
+function inspectTelemetry(chart, index, pointer = null) {
+  const state = telemetryChartState;
+  const { canvas, plot } = chart;
+  const sample = state.samples[index];
+  const tooltip = elements.telemetryTooltip;
+  if (chart !== state.activeChart) {
+    state.activeChart?.canvas.removeAttribute("aria-describedby");
+    plot.append(tooltip);
+    canvas.setAttribute("aria-describedby", tooltip.id);
+  }
+  if (chart !== state.activeChart || index !== state.hoverIndex) {
+    renderTelemetryTooltip(chart, index, sample.elapsedMs);
+  }
+  state.activeChart = chart;
+  tooltip.hidden = false;
+
+  const bounds = plot.getBoundingClientRect();
+  const { left, right, top } = telemetryChartBounds;
+  const plotWidth = bounds.width - left - right;
+  const x = pointer ? pointer.clientX - bounds.left : left + sample.elapsedMs / state.maxTime * plotWidth;
+  const y = pointer ? pointer.clientY - bounds.top : top;
+  const gap = 10;
+  const beside = x + gap + tooltip.offsetWidth <= bounds.width ? x + gap : x - gap - tooltip.offsetWidth;
+  const vertical = y >= tooltip.offsetHeight + gap ? y - gap - tooltip.offsetHeight : y + gap;
+  tooltip.style.left = `${Math.max(0, Math.min(beside, bounds.width - tooltip.offsetWidth))}px`;
+  tooltip.style.top = `${Math.max(0, Math.min(vertical, bounds.height - tooltip.offsetHeight))}px`;
+  if (index !== state.hoverIndex) {
+    state.hoverIndex = index;
+    redrawTelemetryCharts();
+  }
+}
+
+function clearTelemetryInspection(chart) {
+  const state = telemetryChartState;
+  if (!state || state.activeChart !== chart) return;
+  chart.canvas.removeAttribute("aria-describedby");
+  elements.telemetryTooltip.hidden = true;
+  state.activeChart = null;
+  state.hoverIndex = null;
+  redrawTelemetryCharts();
+}
+
+function bindTelemetryInspection(chart) {
+  const { canvas } = chart;
+  const inspectPointer = (event) => {
+    const state = telemetryChartState;
+    if (!state) return;
+    const bounds = canvas.getBoundingClientRect();
+    const { left, right } = telemetryChartBounds;
+    const fraction = (event.clientX - bounds.left - left) / Math.max(1, bounds.width - left - right);
+    const target = Math.max(0, Math.min(1, fraction)) * state.maxTime;
+    let closest = 0;
+    for (let index = 1; index < state.samples.length; index += 1) {
+      if (Math.abs(state.samples[index].elapsedMs - target) < Math.abs(state.samples[closest].elapsedMs - target)) {
+        closest = index;
+      }
+    }
+    inspectTelemetry(chart, closest, event);
+  };
+  canvas.addEventListener("pointermove", (event) => { if (event.pointerType !== "touch") inspectPointer(event); });
+  canvas.addEventListener("pointerdown", inspectPointer);
+  canvas.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") clearTelemetryInspection(chart); });
+  canvas.addEventListener("blur", () => clearTelemetryInspection(chart));
+  canvas.addEventListener("keydown", (event) => {
+    const state = telemetryChartState;
+    if (!state) return;
+    const last = state.samples.length - 1;
+    const current = state.hoverIndex;
+    const indices = { ArrowLeft: (current ?? last + 1) - 1, ArrowRight: (current ?? -1) + 1, Home: 0, End: last };
+    if (!Object.hasOwn(indices, event.key)) return;
+    event.preventDefault();
+    inspectTelemetry(chart, Math.max(0, Math.min(last, indices[event.key])));
+  });
+}
+
+function setTelemetryMessage(message = "", error = false) {
+  elements.telemetryMessage.textContent = message;
+  elements.telemetryMessage.hidden = !message;
+  elements.telemetryMessage.classList.toggle("error", error);
+  elements.retryTelemetry.hidden = !error;
+}
+
+function renderTelemetry(data, run) {
+  const samples = (Array.isArray(data?.samples) ? data.samples : [])
+    .filter((sample) => Number.isFinite(sample?.elapsedMs) && sample.elapsedMs >= 0)
+    .sort((a, b) => a.elapsedMs - b.elapsedMs);
+  // A CPU run on a GPU-capable node can also record idle GPU readings.
+  const includeGpu = !/^cpu(?:_|$)/.test(run.computeConfig || run.computeDevice || "");
+  const series = chartSeries(samples, includeGpu);
+  const charts = telemetryCharts.filter((chart) => {
+    chart.series = measuredSeries(series[chart.kind]);
+    chart.figure.hidden = !chart.series.length;
+    chart.percentScale = chart.kind !== "temperature";
+    if (chart.kind === "temperature" && chart.series.length) {
+      chart.title.textContent = chart.series.length === 1 && chart.series[0].label === "CPU" ? "CPU temperature" : "Temperature";
+    }
+    if (!chart.figure.hidden) renderLegend(chart);
+    return !chart.figure.hidden;
+  });
+  if (!charts.length) {
+    setTelemetryMessage("No hardware readings were recorded for this run.");
     return;
   }
-  const sample = telemetryDocument.samples[hoverIndex];
-  const gpu = sample.gpus?.[0];
-  elements.telemetryHover.textContent = [
-    elapsedLabel(sample.elapsedMs),
-    stageLabels[sample.stage] || capitalize(sample.stage),
-    `CPU ${formatPercent(sample.cpu?.utilizationPercent)}`,
-    `RAM ${formatPercent(sample.memory?.utilizationPercent)}`,
-    gpu ? `GPU ${formatPercent(gpu.utilizationPercent)}` : null,
-    gpu ? `VRAM ${formatPercent(gpu.memoryPercent)}` : null,
-    Number.isFinite(gpu?.temperatureC) ? `GPU ${formatTemperature(gpu.temperatureC)}` : null,
-    Number.isFinite(sample.energy?.totalEnergyWh) ? `Energy ${formatEnergy(sample.energy.totalEnergyWh)}` : null,
-  ].filter(Boolean).join(" · ");
-}
-
-function bindSynchronizedHover(canvas) {
-  canvas.onmousemove = (event) => {
-    if (!telemetryChartState?.telemetryDocument.samples.length) return;
-    const rectangle = canvas.getBoundingClientRect();
-    const { left, right } = telemetryChartBounds;
-    const fraction = Math.max(0, Math.min(1, (event.clientX - rectangle.left - left) / Math.max(1, rectangle.width - left - right)));
-    const samples = telemetryChartState.telemetryDocument.samples;
-    const target = fraction * samples.at(-1).elapsedMs;
-    let closest = 0;
-    for (let index = 1; index < samples.length; index += 1) {
-      if (Math.abs(samples[index].elapsedMs - target) < Math.abs(samples[closest].elapsedMs - target)) closest = index;
-    }
-    redrawTelemetryCharts(closest);
-  };
-  canvas.onmouseleave = () => redrawTelemetryCharts();
-}
-
-function renderTelemetry(telemetryDocument) {
+  const maxTime = Math.max(1000, samples.at(-1).elapsedMs, Number.isFinite(run.durationMs) ? run.durationMs : 0);
+  telemetryChartState = { samples, charts, maxTime, hoverIndex: null, activeChart: null };
   elements.telemetryContent.hidden = false;
-  const summaryLabels = {
-    cpuUtilizationPercent: ["CPU utilization", "%"],
-    systemMemoryPercent: ["System RAM", "%"],
-    gpuUtilizationPercent: ["GPU utilization", "%"],
-    gpuMemoryPercent: ["GPU VRAM", "%"],
-    cpuTemperatureC: ["CPU temperature", "°C"],
-    gpuTemperatureC: ["GPU temperature", "°C"],
-  };
-  elements.telemetrySummary.replaceChildren(...Object.entries(summaryLabels).flatMap(([key, [label, unit]]) => {
-    const value = telemetryDocument.summary?.[key];
-    if (!value) return [];
-    const item = window.document.createElement("div");
-    item.className = "telemetry-summary-item";
-    const name = window.document.createElement("span");
-    name.textContent = label;
-    const reading = window.document.createElement("strong");
-    reading.textContent = `${value.average}${unit} avg · ${value.peak}${unit} peak`;
-    item.append(name, reading);
-    return [item];
-  }));
-  const utilization = chartSeries(telemetryDocument, "utilization");
-  const memory = chartSeries(telemetryDocument, "memory");
-  const temperature = chartSeries(telemetryDocument, "temperature");
-  telemetryChartState = { telemetryDocument, utilization, memory, temperature };
+  setTelemetryMessage();
   redrawTelemetryCharts();
-  [elements.utilizationChart, elements.memoryChart, elements.temperatureChart].forEach(bindSynchronizedHover);
-  renderLegend(elements.utilizationLegend, utilization);
-  renderLegend(elements.memoryLegend, memory);
-  renderLegend(elements.temperatureLegend, temperature);
 }
 
 async function loadRunTelemetry() {
-  if (!selectedDialogRun) return;
-  elements.loadTelemetry.disabled = true;
-  elements.loadTelemetry.textContent = "Loading…";
-  elements.telemetryMessage.classList.remove("error");
-  elements.telemetryMessage.textContent = "Loading recorded hardware samples…";
+  const run = selectedDialogRun;
+  if (!run || telemetryRequest || !elements.logDialog.open) return;
+  const request = new AbortController();
+  telemetryRequest = request;
+  setTelemetryMessage("Loading hardware charts…");
   try {
-    const document = await api(`/api/admin/runs/${encodeURIComponent(selectedDialogRun.id)}/telemetry`);
-    renderTelemetry(document);
-    elements.telemetryMessage.textContent = `${document.samples.length.toLocaleString()} samples · every ${document.sampleIntervalMs / 1000} seconds · shaded by pipeline stage`;
-    elements.loadTelemetry.hidden = true;
+    const data = await api(`/api/admin/runs/${encodeURIComponent(run.id)}/telemetry`, { signal: request.signal });
+    if (telemetryRequest === request && elements.logDialog.open) renderTelemetry(data, run);
   } catch (error) {
-    elements.telemetryMessage.textContent = error.message;
-    elements.telemetryMessage.classList.add("error");
-    elements.loadTelemetry.disabled = false;
-    elements.loadTelemetry.textContent = "Retry";
+    if (telemetryRequest === request && elements.logDialog.open) setTelemetryMessage(error.message, true);
+  } finally {
+    if (telemetryRequest === request) telemetryRequest = null;
   }
 }
 
@@ -1832,9 +1967,24 @@ elements.saveNode.addEventListener("click", async () => {
 });
 elements.schedulePeriod.addEventListener("change", updateScheduleLimit);
 elements.refresh.addEventListener("click", refresh);
-elements.loadTelemetry.addEventListener("click", loadRunTelemetry);
+elements.retryTelemetry.addEventListener("click", loadRunTelemetry);
+telemetryCharts.forEach(bindTelemetryInspection);
 elements.closeDialog.addEventListener("click", () => elements.logDialog.close());
 elements.logDialog.addEventListener("click", (event) => { if (event.target === elements.logDialog) elements.logDialog.close(); });
-window.addEventListener("resize", () => { if (elements.logDialog.open) redrawTelemetryCharts(); });
+elements.logDialog.addEventListener("close", () => {
+  if (elements.logDialog.open) return;
+  telemetryRequest?.abort();
+  telemetryRequest = null;
+  telemetryChartState?.activeChart?.canvas.removeAttribute("aria-describedby");
+  telemetryChartState = null;
+  selectedDialogRun = null;
+  elements.telemetryTooltip.hidden = true;
+});
+window.addEventListener("resize", () => {
+  if (!elements.logDialog.open) return;
+  const chart = telemetryChartState?.activeChart;
+  if (chart) clearTelemetryInspection(chart);
+  else redrawTelemetryCharts();
+});
 
 refresh();
