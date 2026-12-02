@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=45" />
+  <link rel="stylesheet" href="/admin/admin.css?v=46" />
   <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
@@ -174,7 +174,7 @@
         </div>
       </nav>
     </section>
-    <section id="data-view" class="snapshot-dashboard" role="tabpanel" aria-labelledby="data-tab" hidden>
+    <section id="data-view" class="dashboard-panels" role="tabpanel" aria-labelledby="data-tab" hidden>
       <section class="panel snapshot-panel" aria-labelledby="cluster-sync-heading">
         <h2 id="cluster-sync-heading">Cluster Sync Status</h2>
         <div class="table-wrap">
@@ -204,34 +204,38 @@
         </div>
       </section>
     </section>
-    <section id="settings-view" class="panel software-panel" role="tabpanel" aria-labelledby="settings-tab" hidden>
-      <header class="software-heading">
-        <h2>Software updates</h2>
-        <p>Deployed branch <strong id="software-deployed-branch">—</strong></p>
-      </header>
-      <div class="software-controls">
-        <div id="software-rollout" class="software-rollout" hidden>
-          <div class="software-progress-caption" role="status">
-            <strong id="software-rollout-stage"></strong>
-            <span id="software-rollout-count"></span>
+    <section id="settings-view" class="dashboard-panels" role="tabpanel" aria-labelledby="settings-tab" hidden>
+      <section class="panel software-panel" aria-labelledby="software-updates-heading">
+        <header class="software-heading">
+          <h2 id="software-updates-heading">Software updates</h2>
+          <p>Deployed branch <strong id="software-deployed-branch">—</strong></p>
+        </header>
+        <div class="software-controls">
+          <div id="software-rollout" class="software-rollout" hidden>
+            <div class="software-progress-caption" role="status">
+              <strong id="software-rollout-stage"></strong>
+              <span id="software-rollout-count"></span>
+            </div>
+            <progress id="software-progress" aria-label="Reachable nodes updated" value="0" max="1"></progress>
+            <p id="software-rollout-target" hidden></p>
           </div>
-          <progress id="software-progress" aria-label="Reachable nodes updated" value="0" max="1"></progress>
-          <p id="software-rollout-target" hidden></p>
+          <div id="software-check-result" class="software-check-result" role="status" hidden>
+            <strong id="software-check-summary"></strong>
+            <span>Last checked <time id="software-check-time"></time></span>
+          </div>
+          <div id="software-fields" class="software-fields">
+            <label for="software-branch">GitHub branch<select id="software-branch" disabled></select></label>
+            <button id="software-check" class="secondary-button" type="button">Check for updates</button>
+            <button id="software-start" class="primary-button" type="button" hidden>Update cluster</button>
+          </div>
+          <p id="software-blocker" class="software-notice" role="status" hidden></p>
+          <p id="software-error" class="form-message error" role="status" hidden></p>
         </div>
-        <div id="software-check-result" class="software-check-result" role="status" hidden>
-          <strong id="software-check-summary"></strong>
-          <span>Last checked <time id="software-check-time"></time></span>
-        </div>
-        <div id="software-fields" class="software-fields">
-          <label for="software-branch">GitHub branch<select id="software-branch" disabled></select></label>
-          <button id="software-check" class="secondary-button" type="button">Check for updates</button>
-          <button id="software-start" class="primary-button" type="button" hidden>Update cluster</button>
-        </div>
-        <p id="software-blocker" class="software-notice" role="status" hidden></p>
-        <p id="software-error" class="form-message error" role="status" hidden></p>
-      </div>
-      <h3 id="software-nodes-heading" class="software-nodes-heading">Cluster software versions</h3>
-      <ul id="software-nodes" class="software-nodes" aria-labelledby="software-nodes-heading"></ul>
+      </section>
+      <section class="panel software-panel" aria-labelledby="software-nodes-heading">
+        <h2 id="software-nodes-heading">Cluster software versions</h2>
+        <ul id="software-nodes" class="software-nodes" aria-labelledby="software-nodes-heading"></ul>
+      </section>
     </section>
     </div>
   </main>
