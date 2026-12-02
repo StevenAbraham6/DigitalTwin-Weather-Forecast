@@ -4,7 +4,6 @@
   --queued: var(--warning);
   --running: var(--success);
   --callout-gap: clamp(12px, 1.6vw, 24px);
-  --chassis-width: clamp(860px, 47vw, 1200px);
   position: relative;
   margin-bottom: 14px;
   padding: 18px 22px 22px;
@@ -28,10 +27,10 @@
 
 .chassis-stage {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, min(68%, var(--chassis-width))) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(68%, 860px)) minmax(0, 1fr);
   align-items: center;
   gap: var(--callout-gap);
-  min-height: clamp(250px, 40vh, max(400px, calc(var(--chassis-width) * .37)));
+  min-height: clamp(250px, 40vh, 400px);
   padding-top: 22px;
 }
 
@@ -110,12 +109,6 @@
 .chassis-sync:hover, .chassis-sync:focus-within { z-index: 5; }
 .chassis-sync-icon { display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid var(--accent-border); border-radius: 50%; background: var(--surface-inset); color: var(--text); font: 650 10px/1 system-ui, sans-serif; }
 .chassis-sync-tooltip { display: none; position: absolute; top: calc(100% + 4px); left: 0; width: max-content; max-width: min(13rem, 55vw); padding: 6px 8px; border: 1px solid var(--control-border); border-radius: var(--control-radius); background: var(--surface-raised); color: var(--text); font-size: .75rem; }
-.chassis-sync .chassis-sync-tooltip::before {
-  position: absolute;
-  inset: auto 0 100%;
-  height: 6px;
-  content: "";
-}
 .chassis-bay.right .chassis-sync-tooltip { right: 0; left: auto; }
 .chassis-sync:hover .chassis-sync-tooltip, .chassis-sync:focus-within .chassis-sync-tooltip { display: block; }
 
@@ -167,7 +160,7 @@
   gap: 6px;
   max-width: calc(100% - 12px);
   padding: 3px 6px;
-  font-size: clamp(.72rem, .52vw, .85rem);
+  font-size: .72rem;
   line-height: 1.2;
   white-space: nowrap;
 }
@@ -181,7 +174,7 @@
 }
 .chassis-inline-number { display: none; }
 .chassis-node-label strong { overflow: hidden; text-overflow: ellipsis; }
-.chassis-node-state { display: inline-flex; align-items: center; gap: 5px; color: var(--node-accent); font-size: clamp(.66rem, .48vw, .8rem); }
+.chassis-node-state { display: inline-flex; align-items: center; gap: 5px; color: var(--node-accent); font-size: .66rem; }
 .chassis-node-state::before { width: 5px; height: 5px; flex: none; border-radius: 50%; background: currentColor; content: ""; }
 .chassis-node-elapsed {
   grid-area: 1 / 2;
@@ -219,10 +212,9 @@
 .chassis-action:not(:disabled):hover { filter: brightness(1.2); }
 
 .chassis-details {
-  --chassis-details-gap: 7px;
   position: absolute;
   z-index: 3;
-  top: calc(100% + var(--chassis-details-gap));
+  top: calc(100% + 7px);
   left: 0;
   display: none;
   width: min(286px, calc(100vw - 96px));
@@ -240,11 +232,11 @@
   right: 0;
   bottom: 100%;
   left: 0;
-  height: calc(var(--chassis-details-gap) + 2px);
+  height: 7px;
   content: "";
 }
 .chassis-bay.right .chassis-details { right: 0; left: auto; }
-.chassis-bay[data-bottom="true"] .chassis-details { top: auto; bottom: calc(100% + var(--chassis-details-gap)); }
+.chassis-bay[data-bottom="true"] .chassis-details { top: auto; bottom: calc(100% + 7px); }
 .chassis-bay[data-bottom="true"] .chassis-details::before { top: 100%; bottom: auto; }
 .chassis-node-select:hover ~ .chassis-details, .chassis-node-select:focus ~ .chassis-details, .chassis-details:hover { display: block; }
 .chassis-details-header, .chassis-details-subtitle, .chassis-details-job {
@@ -361,24 +353,9 @@
 #chassis-message:empty { display: none; }
 #admin-load-error { margin: 0 0 14px; }
 
-@media (min-width: 100rem) {
-  .chassis-stage:not(:has(.chassis-callout:not([hidden]))) {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-    min-height: min(50vh, 42rem);
-    padding-block: clamp(1.25rem, 2vw, 3rem);
-  }
-
-  .chassis-stage:not(:has(.chassis-callout:not([hidden]))) .chassis-frame {
-    width: min(80%, clamp(1000px, 59vw, 1520px));
-  }
-
-  .chassis-stage:not(:has(.chassis-callout:not([hidden]))) .chassis-callouts { display: none; }
-}
-
 @media (max-width: 1150px) {
   .chassis-stage { grid-template-columns: repeat(auto-fit, minmax(min(100%, 166px), 1fr)); gap: 8px; min-height: 0; }
-  .chassis-frame { grid-row: 1; grid-column: 1 / -1; width: min(100%, var(--chassis-width)); justify-self: center; }
+  .chassis-frame { grid-row: 1; grid-column: 1 / -1; width: min(100%, 860px); justify-self: center; }
   .chassis-callouts { display: contents; }
   .chassis-callout { grid-area: auto; padding: 7px 8px; }
   .chassis-callout::after { display: none; }
@@ -407,7 +384,7 @@
   .chassis-action { right: 3px; width: 26px; height: 26px; font-size: .72rem; }
   .chassis-bay.double-height .chassis-slot-number { display: block; }
   .chassis-bay.double-height .chassis-inline-number { display: none; }
-  .chassis-bay[data-bottom="true"] .chassis-details { top: calc(100% + var(--chassis-details-gap)); bottom: auto; }
+  .chassis-bay[data-bottom="true"] .chassis-details { top: calc(100% + 7px); bottom: auto; }
   .chassis-bay[data-bottom="true"] .chassis-details::before { top: auto; bottom: 100%; }
 }
 
