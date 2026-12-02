@@ -621,7 +621,7 @@ function renderCalendar() {
   const download = isDownloadCalendar();
   const previewStart = download && selectedDate ? Date.parse(selectedDate) : NaN;
   elements.dateMonth.textContent = MONTH_FORMAT.format(calendarMonth);
-  elements.dateSource.textContent = isUploadCalendar() ? "January 1 is unavailable for upload." : "";
+  elements.dateSource.textContent = "";
   const offset = calendarMonth.getUTCDay();
   const monthLength = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + 1, 0)).getUTCDate();
   const count = Math.ceil((offset + monthLength) / 7) * 7;
