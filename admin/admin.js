@@ -1315,7 +1315,7 @@ const telemetryCharts = [...elements.telemetryContent.querySelectorAll("[data-te
   plot: figure.querySelector(".telemetry-plot"),
   legend: figure.querySelector(".chart-legend"),
 }));
-const telemetryChartBounds = { left: 44, right: 28, top: 12, bottom: 24 };
+const telemetryChartBounds = { left: 48, right: 32, top: 14, bottom: 26 };
 
 function elapsedLabel(milliseconds) {
   const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
@@ -1473,7 +1473,7 @@ function drawTelemetryChart(chart, { samples, maxTime, hoverIndex }, theme) {
   const x = (elapsedMs) => left + elapsedMs / maxTime * chartWidth;
   const y = (value) => top + (maximum - value) / (maximum - minimum) * chartHeight;
 
-  context.font = `12px ${theme.fontFamily}`;
+  context.font = `${theme.fontSize} ${theme.fontFamily}`;
   context.textAlign = "right";
   context.fillStyle = theme.getPropertyValue("--muted");
   context.strokeStyle = theme.getPropertyValue("--hairline");

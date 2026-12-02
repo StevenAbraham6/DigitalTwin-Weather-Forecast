@@ -1,5 +1,6 @@
 const canvas = document.querySelector("#earth-canvas");
 const stage = document.querySelector(".stage");
+const globeViewport = document.querySelector(".globe-viewport");
 const label = document.querySelector("#forecast-label");
 const frameDetails = document.querySelector("#forecast-frame-details");
 const dataStatus = document.querySelector("#forecast-data-status");
@@ -23,7 +24,6 @@ const citySearchButton = document.querySelector("#city-search-button");
 const cityResults = document.querySelector("#city-results");
 const citySearchMessage = document.querySelector("#city-search-message");
 const locationPanel = document.querySelector("#location-panel");
-const locationLeader = document.querySelector("#location-leader");
 const locationClose = document.querySelector("#location-close");
 const locationName = document.querySelector("#location-name");
 const locationCoordinates = document.querySelector("#location-coordinates");
@@ -93,7 +93,7 @@ const localPlanetTextures = {
 
 const scene = new THREE.Scene();
 const baseCameraFov = 34;
-const camera = new THREE.PerspectiveCamera(baseCameraFov, window.innerWidth / window.innerHeight, 0.1, 100);
+const camera = new THREE.PerspectiveCamera(baseCameraFov, 1, 0.1, 100);
 const baseCameraPosition = new THREE.Vector3(0, 0.12, 5.9);
 const targetCameraPosition = baseCameraPosition.clone();
 let targetCameraFov = baseCameraFov;
@@ -106,11 +106,33 @@ const renderer = new THREE.WebGLRenderer({
   alpha: false,
   powerPreference: "high-performance",
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
+
+function resizeGlobe() {
+  const { clientWidth: width, clientHeight: height } = globeViewport;
+  if (!width || !height) return;
+  const pixelRatio = Math.min(window.devicePixelRatio, 2);
+  if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
+  renderer.setSize(width, height, false);
+  camera.aspect = width / height;
+  // Keep the default view of Earth fully framed when the viewport is tall.
+  camera.zoom = Math.min(1, camera.aspect);
+  camera.updateProjectionMatrix();
+}
+
+function watchDisplayScale() {
+  const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+  query.addEventListener("change", () => {
+    resizeGlobe();
+    watchDisplayScale();
+  }, { once: true });
+}
+
+resizeGlobe();
+new ResizeObserver(resizeGlobe).observe(globeViewport);
+watchDisplayScale();
 
 const localTextureLoader = new THREE.TextureLoader();
 const globeRaycaster = new THREE.Raycaster();
@@ -186,7 +208,7 @@ let darkEarthMaterialPromise;
 // Windy-style flow fields read as a continuous layer because they keep a short
 // history for thousands of moving particles. Scale the count to the display,
 // while keeping a ceiling that remains comfortable for integrated GPUs.
-const windParticleCount = clamp(Math.round((window.innerWidth * window.innerHeight) / 300), 3200, 4800);
+const windParticleCount = clamp(Math.round((globeViewport.clientWidth * globeViewport.clientHeight) / 300), 3200, 4800);
 const windStreamlines = makeWindStreamlines(windParticleCount, 6);
 root.add(windStreamlines.lines);
 
@@ -403,6 +425,7 @@ locationClose.addEventListener("click", closeCity);
 controllerPairButton.addEventListener("click", () => {
   controllerPairingPanel.hidden = !controllerPairingPanel.hidden;
   controllerPairButton.setAttribute("aria-pressed", String(!controllerPairingPanel.hidden));
+  if (!controllerPairingPanel.hidden) controllerPairingPanel.scrollIntoView({ block: "nearest" });
 });
 
 function closeControllerPairingPanel() {
@@ -410,7 +433,10 @@ function closeControllerPairingPanel() {
   controllerPairButton.setAttribute("aria-pressed", "false");
 }
 
-controllerPairingClose.addEventListener("click", closeControllerPairingPanel);
+controllerPairingClose.addEventListener("click", () => {
+  closeControllerPairingPanel();
+  controllerPairButton.focus();
+});
 
 controllerDisconnectButton.addEventListener("click", () => {
   if (!controllerConnected) return;
@@ -442,13 +468,6 @@ canvas.addEventListener("pointerup", (event) => {
   canvas.releasePointerCapture?.(event.pointerId);
   const moved = Math.hypot(event.clientX - pointerStartX, event.clientY - pointerStartY);
   if (moved < 7) selectGlobeLocation(event);
-});
-
-window.addEventListener("resize", () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  updateLocationPanelPosition();
 });
 
 connectControllerService();
@@ -1021,7 +1040,10 @@ function updateTimelineBounds() {
   const lastFrame = forecastFrames.at(-1);
   slider.min = "0";
   slider.max = String(Math.max(0, forecastFrames.length - 1));
-  if (!firstFrame) slider.value = "0";
+  if (!firstFrame) {
+    slider.value = "0";
+    slider.style.removeProperty("--timeline-progress");
+  }
   slider.disabled = forecastFrames.length <= 1;
   timelineStart.textContent = firstFrame ? `${firstFrame.leadHours}h` : "--";
   timelineEnd.textContent = lastFrame ? `${lastFrame.leadHours}h` : "--";
@@ -1191,13 +1213,13 @@ renderer.setAnimationLoop(() => {
   camera.lookAt(0, 0, 0);
   if (isPlaying) advectWindStreamlines(delta);
   updateLighting();
-  updateLocationPanelPosition();
   renderer.render(scene, camera);
 });
 
 function updateForecastReadout(index) {
   const frame = forecastFrames[index];
   slider.value = String(index);
+  slider.style.setProperty("--timeline-progress", `${100 * index / Math.max(1, forecastFrames.length - 1)}%`);
   label.textContent = `T+${String(frame.leadHours).padStart(2, "0")}h`;
   frameDetails.hidden = false;
   const isActual = frame.leadHours === 0;
@@ -1369,7 +1391,6 @@ function focusCity(city, { rotateToLocation = true } = {}) {
   locationPanel.hidden = false;
   updateLocationForecast(city, forecastFrames[activeFrame]);
   ensureLocationTimeZone(city);
-  requestAnimationFrame(() => requestAnimationFrame(updateLocationPanelPosition));
   publishControlState();
 }
 
@@ -1428,7 +1449,6 @@ function closeCity() {
   targetRotation = null;
   locationMarker.visible = false;
   locationPanel.hidden = true;
-  locationLeader.hidden = true;
   stars.visible = true;
   hideCityResults();
   cityInput.value = "";
@@ -1458,191 +1478,6 @@ function resetCameraView() {
   targetCameraFov = baseCameraFov;
   targetRotation = { ...baseRotation };
   publishControlState();
-}
-
-function updateLocationPanelPosition() {
-  if (!selectedCity || locationPanel.hidden) {
-    locationLeader.hidden = true;
-    return;
-  }
-
-  const markerPosition = projectWorldPosition(locationMarker.getWorldPosition(new THREE.Vector3()));
-  const earthCircle = getEarthScreenCircle();
-  const panelWidth = locationPanel.offsetWidth;
-  const panelHeight = locationPanel.offsetHeight;
-  const markerClearance = 52;
-  let directionX = markerPosition.x - earthCircle.x;
-  let directionY = markerPosition.y - earthCircle.y;
-  const markerDistance = Math.hypot(directionX, directionY);
-  if (markerDistance < 1) {
-    directionX = 0.7;
-    directionY = -0.7;
-  } else {
-    directionX /= markerDistance;
-    directionY /= markerDistance;
-  }
-
-  const preferredAngle = Math.atan2(directionY, directionX);
-  const panelPosition = chooseLocationPanelPosition({
-    earthCircle,
-    markerClearance,
-    markerPosition,
-    panelHeight,
-    panelWidth,
-    preferredAngle,
-  });
-  const { left: panelLeft, top: panelTop } = panelPosition;
-
-  const leaderStartDistance = Math.min(markerDistance, earthCircle.radius - 8);
-  const lineStartX = earthCircle.x + directionX * leaderStartDistance;
-  const lineStartY = earthCircle.y + directionY * leaderStartDistance;
-  const lineEndX = clamp(lineStartX, panelLeft, panelLeft + panelWidth);
-  const lineEndY = clamp(lineStartY, panelTop, panelTop + panelHeight);
-  const lineLength = Math.hypot(lineEndX - lineStartX, lineEndY - lineStartY);
-  const lineAngle = Math.atan2(lineEndY - lineStartY, lineEndX - lineStartX);
-
-  locationPanel.style.left = `${panelLeft}px`;
-  locationPanel.style.top = `${panelTop}px`;
-  locationLeader.hidden = false;
-  locationLeader.style.left = `${lineStartX}px`;
-  locationLeader.style.top = `${lineStartY}px`;
-  locationLeader.style.width = `${lineLength}px`;
-  locationLeader.style.transform = `rotate(${lineAngle}rad)`;
-}
-
-function distanceToRectangle(x, y, left, top, width, height) {
-  const nearestX = clamp(x, left, left + width);
-  const nearestY = clamp(y, top, top + height);
-  return Math.hypot(x - nearestX, y - nearestY);
-}
-
-function chooseLocationPanelPosition({
-  earthCircle,
-  markerClearance,
-  markerPosition,
-  panelHeight,
-  panelWidth,
-  preferredAngle,
-}) {
-  const panelHalfWidth = panelWidth * 0.5;
-  const panelHalfHeight = panelHeight * 0.5;
-  const earthInset = 18;
-  const halfDiagonal = Math.hypot(panelHalfWidth, panelHalfHeight);
-  const safeCenterRadius = Math.max(0, earthCircle.radius - halfDiagonal - earthInset);
-  const markerGap = markerClearance + 8;
-  const primarySide = markerPosition.x >= earthCircle.x ? "left" : "right";
-  const secondarySide = primarySide === "left" ? "right" : "left";
-  const primaryVertical = markerPosition.y >= earthCircle.y ? "above" : "below";
-  const secondaryVertical = primaryVertical === "above" ? "below" : "above";
-  const candidates = [];
-
-  const addRect = (left, top, priority) => {
-    candidates.push({ left, top, priority });
-  };
-
-  const sideLeft = markerPosition.x - panelWidth - markerGap;
-  const sideRight = markerPosition.x + markerGap;
-  const sideTop = markerPosition.y - panelHalfHeight;
-  const aboveTop = markerPosition.y - panelHeight - markerGap;
-  const belowTop = markerPosition.y + markerGap;
-  const centerLeft = markerPosition.x - panelHalfWidth;
-  const sidePositions = {
-    left: sideLeft,
-    right: sideRight,
-    above: aboveTop,
-    below: belowTop,
-  };
-
-  addRect(sidePositions[primarySide], sideTop, 0);
-  addRect(sidePositions[primarySide], primaryVertical === "above" ? aboveTop : belowTop, 0.2);
-  addRect(sidePositions[primarySide], primaryVertical === "above" ? belowTop : aboveTop, 0.4);
-  addRect(sidePositions[secondarySide], sideTop, 1);
-  addRect(sidePositions[secondarySide], primaryVertical === "above" ? aboveTop : belowTop, 1.2);
-  addRect(sidePositions[secondarySide], primaryVertical === "above" ? belowTop : aboveTop, 1.4);
-  addRect(centerLeft, sidePositions[primaryVertical], 2);
-  addRect(centerLeft, sidePositions[secondaryVertical], 2.4);
-
-  const sweepSteps = 32;
-  [safeCenterRadius, safeCenterRadius * 0.78, safeCenterRadius * 0.56, safeCenterRadius * 0.34].forEach((radius, ringIndex) => {
-    for (let index = 0; index < sweepSteps; index++) {
-      const angle = preferredAngle + (Math.PI * 2 * index) / sweepSteps;
-      const centerX = earthCircle.x + Math.cos(angle) * radius;
-      const centerY = earthCircle.y + Math.sin(angle) * radius;
-      addRect(centerX - panelHalfWidth, centerY - panelHalfHeight, 4 + ringIndex);
-    }
-  });
-
-  const scored = candidates.map((candidate) => {
-    const clearance = distanceToRectangle(markerPosition.x, markerPosition.y, candidate.left, candidate.top, panelWidth, panelHeight);
-    const centerX = candidate.left + panelHalfWidth;
-    const centerY = candidate.top + panelHalfHeight;
-    const centerDistance = Math.hypot(centerX - markerPosition.x, centerY - markerPosition.y);
-    const earthOverflow = getRectEarthOverflow(candidate.left, candidate.top, panelWidth, panelHeight, earthCircle, earthInset);
-    const markerOverlap = Math.max(0, markerClearance - clearance);
-    return {
-      left: candidate.left,
-      top: candidate.top,
-      clearance,
-      earthOverflow,
-      markerOverlap,
-      score:
-        candidate.priority * 1000
-        + markerOverlap * 500
-        + earthOverflow * 300
-        + centerDistance * 0.4,
-    };
-  });
-
-  const validCandidates = scored
-    .filter((candidate) => candidate.earthOverflow === 0 && candidate.markerOverlap === 0)
-    .sort((a, b) => a.score - b.score);
-  if (validCandidates[0]) return validCandidates[0];
-
-  return scored.sort((a, b) => {
-    if (a.markerOverlap !== b.markerOverlap) return a.markerOverlap - b.markerOverlap;
-    if (a.earthOverflow !== b.earthOverflow) return a.earthOverflow - b.earthOverflow;
-    return a.score - b.score;
-  })[0];
-}
-
-function getRectEarthOverflow(left, top, width, height, earthCircle, inset) {
-  const allowedRadius = earthCircle.radius - inset;
-  return Math.max(
-    0,
-    ...[
-      [left, top],
-      [left + width, top],
-      [left, top + height],
-      [left + width, top + height],
-    ].map(([x, y]) => {
-      return Math.hypot(x - earthCircle.x, y - earthCircle.y) - allowedRadius;
-    }),
-  );
-}
-
-function projectWorldPosition(worldPosition) {
-  const bounds = canvas.getBoundingClientRect();
-  const projected = worldPosition.project(camera);
-  return {
-    x: bounds.left + (projected.x * 0.5 + 0.5) * bounds.width,
-    y: bounds.top + (-projected.y * 0.5 + 0.5) * bounds.height,
-  };
-}
-
-function getEarthScreenCircle() {
-  root.updateMatrixWorld();
-  const center = projectWorldPosition(root.localToWorld(new THREE.Vector3()));
-  const radius = Math.max(
-    ...[
-      new THREE.Vector3(1.55, 0, 0), new THREE.Vector3(-1.55, 0, 0),
-      new THREE.Vector3(0, 1.55, 0), new THREE.Vector3(0, -1.55, 0),
-      new THREE.Vector3(0, 0, 1.55), new THREE.Vector3(0, 0, -1.55),
-    ].map((point) => {
-      const edge = projectWorldPosition(root.localToWorld(point));
-      return Math.hypot(edge.x - center.x, edge.y - center.y);
-    }),
-  );
-  return { ...center, radius };
 }
 
 function formatSignedNumber(value) {
