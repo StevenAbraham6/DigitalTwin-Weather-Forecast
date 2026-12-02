@@ -133,11 +133,17 @@
       const card = cards.get(key) || createCard(key);
       card.date.textContent = `${dateFromId(item.id)} · 00:00 UTC`;
       const stage = cancelling.has(key) || item.cancelling || item.stopping ? 'cancelling' : item.stage;
-      let message = { uploading: 'Uploading files… Keep this browser tab open until both files are uploaded.', checking: 'Checking dates, variables, levels, grid and hourly precipitation…', preparing: 'Preparing snapshot for the pipeline…', syncing: 'Syncing and verifying snapshot with online nodes…', complete: 'Snapshot added.', cancelling: 'Cancelling and cleaning up…' }[stage] || item.error || 'Starting upload…';
-      if (stage === 'uploading' && item.fileKind) message = `Uploading ${item.fileKind === 'pressure' ? 'pressure-level' : 'single-level'} file: ${item.percent ?? 0}%. Keep this browser tab open.`;
+      let message = { uploading: 'Keep this tab open until both files are uploaded. Uploading files…', checking: 'Checking dates, variables, levels, grid and hourly precipitation…', preparing: 'Preparing snapshot for the pipeline…', syncing: 'Syncing and verifying snapshot with online nodes…', complete: 'Snapshot added.', cancelling: 'Cancelling and cleaning up…' }[stage] || item.error || 'Starting upload…';
+      if (stage === 'uploading' && item.fileKind) message = `Keep this tab open · Uploading ${item.fileKind === 'pressure' ? 'pressure-level' : 'single-level'} file: `;
       if (stage === 'error') message = item.error || 'Upload failed. Select the files again to retry.';
       else if (connectionLost && stage !== 'complete') message = 'Connection interrupted. Reconnecting…';
-      card.message.textContent = message; card.message.classList.toggle('error', stage === 'error');
+      if (stage === 'uploading' && item.fileKind && !connectionLost) {
+        const percent = document.createElement('strong');
+        percent.className = 'upload-card-percentage';
+        percent.textContent = `${item.percent ?? 0}%`;
+        card.message.replaceChildren(document.createTextNode(message), percent);
+      } else card.message.textContent = message;
+      card.message.classList.toggle('error', stage === 'error');
       const known = stage === 'uploading' && Number.isFinite(item.percent);
       card.bar.hidden = !known && stage !== 'complete'; card.indeterminate.hidden = known || ['error','complete'].includes(stage);
       if (known) { card.bar.value = item.percent; card.bar.removeAttribute('data-complete'); }

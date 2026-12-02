@@ -45,6 +45,12 @@ async function main() {
   await flush();
   assert.equal(uploads.length, 1);
   assert.equal(uploads[0].file.name, 'pressure.nc');
+  uploads[0].upload.onprogress({ lengthComputable: true, loaded: 6, total: 100 });
+  const card = node('#snapshot-upload-cards').children[0].children[0].children[0];
+  const message = card.children[1];
+  assert.match(message.children[0].textContent, /^Keep this tab open/);
+  assert.equal(message.children[1].className, 'upload-card-percentage');
+  assert.equal(message.children[1].textContent, '6%');
   assert.equal(node('#snapshot-upload-cards').hidden, false);
   assert.equal(storage.get('snapshot-upload-active'), '["key-1"]');
 
