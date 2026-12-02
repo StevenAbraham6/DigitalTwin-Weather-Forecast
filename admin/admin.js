@@ -1005,6 +1005,23 @@ function renderHistory(runs) {
     const nodeCell = document.createElement("td");
     nodeCell.textContent = run.nodeName || "Local node";
     row.append(nodeCell);
+
+    const values = [
+      { text: formatDuration(run.inferenceDurationMs), className: "history-inference" },
+      { text: run.snapshotCount == null ? "—" : run.snapshotCount.toLocaleString() },
+      run.historyDeletionPending
+        ? { text: "Deletion pending", className: "run-status deletion-pending" }
+        : { text: run.status, className: `run-status ${run.status}` },
+      { text: formatDate(run.startedAt || run.queuedAt), className: "history-date" },
+    ];
+    for (const value of values) {
+      const cell = row.insertCell();
+      const content = document.createElement("span");
+      content.textContent = value.text;
+      if (value.className) content.className = value.className;
+      cell.append(content);
+    }
+
     const actionCell = row.insertCell();
     const actions = document.createElement("div");
     actions.className = "history-actions";
@@ -1042,23 +1059,6 @@ function renderHistory(runs) {
     options.setAttribute("aria-expanded", "false");
     options.addEventListener("click", () => toggleHistoryOptions(run, options));
     actions.append(options);
-
-    const values = [
-      run.historyDeletionPending
-        ? { text: "Deletion pending", className: "run-status deletion-pending" }
-        : { text: run.status, className: `run-status ${run.status}` },
-      { text: formatDuration(run.inferenceDurationMs) },
-      { text: run.snapshotCount == null ? "—" : run.snapshotCount.toLocaleString() },
-      { text: formatDate(run.startedAt || run.queuedAt) },
-    ];
-    for (const value of values) {
-      const cell = document.createElement("td");
-      const content = document.createElement("span");
-      content.textContent = value.text;
-      if (value.className) content.className = value.className;
-      cell.append(content);
-      row.append(cell);
-    }
     return row;
   }));
   elements.emptyHistory.hidden = runs.length > 0;

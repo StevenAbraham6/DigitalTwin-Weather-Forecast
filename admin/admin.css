@@ -291,6 +291,8 @@ th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: le
 th { padding-block: 11px; border-bottom: 2px solid var(--control-border); color: var(--text); font-weight: 700; }
 td { color: var(--subtext); }
 tbody tr:not(:has(.empty-state)):hover { background: var(--accent-wash); }
+.history-inference { color: var(--text); }
+.history-date { color: var(--muted); }
 .history-actions { display: flex; align-items: center; gap: 4px; }
 .history-options-button { width: 32px; padding: 0; font-size: 1rem; }
 .history-options-button[aria-expanded="true"] { border-color: var(--accent-border); background: var(--accent-tint); }
