@@ -108,7 +108,7 @@ const elements = {
 };
 
 const stages = ["download", "preparation", "inference", "publish"];
-const { DAY_MS, REUSE_DAYS, dateAction, snapshotForDate } = window.snapshotDates || {};
+const { DAY_MS, REUSE_DAYS, dateAction, snapshotForDate, uploadDateAction } = window.snapshotDates || {};
 const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
 const UTC_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const UTC_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
@@ -579,12 +579,7 @@ function selectedDateAction() {
 
 function downloadDateAction(date) {
   const { midnightSnapshots = [], pendingDates, coverage = null } = calendarInventory || {};
-  if (isUploadCalendar()) {
-    if (date.slice(5) === "01-01") return { kind: "outside" };
-    if (pendingDates?.has(date)) return { kind: "downloading" };
-    const saved = (calendarInventory.snapshots || []).find(item => item.initializationTime.slice(0, 10) === date);
-    return saved ? { kind: "saved", snapshot: saved } : { kind: "download" };
-  }
+  if (isUploadCalendar()) return uploadDateAction(calendarInventory, date);
   return pendingDates?.has(date) ? { kind: "downloading" } : dateAction(midnightSnapshots, date, coverage, 0);
 }
 

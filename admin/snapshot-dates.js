@@ -36,7 +36,15 @@
     return { kind: "download" };
   }
 
-  const dates = { DAY_MS, REUSE_DAYS, isDate, snapshotForDate, dateAction };
+  function uploadDateAction(inventory, date) {
+    if (date.slice(5) === "01-01") return { kind: "outside" };
+    if (!inventory) return { kind: "unknown" };
+    if (inventory.pendingDates?.has(date)) return { kind: "downloading" };
+    const saved = (inventory.snapshots || []).find(item => item.initializationTime.slice(0, 10) === date);
+    return saved ? { kind: "saved", snapshot: saved } : { kind: "download" };
+  }
+
+  const dates = { DAY_MS, REUSE_DAYS, isDate, snapshotForDate, dateAction, uploadDateAction };
   if (typeof module !== "undefined") module.exports = dates;
   else root.snapshotDates = dates;
 })(globalThis);

@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { Readable } = require('node:stream');
+const { uploadDateAction } = require('../admin/snapshot-dates.js');
 const { SnapshotDownloads } = require('../server/snapshot-downloads.js');
 const { SnapshotFiles } = require('../server/snapshot-sync.js');
 
@@ -40,6 +41,13 @@ async function main() {
     assert.equal(fs.existsSync(sync.files.filePath(staged.id, 'prepared-graphcast-small-1deg.nc')), true);
     catalog.state.snapshots['20261030T0000Z'] = {};
     assert.throws(() => downloads.beginUpload('2026-10-30'), /already saved or in use/);
+
+    assert.equal(uploadDateAction(null, '2026-09-15').kind, 'unknown');
+    assert.equal(uploadDateAction(null, '2027-01-01').kind, 'outside');
+    const inventory = { snapshots: [{ initializationTime: '2026-09-15T00:00:00Z' }], pendingDates: new Set(['2026-09-16']) };
+    assert.equal(uploadDateAction(inventory, '2026-09-15').kind, 'saved');
+    assert.equal(uploadDateAction(inventory, '2026-09-16').kind, 'downloading');
+    assert.equal(uploadDateAction(inventory, '2026-09-17').kind, 'download');
 
     const nodes = new Map();
     const node = selector => { if (!nodes.has(selector)) nodes.set(selector, { addEventListener() {}, files: [], value: '', textContent: '', hidden: false }); return nodes.get(selector); };
