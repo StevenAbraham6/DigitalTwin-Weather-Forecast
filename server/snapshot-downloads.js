@@ -1,6 +1,9 @@
 const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawn } = require("node:child_process");
+const { pipeline } = require("node:stream/promises");
+const { Transform } = require("node:stream");
 const { dateAction, isDate } = require("../admin/snapshot-dates.js");
 const { PREPARED, snapshotTime } = require("./snapshot-service.js");
 const { RAW_FILES, SnapshotFiles, sameFile, snapshotError, validateInventory } = require("./snapshot-sync.js");
@@ -52,6 +55,10 @@ class SnapshotDownloads {
     this.workerStaging = new DownloadStaging(path.join(this.files.workDir, ".snapshot-transfers"));
     this.processes = new Map();
     this.transfers = new Map();
+    this.uploadResults = new Map();
+    this.uploading = new Set();
+    this.uploadRequests = new Map();
+    this.liveUploads = new Set();
     this.error = null;
     this.closed = false;
   }
@@ -72,6 +79,87 @@ class SnapshotDownloads {
       delete next.deleted[id];
     }
     this.catalog.save(next);
+  }
+
+  beginUpload(date) {
+    if (!isDate(date) || date.slice(5) === "01-01") throw snapshotError("Choose a valid date other than January 1.");
+    const id = `${date.replaceAll("-", "")}T0000Z`;
+    const state = this.catalog.state;
+    const datePrefix = `${date.replaceAll("-", "")}T`;
+    if ([state.snapshots, state.downloads, state.reservations].some(entries => Object.keys(entries).some(other => other.startsWith(datePrefix)))) throw snapshotError("This date is already saved or in use.", "SNAPSHOT_IN_USE");
+    const job = { key: randomUUID(), startedAt: new Date().toISOString(), kind: "upload", stage: "uploading", received: {}, updatedAt: new Date().toISOString() };
+    fs.mkdirSync(this.masterStaging.files(job.key).workDir, { recursive: true });
+    this.save(id, job);
+    this.liveUploads.add(job.key);
+    return { id, ...job };
+  }
+
+  uploadJob(key) {
+    const entry = Object.entries(this.jobs()).find(([, job]) => job.key === key && job.kind === "upload");
+    if (!entry) throw snapshotError("This upload no longer exists.", "SNAPSHOT_NOT_FOUND");
+    return entry;
+  }
+
+  uploadStatus(key) {
+    const entry = Object.entries(this.jobs()).find(([, job]) => job.key === key && job.kind === "upload");
+    return entry ? { id: entry[0], ...entry[1] } : this.uploadResults.get(key) || null;
+  }
+
+  async receiveUpload(key, kind, request) {
+    const [id, job] = this.uploadJob(key);
+    if (!["pressure", "single"].includes(kind) || !["uploading", "error"].includes(job.stage) || this.uploading.has(key)) throw snapshotError("This file cannot be uploaded now.");
+    const length = Number(request.headers["content-length"]);
+    if (!Number.isSafeInteger(length) || length <= 0 || length > 8 * 1024 ** 3) throw snapshotError("File must be between 1 byte and 8 GB.");
+    const directory = this.masterStaging.files(key).workDir;
+    const target = path.join(directory, `${kind}.upload`);
+    const temporary = `${target}.part`;
+    this.uploading.add(key);
+    let release;
+    const finished = new Promise(resolve => { release = resolve; });
+    this.uploadRequests.set(key, { request, finished });
+    let count = 0;
+    try {
+      const limit = new Transform({ transform(chunk, encoding, callback) { count += chunk.length; callback(count > length ? new Error("Upload exceeded its declared size.") : null, chunk); } });
+      await pipeline(request, limit, fs.createWriteStream(temporary, { flags: "w" }));
+      if (count !== length || this.jobs()[id]?.key !== key) throw new Error("Upload was interrupted.");
+      fs.renameSync(temporary, target);
+      this.save(id, { ...this.jobs()[id], stage: "uploading", error: null, updatedAt: new Date().toISOString(), received: { ...this.jobs()[id].received, [kind]: true } });
+    } finally { this.uploading.delete(key); this.uploadRequests.delete(key); fs.rmSync(temporary, { force: true }); release(); }
+    return this.uploadStatus(key);
+  }
+
+  processUpload(key) {
+    const [id, job] = this.uploadJob(key);
+    if (this.uploading.has(key) || !job.received?.pressure || !job.received?.single || !["uploading", "error"].includes(job.stage)) throw snapshotError("Upload both files before submitting.");
+    const datePrefix = id.slice(0, 9);
+    if ([this.catalog.state.snapshots, this.catalog.state.reservations].some(entries => Object.keys(entries).some(other => other.startsWith(datePrefix)))) throw snapshotError("This date is already saved or in use.", "SNAPSHOT_IN_USE");
+    const staging = this.masterStaging.files(key);
+    const python = this.sync.cluster.adminService._pythonCommand();
+    if (!fs.existsSync(python)) throw snapshotError("Pipeline environment is not installed.");
+    fs.rmSync(path.join(staging.workDir, id), { recursive: true, force: true });
+    const script = path.join(this.sync.cluster.adminService.pipelineRoot, "scripts", "prepare_uploaded_snapshot.py");
+    const child = spawn(python, [script, snapshotTime(id).slice(0, 10), path.join(staging.workDir, "pressure.upload"), path.join(staging.workDir, "single.upload"), staging.workDir], { stdio: ["ignore", "pipe", "pipe"] });
+    this.save(id, { ...job, stage: "checking", error: null });
+    let details = "";
+    child.on("error", error => { details = error.message; });
+    child.stderr.on("data", chunk => { details = (details + chunk).slice(-4000); });
+    child.stdout.on("data", chunk => { if (String(chunk).includes("preparing") && this.jobs()[id]?.key === key) this.save(id, { ...this.jobs()[id], stage: "preparing" }); });
+    const process = { child };
+    this.processes.set(key, process);
+    process.done = new Promise(resolve => child.once("close", resolve)).then(async code => {
+      const current = this.jobs()[id];
+      if (!current || current.key !== key || current.stopping || this.closed) return;
+      if (code !== 0) throw new Error(details.trim() || "File checking or preparation failed.");
+      const files = await staging.inspectSnapshot(id);
+      if (!REQUIRED_FILES.every(name => files[name])) throw new Error("The prepared snapshot is incomplete.");
+      if ([this.catalog.state.snapshots, this.catalog.state.reservations].some(entries => Object.keys(entries).some(other => other.startsWith(id.slice(0, 9))))) throw new Error("This date is already saved or in use.");
+      if (this.jobs()[id]?.key !== key || this.jobs()[id].stopping) return;
+      this.save(id, { ...current, stage: "syncing", files });
+      this.sync.refresh();
+    }).catch(error => {
+      if (this.jobs()[id]?.key === key && !this.jobs()[id].stopping) this.save(id, { ...this.jobs()[id], failedAt: this.jobs()[id].stage, stage: "error", updatedAt: new Date().toISOString(), error: error.message });
+    }).finally(() => this.processes.delete(key));
+    return this.uploadStatus(key);
   }
 
   start(date, coverage) {
@@ -132,6 +220,7 @@ class SnapshotDownloads {
   discard(id, job) {
     if (job.files) this.files.removeStagedLinks(id, this.masterStaging.files(job.key), Object.keys(job.files));
     this.masterStaging.discard(job.key);
+    this.liveUploads.delete(job.key);
     this.save(id, null);
   }
 
@@ -141,6 +230,8 @@ class SnapshotDownloads {
     const [id, job] = found;
     if (job.stopping) return publicDownload(id, job);
     this.save(id, { ...job, stopping: true });
+    const incoming = this.uploadRequests.get(key);
+    if (incoming) { incoming.request.destroy(); await incoming.finished; }
     for (const { jobKey, controller } of this.transfers.values()) {
       if (jobKey === key) controller.abort();
     }
@@ -166,7 +257,8 @@ class SnapshotDownloads {
 
   recover() {
     for (const [id, job] of Object.entries(this.jobs())) {
-      if (this.processes.has(job.key)) continue;
+      if (job.kind === "upload" && this.liveUploads.has(job.key) && !this.uploading.has(job.key) && ["uploading", "error"].includes(job.stage) && Date.now() - Date.parse(job.updatedAt || job.startedAt) > 60 * 60 * 1000) { this.fail(id, job, snapshotError("The upload expired after inactivity.")); continue; }
+      if (this.processes.has(job.key) || (job.kind === "upload" && this.liveUploads.has(job.key))) continue;
       if (job.stopping) this.discard(id, job);
       else if (!job.files) this.fail(id, job, snapshotError("The server stopped before the snapshot was downloaded."));
     }
@@ -206,6 +298,8 @@ class SnapshotDownloads {
           if (this.jobs()[id] === job) this.fail(id, job, error);
           continue;
         }
+        if (job.kind === "upload") this.uploadResults.set(job.key, { id, key: job.key, stage: "complete" });
+        this.liveUploads.delete(job.key);
         this.save(id, null, job.files);
         this.sync.inventories.get(profile.id)[id] = job.files;
         this.masterStaging.discard(job.key);

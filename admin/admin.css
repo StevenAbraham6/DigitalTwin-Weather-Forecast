@@ -469,3 +469,22 @@ dialog::backdrop { background: rgba(7, 9, 18, .7); backdrop-filter: blur(4px); }
   .snapshot-node-table th { padding-inline-end: 3px; }
   .snapshot-table .snapshot-delete { font-size: inherit; }
 }
+.execution-dialog[data-mode="upload"] [data-execution-only], .execution-dialog[data-mode="upload"] [data-download-only], .execution-dialog[data-mode="upload"] #execution-date-label, .execution-dialog[data-mode="upload"] .storm-legend, .execution-dialog[data-mode="upload"] #date-preview { display: none; }
+.snapshot-upload { margin-top: 20px; }
+.snapshot-upload .upload-file { border-top: 1px solid var(--line); padding: 16px 0; }
+.snapshot-upload h3 { margin: 0 0 10px; font-size: .95rem; }
+.snapshot-upload details { margin-top: 12px; }
+.snapshot-upload summary { color: var(--accent); cursor: pointer; }
+.snapshot-upload details p { color: var(--subtext); font-size: .88rem; line-height: 1.5; }
+.snapshot-upload details label { display: grid; gap: 6px; margin: 12px 0; }
+.snapshot-upload textarea { width: 100%; padding: 8px; border: 1px solid var(--control-border); border-radius: var(--control-radius); background: var(--surface-inset); color: var(--text); font: inherit; }
+.snapshot-upload a { color: var(--accent); }
+.upload-timeline { padding: 0; margin: 0 0 18px; list-style: none; counter-reset: upload-stage; }
+.upload-timeline li { position: relative; min-height: 42px; padding: 0 0 18px 38px; color: var(--muted); counter-increment: upload-stage; }
+.upload-timeline li::before { content: counter(upload-stage); position: absolute; left: 0; top: 0; width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--control-border); border-radius: 50%; }
+.upload-timeline li:not(:last-child)::after { content: ""; position: absolute; left: 12px; top: 25px; bottom: 0; border-left: 1px solid var(--control-border); }
+.upload-timeline li.done::before { content: "✓"; color: var(--success); border-color: var(--success); }
+.upload-timeline li.done::after { border-color: var(--success); }
+.upload-timeline li.active { color: var(--text); }
+.upload-timeline li.active::before { border-color: var(--accent); color: var(--accent); }
+.upload-timeline p { margin: 4px 0 0; font-size: .85rem; }

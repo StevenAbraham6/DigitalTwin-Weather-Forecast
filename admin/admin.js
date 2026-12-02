@@ -70,6 +70,7 @@ const elements = {
   dataMessage: document.querySelector("#data-message"),
   snapshotDownloadControls: document.querySelector("#snapshot-download-controls"),
   startDownload: document.querySelector("#download-snapshot"),
+  startUpload: document.querySelector("#upload-snapshot"),
   downloadError: document.querySelector("#snapshot-download-error"),
   dataRefresh: document.querySelector("#refresh-data"),
   dataRows: document.querySelector("#saved-snapshots"),
@@ -504,6 +505,7 @@ function render(state) {
   }
   renderSchedulePolicy();
   if (elements.executionDialog.open) refreshCalendar();
+  elements.startUpload.disabled = !state.canDownloadSnapshots || !state.pipeline.ready;
   elements.startDownload.disabled = !state.canDownloadSnapshots || !state.pipeline.ready || submittingDownload;
   elements.startDownload.title = !state.canDownloadSnapshots ? "Download snapshots from Main’s admin page."
     : !state.pipeline.ready ? "Install the ERA5T pipeline on Main to download snapshots." : "";
@@ -527,7 +529,8 @@ function snapshotEndpoint(nodeId) {
   return `/api/admin/nodes/${encodeURIComponent(nodeId)}/snapshots`;
 }
 
-function isDownloadCalendar() { return elements.executionDialog.dataset.mode === "download"; }
+function isDownloadCalendar() { return ["download", "upload"].includes(elements.executionDialog.dataset.mode); }
+function isUploadCalendar() { return elements.executionDialog.dataset.mode === "upload"; }
 
 async function refreshCalendar(force = false) {
   if (!dateAction) {
@@ -576,6 +579,12 @@ function selectedDateAction() {
 
 function downloadDateAction(date) {
   const { midnightSnapshots = [], pendingDates, coverage = null } = calendarInventory || {};
+  if (isUploadCalendar()) {
+    if (date.slice(5) === "01-01") return { kind: "outside" };
+    if (pendingDates?.has(date)) return { kind: "downloading" };
+    const saved = (calendarInventory.snapshots || []).find(item => item.initializationTime.slice(0, 10) === date);
+    return saved ? { kind: "saved", snapshot: saved } : { kind: "download" };
+  }
   return pendingDates?.has(date) ? { kind: "downloading" } : dateAction(midnightSnapshots, date, coverage, 0);
 }
 
@@ -590,7 +599,7 @@ function renderDatePreview() {
   else if (download) {
     if (downloadCalendarError) parts.push(downloadCalendarError);
     else if (submittingDownload) parts.push("Starting download…");
-    else if (!calendarInventory.coverage) parts.push("Could not check ERA5T availability. Try opening the calendar again.");
+    else if (!calendarInventory.coverage && !isUploadCalendar()) parts.push("Could not check ERA5T availability. Try opening the calendar again.");
     else if (!selectedDate) parts.push("Choose a date to preview its 10-day reuse window.");
     else if (downloadAction?.kind === "download") {
       const start = new Date(`${selectedDate}T00:00:00Z`);
@@ -607,6 +616,7 @@ function renderDatePreview() {
     parts.push(`Forecast ends ${formatUtc(end)}`);
   }
   elements.datePreview.textContent = parts.join(" · ");
+  if (isUploadCalendar()) window.snapshotUpload.updateDate(selectedDate, downloadAction?.kind === "download");
   updateRunAvailability();
 }
 
@@ -616,7 +626,7 @@ function renderCalendar() {
   const download = isDownloadCalendar();
   const previewStart = download && selectedDate ? Date.parse(selectedDate) : NaN;
   elements.dateMonth.textContent = MONTH_FORMAT.format(calendarMonth);
-  elements.dateSource.textContent = "";
+  elements.dateSource.textContent = isUploadCalendar() ? "January 1 is unavailable for upload." : "";
   const offset = calendarMonth.getUTCDay();
   const monthLength = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + 1, 0)).getUTCDate();
   const count = Math.ceil((offset + monthLength) / 7) * 7;
@@ -635,6 +645,7 @@ function renderCalendar() {
       download: download ? "available to download" : "downloads on run",
       unknown: "source availability unconfirmed",
     }[action.kind];
+    if (isUploadCalendar() && date.slice(5) === "01-01") description = "January 1 uploads unavailable";
     const cell = document.createElement("button");
     cell.type = "button";
     cell.className = "calendar-day";
@@ -1925,7 +1936,9 @@ elements.historyNext.addEventListener("click", () => {
 function openDatePicker(mode) {
   setMessage(elements.runMessage, "");
   elements.executionDialog.dataset.mode = mode;
-  elements.executionDialogTitle.textContent = mode === "download" ? "Download Snapshot" : "New Execution";
+  elements.executionDialogTitle.textContent = mode === "download" ? "Download Snapshot" : mode === "upload" ? "Upload Snapshot" : "New Execution";
+  document.querySelector("#upload-form").hidden = mode !== "upload";
+  if (mode === "upload") window.snapshotUpload.reset();
   downloadCalendarError = "";
   const now = new Date(latestState?.serverTime || Date.now());
   selectedDate = null;
@@ -1935,12 +1948,14 @@ function openDatePicker(mode) {
 }
 elements.newExecution.addEventListener("click", () => openDatePicker("execution"));
 elements.startDownload.addEventListener("click", () => openDatePicker("download"));
+elements.startUpload.addEventListener("click", () => openDatePicker("upload"));
 elements.confirmDownload.addEventListener("click", () => startSnapshotDownload(selectedDate));
 elements.datePrevious.addEventListener("click", () => changeCalendarMonth(-1));
 elements.dateNext.addEventListener("click", () => changeCalendarMonth(1));
 elements.forecastSteps.addEventListener("change", renderDatePreview);
 elements.closeExecutionDialog.addEventListener("click", () => elements.executionDialog.close());
 elements.executionDialog.addEventListener("close", () => {
+  window.snapshotUpload.onClose();
   scheduleUseLatest = false;
   renderSchedulePolicy();
 });

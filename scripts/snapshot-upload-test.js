@@ -1,0 +1,57 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+const { Readable } = require('node:stream');
+const { SnapshotDownloads } = require('../server/snapshot-downloads.js');
+const { SnapshotFiles } = require('../server/snapshot-sync.js');
+
+async function main() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snapshot-upload-test-'));
+  try {
+    const catalog = { state: { snapshots: {}, downloads: {}, reservations: {}, deleted: {} }, save(state) { this.state = state; } };
+    const sync = { catalog, workerState: {}, files: new SnapshotFiles(root), cluster: {}, refresh() {} };
+    const downloads = new SnapshotDownloads(sync);
+    assert.throws(() => downloads.beginUpload('2027-01-01'), /January 1/);
+    const job = downloads.beginUpload('2026-10-30');
+    assert.throws(() => downloads.beginUpload('2026-10-30'), /already saved or in use/);
+    downloads.recover();
+    assert.equal(downloads.uploadStatus(job.key).stage, 'uploading');
+    const incoming = Readable.from(Buffer.from('test data')); incoming.headers = {'content-length': '9'};
+    await downloads.receiveUpload(job.key, 'pressure', incoming);
+    assert.equal(downloads.uploadStatus(job.key).received.pressure, true);
+    assert.throws(() => downloads.processUpload(job.key), /both files/);
+    await downloads.stop(job.key);
+    assert.equal(downloads.uploadStatus(job.key), null);
+    assert.equal(fs.existsSync(path.join(root, '.snapshot-downloads', job.key)), false);
+    const staged = downloads.beginUpload('2026-10-31');
+    const staging = downloads.masterStaging.files(staged.key);
+    fs.mkdirSync(staging.directory(staged.id), { recursive: true });
+    for (const name of ['pressure.nc', 'surface.nc', 'precipitation-hourly.nc', 'prepared-graphcast-small-1deg.nc']) fs.writeFileSync(staging.filePath(staged.id, name), name);
+    const manifest = await staging.inspectSnapshot(staged.id);
+    const profile = { id: 'master' };
+    sync.cluster = { profile, registry: new Map(), nodeConnected() { return true; } };
+    sync.inventories = new Map([['master', {}]]);
+    downloads.save(staged.id, { ...downloads.jobs()[staged.id], stage: 'syncing', files: manifest });
+    assert.equal(await downloads.reconcile(profile, []), true);
+    assert.equal(downloads.uploadStatus(staged.key).stage, 'complete');
+    assert.deepEqual(catalog.state.snapshots[staged.id], manifest);
+    assert.equal(fs.existsSync(sync.files.filePath(staged.id, 'prepared-graphcast-small-1deg.nc')), true);
+    catalog.state.snapshots['20261030T0000Z'] = {};
+    assert.throws(() => downloads.beginUpload('2026-10-30'), /already saved or in use/);
+
+    const nodes = new Map();
+    const node = selector => { if (!nodes.has(selector)) nodes.set(selector, { addEventListener() {}, files: [], value: '', textContent: '', hidden: false }); return nodes.get(selector); };
+    const context = { document: { querySelector: node, querySelectorAll: () => [] }, window: {}, Date, console, setTimeout, clearTimeout, XMLHttpRequest: function() {} };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../admin/snapshot-upload.js'), 'utf8'), context);
+    const check = context.window.snapshotUpload.checkRequest;
+    const request = `dataset = "reanalysis-era5-pressure-levels"\nrequest = {"product_type":["reanalysis"],"variable":["geopotential","specific_humidity","temperature","u_component_of_wind","v_component_of_wind","vertical_velocity"],"year":["2026"],"month":["10"],"day":["29","30"],"time":["00:00","18:00"],"pressure_level":["50","100","150","200","250","300","400","500","600","700","850","925","1000"],"data_format":"netcdf"}`;
+    assert.equal(check('pressure', request, '2026-10-30').length, 0);
+    assert.match(check('pressure', request.replace(',"vertical_velocity"', ''), '2026-10-30').join(' '), /vertical_velocity/);
+    assert.match(check('pressure', request.replace('"18:00"', '"12:00"'), '2026-10-30').join(' '), /18:00/);
+    assert.match(check('pressure', request.replace('"netcdf"', '"grib"'), '2026-10-30').join(' '), /NetCDF4/);
+    console.log('Snapshot upload conflicts, streaming, cleanup, and local request checks passed.');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

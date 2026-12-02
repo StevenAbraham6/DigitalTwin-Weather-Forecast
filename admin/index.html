@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=48" />
+  <link rel="stylesheet" href="/admin/admin.css?v=49" />
   <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
@@ -65,7 +65,7 @@
       </div>
       <div id="snapshot-download-controls" class="snapshot-download-controls" role="group" aria-label="Snapshot transfers" hidden>
         <button id="download-snapshot" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="execution-dialog" disabled>Download Snapshot</button>
-        <button class="quiet-button" type="button" disabled>Upload Snapshot</button>
+        <button id="upload-snapshot" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="execution-dialog" disabled>Upload Snapshot</button>
       </div>
     </div>
 
@@ -323,6 +323,19 @@
           <button id="confirm-snapshot-download" class="primary-button" type="button" data-download-only disabled>Start Download</button>
         </div>
       </section>
+      <section id="upload-form" class="snapshot-upload" hidden>
+        <div id="upload-inputs">
+          <div id="upload-times" class="hint"></div>
+          <section class="upload-file"><h3>1. Pressure-level file</h3><input id="upload-pressure" type="file" accept=".nc,.zip" aria-label="Pressure-level file" /><p class="hint">NetCDF or ZIP · up to 8 GiB</p>
+            <details><summary>How to request this file from CDS</summary><p id="pressure-instructions"></p><a href="https://cds.climate.copernicus.eu/datasets/reanalysis-era5-pressure-levels" target="_blank" rel="noopener">Open pressure-level dataset</a><label>Paste CDS API request<textarea id="pressure-request" rows="5"></textarea></label><button type="button" class="quiet-button" data-check-request="pressure">Check request</button><p id="pressure-result" role="status"></p></details>
+          </section>
+          <section class="upload-file"><h3>2. Single-level file</h3><input id="upload-single" type="file" accept=".nc,.zip" aria-label="Single-level file" /><p class="hint">NetCDF or ZIP · up to 8 GiB</p>
+            <details><summary>How to request this file from CDS</summary><p id="single-instructions"></p><a href="https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels" target="_blank" rel="noopener">Open single-level dataset</a><label>Paste CDS API request<textarea id="single-request" rows="5"></textarea></label><button type="button" class="quiet-button" data-check-request="single">Check request</button><p id="single-result" role="status"></p></details>
+          </section>
+          <button id="upload-submit" type="button" class="primary-button" disabled>Submit</button>
+        </div>
+        <div id="upload-progress" hidden><ol class="upload-timeline" aria-live="polite"><li data-step="uploading"><strong>Upload files</strong><p></p></li><li data-step="checking"><strong>Check files</strong><p></p></li><li data-step="preparing"><strong>Prepare snapshot</strong><p></p></li><li data-step="syncing"><strong>Sync snapshot</strong><p></p></li></ol><p id="upload-error" class="form-message error" role="alert"></p><button id="upload-cancel" class="quiet-button" type="button">Cancel</button><button id="upload-retry" class="secondary-button" type="button" hidden>Replace files</button></div>
+      </section>
     </div>
 
     <div class="execution-toolbar" data-execution-only>
@@ -427,6 +440,7 @@
   <script src="/admin/snapshot-dates.js?v=4"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
   <script src="/admin/software-updates.js?v=2"></script>
-  <script src="/admin/admin.js?v=42"></script>
+  <script src="/admin/snapshot-upload.js?v=1"></script>
+  <script src="/admin/admin.js?v=43"></script>
 </body>
 </html>
