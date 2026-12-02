@@ -106,8 +106,8 @@ After all forecast jobs have finished, stop the old app process on every node. R
 
 ```bash
 git fetch origin
-git switch staging
-git pull --ff-only origin staging
+git switch main
+git pull --ff-only origin main
 npm ci
 npm run updater:install
 npm run start:managed
