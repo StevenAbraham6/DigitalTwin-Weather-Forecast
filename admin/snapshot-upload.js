@@ -3,11 +3,15 @@
   const pressureVars = ['geopotential','specific_humidity','temperature','u_component_of_wind','v_component_of_wind','vertical_velocity'];
   const singleVars = ['10m_u_component_of_wind','10m_v_component_of_wind','2m_temperature','mean_sea_level_pressure','total_precipitation','geopotential','land_sea_mask'];
   const levels = ['50','100','150','200','250','300','400','500','600','700','850','925','1000'];
-  let selected = null, allowed = false, key = null, xhr = null, poll = null, running = false, generation = 0;
+  let selected = null, allowed = false, retryHandler = () => {};
+  const tasks = new Map();
+  const cards = new Map();
+  const cancelling = new Set();
+  let serverUploads = [];
+  let connectionLost = false;
   const files = { pressure: q('#upload-pressure'), single: q('#upload-single') };
   const fmt = d => d.toISOString().slice(0, 10);
   function updateDate(date, valid) {
-    if (running) return;
     if (date !== selected) { q("#pressure-result").textContent = ""; q("#single-result").textContent = ""; }
     selected = date; allowed = valid;
     const times = q('#upload-times');
@@ -20,7 +24,7 @@
     q('#single-instructions').textContent = `Choose Reanalysis, global coverage, and NetCDF4. Include hourly data from ${fmt(rain)} 12:00 through ${date} 00:00 UTC. Select all 24 hours on both dates for a simple combined request. Variables: 2m temperature, mean sea level pressure, 10m u-component of wind, 10m v-component of wind, geopotential, land-sea mask, total precipitation. CDS may package NetCDF files in a ZIP; upload it as downloaded. Extra hours after the forecast start may not yet be available.`;
     updateSubmit();
   }
-  function updateSubmit() { q('#upload-submit').disabled = !allowed || !selected || !files.pressure.files.length || !files.single.files.length || running; }
+  function updateSubmit() { q('#upload-submit').disabled = !allowed || !selected || !files.pressure.files.length || !files.single.files.length; }
   function requestValues(code, name) {
     const matches = [...code.matchAll(new RegExp(`["']${name}["']\\s*:\\s*(\\[[^\\]]*\\]|["'][^"']*["'])`, 'g'))];
     if (matches.length !== 1) return null;
@@ -60,50 +64,134 @@
   });
   for (const input of Object.values(files)) input.addEventListener('change', updateSubmit);
   for (const kind of ["pressure", "single"]) q(`#${kind}-request`).addEventListener("input", () => { q(`#${kind}-result`).textContent = ""; });
-  function showStage(stage, message) {
-    const steps = ['uploading','checking','preparing','syncing'];
-    let idx = stage === 'complete' ? steps.length : steps.indexOf(stage);
-    for (const [i, node] of [...q('#upload-progress').querySelectorAll('li')].entries()) {
-      node.className = i < idx ? 'done' : i === idx ? 'active' : '';
-      node.querySelector('p').textContent = i === idx ? message || ({uploading:'Uploading files…',checking:'Checking dates, variables, levels, grid, and hourly precipitation…',preparing:'Preparing snapshot for the pipeline…',syncing:'Syncing snapshot with the cluster…'}[stage]) : i < idx ? 'Complete' : '';
-    }
-    if (stage === 'complete') q('[data-step="syncing"] p').textContent = 'Snapshot added. See Cluster Sync Status for node details.';
-  }
   async function json(path, options = {}) {
     const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } });
-    const body = await response.json(); if (!response.ok) throw new Error(body.error || 'Request failed.'); return body;
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || 'Request failed.');
+    return body;
   }
-  function putFile(kind, file) { return new Promise((resolve, reject) => {
-    xhr = new XMLHttpRequest(); xhr.open('PUT', `/api/admin/snapshot-uploads/${key}/${kind}`); xhr.setRequestHeader('Content-Type','application/octet-stream');
-    xhr.upload.onprogress = event => { if (event.lengthComputable) showStage('uploading', `Uploading ${kind === 'pressure' ? 'pressure-level' : 'single-level'} file: ${Math.round(event.loaded/event.total*100)}%`); };
-    xhr.onload = () => { xhr = null; if (xhrStatus()) resolve(); else reject(new Error(responseError())); };
-    function xhrStatus() { return request.status >= 200 && request.status < 300; }
-    function responseError() { try { return JSON.parse(request.responseText).error || 'Upload failed.'; } catch { return 'Upload failed.'; } }
-    const request = xhr; xhr.onerror = () => { xhr = null; reject(new Error('Upload interrupted. Check the connection and available storage.')); }; xhr.onabort = () => { xhr = null; reject(new Error('Upload cancelled.')); }; xhr.send(file);
+  const storageKey = 'snapshot-upload-active';
+  function remembered() { try { return JSON.parse(sessionStorage.getItem(storageKey) || '[]'); } catch { return []; } }
+  function remember(key) { try { sessionStorage.setItem(storageKey, JSON.stringify([...new Set([...remembered(), key])])); } catch {} }
+  function forget(key) { try { sessionStorage.setItem(storageKey, JSON.stringify(remembered().filter(value => value !== key))); } catch {} }
+  function dateFromId(id) { return `${id.slice(0,4)}-${id.slice(4,6)}-${id.slice(6,8)}`; }
+  function uploadFile(task, kind, file) { return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest(); task.xhr = request;
+    request.open('PUT', `/api/admin/snapshot-uploads/${task.key}/${kind}`);
+    request.setRequestHeader('Content-Type', 'application/octet-stream');
+    request.upload.onprogress = event => { if (event.lengthComputable) { task.percent = Math.round(event.loaded / event.total * 100); task.fileKind = kind; render(); } };
+    request.onload = () => { task.xhr = null; if (request.status >= 200 && request.status < 300) resolve(); else { let message = 'Upload failed.'; try { message = JSON.parse(request.responseText).error || message; } catch {} reject(new Error(message)); } };
+    request.onerror = () => { task.xhr = null; reject(new Error('File transfer interrupted. Select both files again to retry.')); };
+    request.onabort = () => { task.xhr = null; reject(new Error('Upload cancelled.')); };
+    request.send(file);
   }); }
-  async function stop() { generation++; if (xhr) xhr.abort(); clearTimeout(poll); const old = key; key = null; running = false; if (old) { try { await json(`/api/admin/snapshot-uploads/${old}`, {method:'DELETE'}); } catch {} } }
-  async function checkStatus() {
-    if (!key) return;
+  function createCard(id) {
+    const shell = document.createElement('div'); shell.className = 'upload-card-shell';
+    const inner = document.createElement('div'); inner.className = 'upload-card-inner';
+    const card = document.createElement('section'); card.className = 'panel upload-card';
+    const header = document.createElement('div'); header.className = 'upload-card-heading';
+    const title = document.createElement('h2'); title.textContent = 'Snapshot Upload';
+    const date = document.createElement('span'); header.append(title, date);
+    const bar = document.createElement('progress'); bar.className = 'upload-card-progress'; bar.max = 100; bar.setAttribute('aria-label', 'File upload progress');
+    const indeterminate = document.createElement('div'); indeterminate.className = 'upload-card-indeterminate'; indeterminate.setAttribute('role', 'progressbar'); indeterminate.setAttribute('aria-label', 'Processing snapshot');
+    const message = document.createElement('p'); message.className = 'upload-card-message'; message.setAttribute('role', 'status');
+    const actions = document.createElement('div'); actions.className = 'upload-card-actions';
+    card.append(header, message, bar, indeterminate, actions); inner.append(card); shell.append(inner);
+    q('#snapshot-upload-cards').append(shell); requestAnimationFrame(() => shell.classList.add('expanded'));
+    const value = { shell, date, bar, indeterminate, message, actions }; cards.set(id, value); return value;
+  }
+  function removeCard(id) {
+    const card = cards.get(id); if (!card) return;
+    cards.delete(id); card.shell.classList.remove('expanded');
+    setTimeout(() => { card.shell.remove(); if (!cards.size && !q('#snapshot-upload-cards').children.length) q('#snapshot-upload-cards').hidden = true; }, 330);
+  }
+  function button(label, handler, disabled = false) {
+    const el = document.createElement('button'); el.type = 'button'; el.className = 'quiet-button'; el.textContent = label; el.disabled = disabled; el.addEventListener('click', handler); return el;
+  }
+  async function cancel(item, retry = false) {
+    const task = tasks.get(item.key || item.localId); if (task) { task.cancelled = true; if (task.xhr) task.xhr.abort(); }
+    const cardKey = item.key || item.localId; cancelling.add(cardKey); if (task) task.cancelling = true; render();
+    if (item.key) {
+      try { const result = await json(`/api/admin/snapshot-uploads/${item.key}`, { method: 'DELETE' }); if (result.finished) { cancelling.delete(cardKey); tasks.delete(item.key); forget(item.key); serverUploads = [...serverUploads.filter(entry => entry.key !== item.key), result.upload]; render(); return; } }
+      catch (error) { cancelling.delete(cardKey); if (task) task.cancelling = false; item.error = error.message; item.stage = 'error'; render(); return; }
+      forget(item.key); serverUploads = serverUploads.filter(entry => entry.key !== item.key);
+    }
+    if (task && !task.key && task.pendingCreate) return; // The create response will finish cancellation.
+    cancelling.delete(cardKey); tasks.delete(item.key || item.localId); render();
+    if (retry) retryHandler(dateFromId(item.id));
+  }
+  function render() {
+    const all = new Map(serverUploads.map(item => [item.key, item]));
+    for (const [key, task] of tasks) {
+      const remote = task.key && all.get(task.key);
+      if (remote) all.set(task.key, { ...task, ...remote, ...(task.stage === 'error' && remote.stage === 'uploading' ? { stage: 'error', error: task.error } : {}), percent: task.percent, fileKind: task.fileKind, cancelling: task.cancelling });
+      else all.set(key, task);
+    }
+    const root = q('#snapshot-upload-cards');
+    if (all.size) root.hidden = false;
+    for (const [key, item] of all) {
+      const card = cards.get(key) || createCard(key);
+      card.date.textContent = `${dateFromId(item.id)} · 00:00 UTC`;
+      const stage = cancelling.has(key) || item.cancelling || item.stopping ? 'cancelling' : item.stage;
+      let message = { uploading: 'Uploading files… Keep this browser tab open until both files are uploaded.', checking: 'Checking dates, variables, levels, grid and hourly precipitation…', preparing: 'Preparing snapshot for the pipeline…', syncing: 'Syncing and verifying snapshot with online nodes…', complete: 'Snapshot added.', cancelling: 'Cancelling and cleaning up…' }[stage] || item.error || 'Starting upload…';
+      if (stage === 'uploading' && item.fileKind) message = `Uploading ${item.fileKind === 'pressure' ? 'pressure-level' : 'single-level'} file: ${item.percent ?? 0}%. Keep this browser tab open.`;
+      if (stage === 'error') message = item.error || 'Upload failed. Select the files again to retry.';
+      else if (connectionLost && stage !== 'complete') message = 'Connection interrupted. Reconnecting…';
+      card.message.textContent = message; card.message.classList.toggle('error', stage === 'error');
+      const known = stage === 'uploading' && Number.isFinite(item.percent);
+      card.bar.hidden = !known && stage !== 'complete'; card.indeterminate.hidden = known || ['error','complete'].includes(stage);
+      if (known) { card.bar.value = item.percent; card.bar.removeAttribute('data-complete'); }
+      if (stage === 'complete') { card.bar.value = 100; card.bar.setAttribute('data-complete', ''); }
+      if (card.actionStage !== stage) {
+        card.actionStage = stage;
+        card.actions.replaceChildren();
+        if (stage === 'error') card.actions.append(button('Retry', () => cancel(item, true)), button('Dismiss', () => cancel(item)));
+        else if (stage !== 'complete') card.actions.append(button(stage === 'cancelling' ? 'Cancelling…' : 'Cancel', () => cancel(item), stage === 'cancelling'));
+      }
+    }
+    for (const key of cards.keys()) if (!all.has(key)) removeCard(key);
+  }
+  async function pollUploads() {
     try {
-      const {upload} = await json(`/api/admin/snapshot-uploads/${key}`);
-      if (upload.stage === 'error') { running = false; showStage(upload.failedAt || 'checking', 'Validation or preparation stopped.'); q('#upload-error').textContent = upload.error; q('#upload-retry').hidden = false; q('#upload-cancel').textContent = 'Cancel'; return; }
-      showStage(upload.stage);
-      if (upload.stage === 'complete') { key = null; running = false; q('#upload-cancel').textContent = 'Close'; return; }
-      poll = setTimeout(checkStatus, 2000);
-    } catch (error) { running = false; q('#upload-error').textContent = error.message; q('#upload-retry').hidden = false; }
+      const { uploads } = await json('/api/admin/snapshot-uploads'); serverUploads = uploads; connectionLost = false;
+      for (const item of uploads) {
+        if (['complete','error'].includes(item.stage)) { forget(item.key); tasks.delete(item.key); } else if (tasks.has(item.key)) tasks.get(item.key).seen = true;
+        if (item.stage === 'uploading' && remembered().includes(item.key) && !tasks.has(item.key)) {
+          json(`/api/admin/snapshot-uploads/${item.key}/interrupt`, { method: 'POST', body: '{}' }).catch(() => {});
+        }
+      }
+      for (const [key, task] of tasks) if (task.key && !uploads.some(item => item.key === task.key) && (task.seen || (task.stage === 'checking' && Date.now() - task.createdAt > 25000))) { tasks.delete(key); forget(task.key); }
+      render();
+    } catch { connectionLost = true; if (cards.size) render(); }
+    setTimeout(pollUploads, 2000);
   }
   q('#upload-submit').addEventListener('click', async () => {
-    if (!allowed || !selected || running) return;
-    const turn = ++generation; running = true; q('.execution-calendar').hidden = true; q('#upload-inputs').hidden = true; q('#upload-progress').hidden = false; q('#upload-error').textContent = ''; q('#upload-retry').hidden = true;
+    if (!allowed || !selected || !files.pressure.files[0] || !files.single.files[0]) return;
+    const date = selected;
+    const pressure = files.pressure.files[0], single = files.single.files[0];
+    const localId = `local-${Date.now()}-${Math.random()}`;
+    const task = { localId, id: `${date.replaceAll('-', '')}T0000Z`, stage: 'uploading', percent: null, cancelled: false, pendingCreate: true, createdAt: Date.now() };
+    tasks.set(localId, task); render(); q('#execution-dialog').close();
     try {
-      const result = await json('/api/admin/snapshot-uploads', { method:'POST', body:JSON.stringify({date:selected}) });
-      if (turn !== generation) { await json(`/api/admin/snapshot-uploads/${result.upload.key}`, {method:'DELETE'}).catch(() => {}); return; }
-      key = result.upload.key;
-      await putFile('pressure', files.pressure.files[0]); await putFile('single', files.single.files[0]);
-      await json(`/api/admin/snapshot-uploads/${key}/process`, {method:'POST',body:'{}'}); showStage('checking'); checkStatus();
-    } catch (error) { if (turn !== generation) return; running = false; q('#upload-error').textContent = error.message; q('#upload-retry').hidden = false; }
+      const { upload } = await json('/api/admin/snapshot-uploads', { method: 'POST', body: JSON.stringify({ date }) });
+      task.pendingCreate = false; task.key = upload.key; tasks.delete(localId); tasks.set(task.key, task);
+      if (cards.has(localId) && !cards.has(task.key)) { cards.set(task.key, cards.get(localId)); cards.delete(localId); }
+      if (cancelling.delete(localId)) cancelling.add(task.key);
+      remember(task.key); render();
+      if (task.cancelled) { await cancel(task); return; }
+      await uploadFile(task, 'pressure', pressure);
+      if (task.cancelled) return;
+      task.percent = null;
+      await uploadFile(task, 'single', single);
+      if (!task.cancelled) { task.stage = 'checking'; task.percent = null; task.fileKind = null; render(); }
+    } catch (error) {
+      task.pendingCreate = false;
+      if (task.cancelled) { cancelling.delete(task.key || localId); tasks.delete(task.key || localId); render(); return; }
+      task.stage = 'error'; task.error = error.message;
+      if (task.key) json(`/api/admin/snapshot-uploads/${task.key}/interrupt`, { method: 'POST', body: '{}' }).catch(() => {});
+      render();
+    }
   });
-  q('#upload-cancel').addEventListener('click', async () => { await stop(); q('#execution-dialog').close(); });
-  q('#upload-retry').addEventListener('click', async () => { await stop(); q('#upload-progress').hidden = true; q('#upload-inputs').hidden = false; q('.execution-calendar').hidden = false; q('#upload-error').textContent = ''; updateSubmit(); });
-  window.snapshotUpload = { updateDate, checkRequest, reset() { q('.execution-calendar').hidden = false; selected = null; allowed = false; key = null; running = false; q('#upload-progress').hidden = true; q('#upload-inputs').hidden = false; q('#upload-error').textContent = ''; q('#upload-cancel').textContent = 'Cancel'; files.pressure.value = ''; files.single.value = ''; updateSubmit(); }, onClose() { if (running || key) stop(); q('.execution-calendar').hidden = false; } };
+  window.snapshotUpload = { updateDate, checkRequest, setRetryHandler(fn) { retryHandler = fn; }, reset() { selected = null; allowed = false; files.pressure.value = ''; files.single.value = ''; q('#upload-times').textContent = ''; q('#pressure-result').textContent = ''; q('#single-result').textContent = ''; updateSubmit(); } };
+  pollUploads();
 })();

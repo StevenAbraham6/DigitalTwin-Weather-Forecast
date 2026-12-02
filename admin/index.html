@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=49" />
+  <link rel="stylesheet" href="/admin/admin.css?v=50" />
   <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
@@ -173,6 +173,7 @@
       </nav>
     </section>
     <section id="data-view" class="dashboard-panels" role="tabpanel" aria-labelledby="data-tab" hidden>
+      <div id="snapshot-upload-cards" class="snapshot-upload-cards" aria-label="Snapshot uploads" hidden></div>
       <section class="panel snapshot-panel" aria-labelledby="cluster-sync-heading">
         <h2 id="cluster-sync-heading">Cluster Sync Status</h2>
         <div class="table-wrap">
@@ -334,7 +335,7 @@
           </section>
           <button id="upload-submit" type="button" class="primary-button" disabled>Submit</button>
         </div>
-        <div id="upload-progress" hidden><ol class="upload-timeline" aria-live="polite"><li data-step="uploading"><strong>Upload files</strong><p></p></li><li data-step="checking"><strong>Check files</strong><p></p></li><li data-step="preparing"><strong>Prepare snapshot</strong><p></p></li><li data-step="syncing"><strong>Sync snapshot</strong><p></p></li></ol><p id="upload-error" class="form-message error" role="alert"></p><button id="upload-cancel" class="quiet-button" type="button">Cancel</button><button id="upload-retry" class="secondary-button" type="button" hidden>Replace files</button></div>
+
       </section>
     </div>
 
@@ -440,7 +441,7 @@
   <script src="/admin/snapshot-dates.js?v=5"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
   <script src="/admin/software-updates.js?v=2"></script>
-  <script src="/admin/snapshot-upload.js?v=1"></script>
-  <script src="/admin/admin.js?v=45"></script>
+  <script src="/admin/snapshot-upload.js?v=2"></script>
+  <script src="/admin/admin.js?v=46"></script>
 </body>
 </html>

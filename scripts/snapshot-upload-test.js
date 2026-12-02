@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { Readable } = require('node:stream');
 const { uploadDateAction } = require('../admin/snapshot-dates.js');
+const { ClusterUpdates } = require('../server/cluster-updates.js');
 const { SnapshotDownloads } = require('../server/snapshot-downloads.js');
 const { SnapshotFiles } = require('../server/snapshot-sync.js');
 
@@ -26,6 +27,45 @@ async function main() {
     await downloads.stop(job.key);
     assert.equal(downloads.uploadStatus(job.key), null);
     assert.equal(fs.existsSync(path.join(root, '.snapshot-downloads', job.key)), false);
+    const interrupted = downloads.beginUpload('2026-10-26');
+    const short = Readable.from(Buffer.from('abc')); short.headers = { 'content-length': '9' };
+    await assert.rejects(downloads.receiveUpload(interrupted.key, 'pressure', short), /interrupted/);
+    assert.equal(downloads.uploadStatus(interrupted.key).stage, 'error');
+    assert.match(downloads.uploadStatus(interrupted.key).error, /Select both files again/);
+    assert.equal(fs.existsSync(path.join(root, '.snapshot-downloads', interrupted.key, 'pressure.upload.part')), false);
+    await downloads.stop(interrupted.key);
+    const first = downloads.beginUpload('2026-10-27');
+    const second = downloads.beginUpload('2026-10-28');
+    assert.equal(downloads.listUploads().filter(item => item.stage === 'uploading').length, 2);
+    const checker = { cluster: { profile: { name: 'Main' }, snapshots: { catalog }, registry: new Map(), adminService: {} }, jobReport() { return null; } };
+    assert.match(ClusterUpdates.prototype.runningJob.call(checker), /snapshot upload/);
+    sync.cluster.software = { maintenance: () => true };
+    assert.throws(() => downloads.beginUpload('2026-10-29'), /software update/);
+    sync.cluster.software = null;
+    downloads.save(first.id, { ...downloads.jobs()[first.id], updatedAt: new Date(Date.now() - 6000).toISOString() });
+    assert.equal(downloads.interruptUpload(first.key).stage, 'error');
+    assert.match(downloads.uploadStatus(first.key).error, /interrupted/);
+    await downloads.stop(first.key);
+    const restarted = new SnapshotDownloads(sync);
+    restarted.recover();
+    assert.equal(restarted.uploadStatus(second.key).stage, 'error');
+    assert.match(restarted.uploadStatus(second.key).error, /restarted/);
+    assert.equal(fs.existsSync(path.join(root, '.snapshot-downloads', second.key)), false);
+    restarted.dismissUpload(second.key);
+    assert.equal(restarted.uploadStatus(second.key), null);
+
+    const automatic = downloads.beginUpload('2026-10-29');
+    const originalProcess = downloads.processUpload;
+    let started = false;
+    downloads.processUpload = key => { assert.equal(key, automatic.key); started = true; };
+    for (const kind of ['pressure', 'single']) {
+      const stream = Readable.from(Buffer.from('abc')); stream.headers = { 'content-length': '3' };
+      await downloads.receiveUpload(automatic.key, kind, stream);
+    }
+    assert.equal(started, true, 'preparation begins as soon as the second file arrives');
+    downloads.processUpload = originalProcess;
+    await downloads.stop(automatic.key);
+
     const staged = downloads.beginUpload('2026-10-31');
     const staging = downloads.masterStaging.files(staged.key);
     fs.mkdirSync(staging.directory(staged.id), { recursive: true });
@@ -37,6 +77,8 @@ async function main() {
     downloads.save(staged.id, { ...downloads.jobs()[staged.id], stage: 'syncing', files: manifest });
     assert.equal(await downloads.reconcile(profile, []), true);
     assert.equal(downloads.uploadStatus(staged.key).stage, 'complete');
+    assert.equal(downloads.listUploads().find(item => item.key === staged.key).stage, 'complete');
+    assert.ok(Number.isFinite(downloads.uploadStatus(staged.key).completedAt));
     assert.deepEqual(catalog.state.snapshots[staged.id], manifest);
     assert.equal(fs.existsSync(sync.files.filePath(staged.id, 'prepared-graphcast-small-1deg.nc')), true);
     catalog.state.snapshots['20261030T0000Z'] = {};
@@ -51,7 +93,7 @@ async function main() {
 
     const nodes = new Map();
     const node = selector => { if (!nodes.has(selector)) nodes.set(selector, { addEventListener() {}, files: [], value: '', textContent: '', hidden: false }); return nodes.get(selector); };
-    const context = { document: { querySelector: node, querySelectorAll: () => [] }, window: {}, Date, console, setTimeout, clearTimeout, XMLHttpRequest: function() {} };
+    const context = { document: { querySelector: node, querySelectorAll: () => [] }, window: {}, Date, console, setTimeout() {}, clearTimeout() {}, XMLHttpRequest: function() {} };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../admin/snapshot-upload.js'), 'utf8'), context);
     const check = context.window.snapshotUpload.checkRequest;
     const request = `dataset = "reanalysis-era5-pressure-levels"\nrequest = {"product_type":["reanalysis"],"variable":["geopotential","specific_humidity","temperature","u_component_of_wind","v_component_of_wind","vertical_velocity"],"year":["2026"],"month":["10"],"day":["29","30"],"time":["00:00","18:00"],"pressure_level":["50","100","150","200","250","300","400","500","600","700","850","925","1000"],"data_format":"netcdf"}`;

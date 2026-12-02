@@ -16,7 +16,7 @@ function matchesFiles(actual, expected) {
 }
 
 function publicDownload(id, job) {
-  return { id, key: job.key, initializationTime: snapshotTime(id), startedAt: job.startedAt, stopping: Boolean(job.stopping) };
+  return { id, key: job.key, initializationTime: snapshotTime(id), startedAt: job.startedAt, stopping: Boolean(job.stopping), ...(job.kind === "upload" ? { kind: "upload" } : {}) };
 }
 
 class DownloadStaging {
@@ -55,7 +55,6 @@ class SnapshotDownloads {
     this.workerStaging = new DownloadStaging(path.join(this.files.workDir, ".snapshot-transfers"));
     this.processes = new Map();
     this.transfers = new Map();
-    this.uploadResults = new Map();
     this.uploading = new Set();
     this.uploadRequests = new Map();
     this.liveUploads = new Set();
@@ -82,6 +81,7 @@ class SnapshotDownloads {
   }
 
   beginUpload(date) {
+    if (this.sync.cluster.software?.maintenance() || this.sync.cluster.software?.localTask) throw snapshotError("Wait for the software update to finish before uploading.");
     if (!isDate(date) || date.slice(5) === "01-01") throw snapshotError("Choose a valid date other than January 1.");
     const id = `${date.replaceAll("-", "")}T0000Z`;
     const state = this.catalog.state;
@@ -100,9 +100,39 @@ class SnapshotDownloads {
     return entry;
   }
 
+  uploadResults() { return this.catalog.state.uploadResults || {}; }
+
+  recordUploadResult(result) {
+    const results = { ...this.uploadResults(), [result.key]: result };
+    for (const [key, entry] of Object.entries(results)) if (entry.stage === "complete" && Date.now() - entry.completedAt > 20_000) delete results[key];
+    this.catalog.save({ ...this.catalog.state, uploadResults: results });
+  }
+
+  listUploads() {
+    const active = Object.entries(this.jobs()).filter(([, job]) => job.kind === "upload").map(([id, job]) => ({ id, ...job }));
+    return [...active, ...Object.values(this.uploadResults()).filter(entry => entry.stage !== "complete" || Date.now() - entry.completedAt < 20_000)];
+  }
+
+  dismissUpload(key) {
+    const results = { ...this.uploadResults() };
+    if (!results[key]) throw snapshotError("Upload not found.", "SNAPSHOT_NOT_FOUND");
+    delete results[key];
+    this.catalog.save({ ...this.catalog.state, uploadResults: results });
+  }
+
+  interruptUpload(key) {
+    const [id, job] = this.uploadJob(key);
+    if (job.stage !== "uploading" || job.stopping) return this.uploadStatus(key);
+    if (this.uploading.has(key) || Date.now() - Date.parse(job.updatedAt || job.startedAt) < 5000) return this.uploadStatus(key);
+    if (job.received?.pressure && job.received?.single) return this.processUpload(key);
+    for (const kind of ["pressure", "single"]) fs.rmSync(path.join(this.masterStaging.files(key).workDir, `${kind}.upload`), { force: true });
+    this.save(id, { ...job, stage: "error", failedAt: "uploading", received: {}, updatedAt: new Date().toISOString(), error: "The file transfer was interrupted. Select both files again to retry." });
+    return this.uploadStatus(key);
+  }
+
   uploadStatus(key) {
     const entry = Object.entries(this.jobs()).find(([, job]) => job.key === key && job.kind === "upload");
-    return entry ? { id: entry[0], ...entry[1] } : this.uploadResults.get(key) || null;
+    return entry ? { id: entry[0], ...entry[1] } : this.uploadResults()[key] || null;
   }
 
   async receiveUpload(key, kind, request) {
@@ -124,7 +154,19 @@ class SnapshotDownloads {
       if (count !== length || this.jobs()[id]?.key !== key) throw new Error("Upload was interrupted.");
       fs.renameSync(temporary, target);
       this.save(id, { ...this.jobs()[id], stage: "uploading", error: null, updatedAt: new Date().toISOString(), received: { ...this.jobs()[id].received, [kind]: true } });
+    } catch (error) {
+      const current = this.jobs()[id];
+      if (current?.key === key && !current.stopping) {
+        for (const fileKind of ["pressure", "single"]) fs.rmSync(path.join(directory, `${fileKind}.upload`), { force: true });
+        this.save(id, { ...current, stage: "error", failedAt: "uploading", received: {}, updatedAt: new Date().toISOString(), error: error.code === "ENOSPC" ? "The server is out of storage. Free space and select both files again to retry." : "The file transfer was interrupted. Select both files again to retry." });
+      }
+      throw error;
     } finally { this.uploading.delete(key); this.uploadRequests.delete(key); fs.rmSync(temporary, { force: true }); release(); }
+    const current = this.jobs()[id];
+    if (current?.key === key && !current.stopping && current.received?.pressure && current.received?.single) {
+      try { this.processUpload(key); }
+      catch (error) { this.save(id, { ...current, stage: "error", failedAt: "checking", error: error.message, updatedAt: new Date().toISOString() }); }
+    }
     return this.uploadStatus(key);
   }
 
@@ -213,7 +255,8 @@ class SnapshotDownloads {
   }
 
   fail(id, job, error) {
-    this.error = `${snapshotTime(id)} · ${error.message}`;
+    if (job.kind === "upload") this.recordUploadResult({ id, key: job.key, stage: "error", error: error.message });
+    else this.error = `${snapshotTime(id)} · ${error.message}`;
     this.discard(id, job);
   }
 
@@ -257,10 +300,13 @@ class SnapshotDownloads {
 
   recover() {
     for (const [id, job] of Object.entries(this.jobs())) {
-      if (job.kind === "upload" && this.liveUploads.has(job.key) && !this.uploading.has(job.key) && ["uploading", "error"].includes(job.stage) && Date.now() - Date.parse(job.updatedAt || job.startedAt) > 60 * 60 * 1000) { this.fail(id, job, snapshotError("The upload expired after inactivity.")); continue; }
+      if (job.kind === "upload" && this.liveUploads.has(job.key) && !this.uploading.has(job.key) && job.stage === "uploading" && Date.now() - Date.parse(job.updatedAt || job.startedAt) > 30 * 1000) { this.interruptUpload(job.key); continue; }
       if (this.processes.has(job.key) || (job.kind === "upload" && this.liveUploads.has(job.key))) continue;
       if (job.stopping) this.discard(id, job);
-      else if (!job.files) this.fail(id, job, snapshotError("The server stopped before the snapshot was downloaded."));
+      else if (job.kind === "upload") {
+        this.recordUploadResult({ id, key: job.key, stage: "error", error: job.stage === "error" && job.error ? job.error : "The server restarted before the upload finished. Select both files again to retry." });
+        this.discard(id, job);
+      } else if (!job.files) this.fail(id, job, snapshotError("The server stopped before the snapshot was downloaded."));
     }
     const active = new Set(Object.values(this.jobs()).map((job) => job.key));
     for (const key of this.masterStaging.keys()) {
@@ -298,7 +344,7 @@ class SnapshotDownloads {
           if (this.jobs()[id] === job) this.fail(id, job, error);
           continue;
         }
-        if (job.kind === "upload") this.uploadResults.set(job.key, { id, key: job.key, stage: "complete" });
+        if (job.kind === "upload") this.recordUploadResult({ id, key: job.key, stage: "complete", completedAt: Date.now() });
         this.liveUploads.delete(job.key);
         this.save(id, null, job.files);
         this.sync.inventories.get(profile.id)[id] = job.files;

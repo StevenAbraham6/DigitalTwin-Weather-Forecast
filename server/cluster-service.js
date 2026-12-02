@@ -1025,7 +1025,7 @@ class ClusterService {
       sendJson(response, 200, await this.status());
       return true;
     }
-    const uploadPath = /^\/api\/admin\/snapshot-uploads(?:\/([^/]+))?(?:\/(pressure|single|process))?$/.exec(pathname);
+    const uploadPath = /^\/api\/admin\/snapshot-uploads(?:\/([^/]+))?(?:\/(pressure|single|process|interrupt))?$/.exec(pathname);
     if (uploadPath) {
       try {
         if (!this.isMaster() || !this.snapshots) throw new Error("Manage snapshot uploads from Main’s admin page.");
@@ -1037,13 +1037,20 @@ class ClusterService {
         } else if (request.method === "POST" && !key) {
           sameOrigin(request); const { date } = await collectJson(request);
           sendJson(response, 201, { upload: downloads.beginUpload(date) });
+        } else if (request.method === "GET" && !key) {
+          sendJson(response, 200, { uploads: downloads.listUploads() });
+        } else if (request.method === "POST" && key && action === "interrupt") {
+          sameOrigin(request); sendJson(response, 200, { upload: downloads.interruptUpload(key) });
         } else if (request.method === "POST" && key && action === "process") {
           sameOrigin(request); sendJson(response, 202, { upload: downloads.processUpload(key) });
         } else if (request.method === "GET" && key && !action) {
           const upload = downloads.uploadStatus(key); if (!upload) throw new Error("Upload not found.");
           sendJson(response, 200, { upload });
         } else if (request.method === "DELETE" && key && !action) {
-          sameOrigin(request); await downloads.stop(key); sendJson(response, 200, { stopped: true });
+          sameOrigin(request);
+          const result = downloads.uploadResults()[key];
+          if (result?.stage === "complete") sendJson(response, 200, { finished: true, upload: result });
+          else { if (result) downloads.dismissUpload(key); else await downloads.stop(key); sendJson(response, 200, { stopped: true }); }
         } else throw new Error("Unsupported upload action.");
       } catch (error) { if (!response.headersSent && !response.destroyed) sendJson(response, error.code === "SNAPSHOT_IN_USE" ? 409 : 400, { error: error.message }); }
       return true;

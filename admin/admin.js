@@ -791,7 +791,7 @@ async function loadData({ background = false } = {}) {
     const signature = JSON.stringify([node.id, snapshots, downloads]);
     if (signature !== dataRowsSignature) {
       dataRowsSignature = signature;
-      const rows = [...snapshots, ...downloads].sort((left, right) => right.id.localeCompare(left.id));
+      const rows = [...snapshots, ...downloads.filter(item => item.kind !== "upload")].sort((left, right) => right.id.localeCompare(left.id));
       const focused = elements.dataRows.contains(document.activeElement) && document.activeElement.dataset.snapshotAction;
       elements.emptySnapshots.hidden = rows.length > 0;
       elements.dataRows.replaceChildren(...rows.map((snapshot) => snapshotRow(node, snapshot)));
@@ -1928,7 +1928,7 @@ elements.historyNext.addEventListener("click", () => {
   if (latestState && (historyPage + 1) * historyPageSize < latestState.runs.length) { historyPage++; renderHistory(latestState.runs); }
 });
 
-function openDatePicker(mode) {
+function openDatePicker(mode, uploadDate = null) {
   setMessage(elements.runMessage, "");
   elements.executionDialog.dataset.mode = mode;
   elements.executionDialogTitle.textContent = mode === "download" ? "Download Snapshot" : mode === "upload" ? "Upload Snapshot" : "New Execution";
@@ -1936,21 +1936,22 @@ function openDatePicker(mode) {
   if (mode === "upload") window.snapshotUpload.reset();
   downloadCalendarError = "";
   const now = new Date(latestState?.serverTime || Date.now());
-  selectedDate = null;
-  calendarMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  selectedDate = mode === "upload" ? uploadDate : null;
+  const calendarStart = selectedDate ? new Date(`${selectedDate}T00:00:00Z`) : now;
+  calendarMonth = new Date(Date.UTC(calendarStart.getUTCFullYear(), calendarStart.getUTCMonth(), 1));
   elements.executionDialog.showModal();
   refreshCalendar(true);
 }
 elements.newExecution.addEventListener("click", () => openDatePicker("execution"));
 elements.startDownload.addEventListener("click", () => openDatePicker("download"));
 elements.startUpload.addEventListener("click", () => openDatePicker("upload"));
+window.snapshotUpload.setRetryHandler(date => openDatePicker("upload", date));
 elements.confirmDownload.addEventListener("click", () => startSnapshotDownload(selectedDate));
 elements.datePrevious.addEventListener("click", () => changeCalendarMonth(-1));
 elements.dateNext.addEventListener("click", () => changeCalendarMonth(1));
 elements.forecastSteps.addEventListener("change", renderDatePreview);
 elements.closeExecutionDialog.addEventListener("click", () => elements.executionDialog.close());
 elements.executionDialog.addEventListener("close", () => {
-  window.snapshotUpload.onClose();
   scheduleUseLatest = false;
   renderSchedulePolicy();
 });

@@ -74,6 +74,7 @@ class ClusterUpdates {
   }
 
   runningJob() {
+    if (Object.values(this.cluster.snapshots?.catalog.state.downloads || {}).some(job => job.kind === "upload" && (job.stage !== "error" || job.stopping))) return `${this.cluster.profile.name} (snapshot upload)`;
     if (this.launchingJob || this.cluster.adminService.activeProcess || this.jobReport()?.done === false) return this.cluster.profile.name;
     for (const [id, entry] of this.cluster.registry) {
       if (Object.hasOwn(this.state.leases, id) && this.state.leases[id].active) return entry.profile.name;

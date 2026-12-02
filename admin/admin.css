@@ -479,12 +479,27 @@ dialog::backdrop { background: rgba(7, 9, 18, .7); backdrop-filter: blur(4px); }
 .snapshot-upload details label { display: grid; gap: 6px; margin: 12px 0; }
 .snapshot-upload textarea { width: 100%; padding: 8px; border: 1px solid var(--control-border); border-radius: var(--control-radius); background: var(--surface-inset); color: var(--text); font: inherit; }
 .snapshot-upload a { color: var(--accent); }
-.upload-timeline { padding: 0; margin: 0 0 18px; list-style: none; counter-reset: upload-stage; }
-.upload-timeline li { position: relative; min-height: 42px; padding: 0 0 18px 38px; color: var(--muted); counter-increment: upload-stage; }
-.upload-timeline li::before { content: counter(upload-stage); position: absolute; left: 0; top: 0; width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--control-border); border-radius: 50%; }
-.upload-timeline li:not(:last-child)::after { content: ""; position: absolute; left: 12px; top: 25px; bottom: 0; border-left: 1px solid var(--control-border); }
-.upload-timeline li.done::before { content: "✓"; color: var(--success); border-color: var(--success); }
-.upload-timeline li.done::after { border-color: var(--success); }
-.upload-timeline li.active { color: var(--text); }
-.upload-timeline li.active::before { border-color: var(--accent); color: var(--accent); }
-.upload-timeline p { margin: 4px 0 0; font-size: .85rem; }
+
+#data-view.dashboard-panels { gap: 0; }
+#data-view > .snapshot-panel + .snapshot-panel { margin-top: 14px; }
+.snapshot-upload-cards { display: grid; gap: 0; }
+.upload-card-shell { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .3s ease, opacity .3s ease; }
+.upload-card-shell.expanded { grid-template-rows: 1fr; opacity: 1; }
+.upload-card-inner { min-height: 0; overflow: hidden; }
+.upload-card { margin-bottom: 14px; display: grid; gap: 10px; }
+.upload-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.upload-card-heading h2 { margin: 0; }
+.upload-card-heading span, .upload-card-message { color: var(--muted); font-size: .875rem; }
+.upload-card-message { margin: 0; max-width: none; }
+.upload-card-message.error { color: var(--danger); }
+.upload-card-progress { display: block; width: 100%; height: 5px; border: 0; border-radius: 4px; appearance: none; overflow: hidden; background: var(--line); }
+.upload-card-progress::-webkit-progress-bar { background: var(--line); }
+.upload-card-progress::-webkit-progress-value { background: var(--primary); }
+.upload-card-progress::-moz-progress-bar { background: var(--primary); }
+.upload-card-progress[data-complete]::-webkit-progress-value { background: var(--success); }
+.upload-card-progress[data-complete]::-moz-progress-bar { background: var(--success); }
+.upload-card-indeterminate { position: relative; height: 5px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.upload-card-indeterminate::after { content: ""; position: absolute; width: 35%; height: 100%; background: var(--primary); animation: upload-progress-motion 1.4s ease-in-out infinite; }
+@keyframes upload-progress-motion { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.upload-card-actions { display: flex; gap: 8px; }
+@media (prefers-reduced-motion: reduce) { .upload-card-shell { transition: none; } .upload-card-indeterminate::after { animation: none; width: 100%; opacity: .65; } }
