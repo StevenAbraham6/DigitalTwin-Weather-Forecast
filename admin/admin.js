@@ -2,6 +2,8 @@ const elements = {
   setup: document.querySelector("#node-setup"),
   dashboard: document.querySelector("#admin-dashboard"),
   slaveLanding: document.querySelector("#slave-landing"),
+  slaveLandingVersion: document.querySelector("#slave-landing-version"),
+  slaveVersion: document.querySelector("#slave-version"),
   masterAdminLink: document.querySelector("#master-admin-link"),
   proceedSlaveAdmin: document.querySelector("#proceed-slave-admin"),
   displayLink: document.querySelector("#display-link"),
@@ -62,6 +64,8 @@ const elements = {
   historyView: document.querySelector("#history-view"),
   dataTab: document.querySelector("#data-tab"),
   dataView: document.querySelector("#data-view"),
+  settingsTab: document.querySelector("#settings-tab"),
+  settingsView: document.querySelector("#settings-view"),
   dataNode: document.querySelector("#data-node"),
   dataMessage: document.querySelector("#data-message"),
   snapshotDownloadControls: document.querySelector("#snapshot-download-controls"),
@@ -350,6 +354,9 @@ async function api(path, options = {}) {
   return body;
 }
 
+const softwarePanel = new window.SoftwarePanel(api);
+let requestedSettings = new URLSearchParams(location.search).get("view") === "settings";
+
 async function refresh() {
   const sequence = ++refreshSequence;
   try {
@@ -363,6 +370,13 @@ async function refresh() {
       return;
     }
     elements.setup.hidden = true;
+    elements.settingsTab.hidden = state.node.role !== "master";
+    if (requestedSettings && state.node.role === "master") {
+      requestedSettings = false;
+      selectDashboardTab(elements.settingsTab);
+    } else if (state.node.role === "slave" && !elements.settingsView.hidden) selectDashboardTab(elements.liveTab);
+    window.renderSoftwareMismatch(elements.slaveLandingVersion, state.softwareMismatch);
+    window.renderSoftwareMismatch(elements.slaveVersion, state.softwareMismatch);
     if (state.node.role === "slave" && !slaveAdminAllowed) {
       elements.masterAdminLink.href = new URL("/admin/", state.savedProfile.masterUrl).href;
       elements.slaveLanding.hidden = false;
@@ -385,7 +399,7 @@ async function refresh() {
     }
     renderRunClocks();
     elements.loadError.textContent = `Could not load the admin panel. ${error.message}`;
-    elements.loadError.hidden = false;
+    elements.loadError.hidden = !elements.settingsView.hidden && Boolean(softwarePanel.state?.maintenance);
     scheduleNextPoll(15000);
   }
 }
@@ -396,6 +410,7 @@ function scheduleNextPoll(delay) {
 }
 
 function renderSetup(profile = {}, reset = false) {
+  softwarePanel.setVisible(false);
   runClocks.clear();
   renderRunClocks();
   elements.setup.hidden = false;
@@ -1837,9 +1852,13 @@ function updateRunAvailability() {
   const action = selectedDateAction();
   const dateReady = action && !["pending", "outside"].includes(action.kind);
   const snapshotReady = action?.snapshot?.ready ?? node?.snapshotReady;
-  elements.runNow.disabled = submittingExecution || !node?.connected || node.active || !node.pipelineReady || snapshotReady === false || !node.snapshotDates || !dateReady;
+  const softwareBlocked = latestState.softwareMismatch || latestState.softwareMaintenance;
+  elements.newExecution.disabled = Boolean(softwareBlocked);
+  elements.newExecution.title = latestState.softwareMismatch ? "This node is running a different software version."
+    : latestState.softwareMaintenance ? "Wait for the software update to finish." : "";
+  elements.runNow.disabled = Boolean(softwareBlocked || submittingExecution || !node?.connected || node.active || !node.pipelineReady || snapshotReady === false || !node.snapshotDates || !dateReady);
   elements.queueRun.disabled = elements.runNow.disabled;
-  elements.runNow.title = node?.active ? "This node already has an execution."
+  elements.runNow.title = softwareBlocked ? elements.newExecution.title : node?.active ? "This node already has an execution."
     : snapshotReady === false ? "This node is still syncing prepared snapshots."
     : !dateReady ? "Choose an available date." : "Start an execution for the selected date.";
   elements.queueRun.title = elements.runNow.disabled
@@ -1851,6 +1870,7 @@ const dashboardTabs = [
   [elements.liveTab, elements.liveView],
   [elements.historyTab, elements.historyView],
   [elements.dataTab, elements.dataView],
+  [elements.settingsTab, elements.settingsView],
 ];
 
 function selectDashboardTab(tab, focus = false) {
@@ -1861,20 +1881,28 @@ function selectDashboardTab(tab, focus = false) {
     view.hidden = !selected;
   }
   const showData = tab === elements.dataTab;
+  const showSettings = tab === elements.settingsTab;
   elements.snapshotDownloadControls.hidden = !showData;
+  softwarePanel.setVisible(showSettings);
+  const url = new URL(location.href);
+  if (showSettings) url.searchParams.set("view", "settings");
+  else if (url.searchParams.get("view") === "settings") url.searchParams.delete("view");
+  if (url.href !== location.href) history.replaceState(history.state, "", url);
   if (showData) loadData();
   updateDownloadTimers();
   if (focus) tab.focus();
 }
-for (const [index, [tab]] of dashboardTabs.entries()) {
+for (const [tab] of dashboardTabs) {
   tab.addEventListener("click", () => selectDashboardTab(tab));
   tab.addEventListener("keydown", (event) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const last = dashboardTabs.length - 1;
+    const visible = dashboardTabs.filter(([button]) => !button.hidden);
+    const index = visible.findIndex(([button]) => button === tab);
+    const last = visible.length - 1;
     const next = event.key === "Home" ? 0 : event.key === "End" ? last
       : (index + (event.key === "ArrowRight" ? 1 : last)) % dashboardTabs.length;
-    selectDashboardTab(dashboardTabs[next][0], true);
+    selectDashboardTab(visible[next][0], true);
   });
 }
 elements.dataNode.addEventListener("change", loadData);

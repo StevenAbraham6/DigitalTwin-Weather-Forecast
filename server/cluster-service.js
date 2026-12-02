@@ -6,6 +6,7 @@ const { TelemetryService } = require("./telemetry-service.js");
 const { models: NODE_MODELS, slots: CHASSIS_SLOTS, occupiedSlots } = require("../admin/chassis-layout.js");
 const { getCdsCoverage } = require("./snapshot-service.js");
 const { ClusterSnapshots, ROUTE: SNAPSHOT_SYNC_ROUTE } = require("./cluster-snapshots.js");
+const { ClusterUpdates } = require("./cluster-updates.js");
 
 const NODE_CONFIGS = ["cpu_12c", "cpu_20c", "cpu_32c", "gpu_amd", "gpu_l4", "gpu_rtx_pro_4500"];
 const CONFIG_LABELS = {
@@ -138,13 +139,14 @@ async function requestJson(url, options = {}) {
   if (!response.ok) {
     const error = new Error(body.error || `Request failed (${response.status})`);
     error.code = body.code;
+    error.body = body;
     throw error;
   }
   return body;
 }
 
 class ClusterService {
-  constructor({ projectRoot, publishRoot, adminService, publicUrl, localUrl = publicUrl, dataRoot = null, telemetryService = null }) {
+  constructor({ projectRoot, publishRoot, adminService, publicUrl, localUrl = publicUrl, dataRoot = null, telemetryService = null, enableSoftwareUpdates = false }) {
     this.projectRoot = projectRoot;
     this.publishRoot = publishRoot;
     this.adminService = adminService;
@@ -171,11 +173,14 @@ class ClusterService {
     this.snapshots = adminService.workDir ? new ClusterSnapshots(this, requestJson) : null;
     this.snapshotTimer = null;
     this.masterSeenAt = 0;
+    this.registration = null;
+    this.software = enableSoftwareUpdates ? new ClusterUpdates(this) : null;
     adminService.setCallbacks({
       onRunUpdated: (run, finished) => this.handleRunUpdated(run, finished),
       onScheduleRun: (trigger, options) => this.startRun(trigger, options),
       onValidateSchedule: (schedule, body) => this.validateScheduledRun(schedule, body),
-      canSchedule: () => this.isConfigured() && this.snapshotReady(this.adminService.state?.schedule?.nodeId || this.profile.id),
+      canSchedule: () => this.isConfigured() && !this.software?.maintenance() && !this.software?.mismatch
+        && this.snapshotReady(this.adminService.state?.schedule?.nodeId || this.profile.id),
       snapshotEnvironment: () => this.snapshotEnvironment(),
       snapshotSelection: () => this.snapshots?.rows(this.profile.id, false),
       runMetadata: () => this.profile ? this.nodeMetadata(this.profile) : {},
@@ -183,6 +188,7 @@ class ClusterService {
   }
 
   close() {
+    this.software?.close();
     if (this.registrationTimer) clearInterval(this.registrationTimer);
     if (this.snapshotTimer) clearInterval(this.snapshotTimer);
     for (const timer of this.reportTimers.values()) clearTimeout(timer);
@@ -194,7 +200,15 @@ class ClusterService {
   isSlave() { return this.profile?.role === "slave"; }
   isConfigured() { return Boolean(this.profile); }
 
-  nodeConnected(entry) { return Boolean(entry.lastSeen && Date.now() - Date.parse(entry.lastSeen) < ONLINE_WINDOW_MS); }
+  versionMatches(commit) { return !this.software || Boolean(this.software.release.commit && this.software.release.commit === commit); }
+
+  nodeConnected(entry) {
+    return Boolean(this.versionMatches(entry.software?.commit) && entry.lastSeen && Date.now() - Date.parse(entry.lastSeen) < ONLINE_WINDOW_MS);
+  }
+
+  executionBlocked(node) {
+    return node?.versionMismatch ? `${node.name} is running a different software version.` : null;
+  }
 
   snapshotReady(nodeId, requestedDate) {
     if (!this.snapshots) return true;
@@ -233,6 +247,7 @@ class ClusterService {
     this.telemetry.setGpuConfigs(profile.config);
     this.masterToken = null;
     this.masterSeenAt = 0;
+    if (this.software) this.software.mismatch = null;
     this.chassisRegistrationError = null;
     if (this.registrationTimer) clearInterval(this.registrationTimer);
     if (this.snapshotTimer) clearInterval(this.snapshotTimer);
@@ -289,6 +304,7 @@ class ClusterService {
       reusableBaseData: status.pipeline.reusableBaseData,
       snapshotDates: Boolean(status.pipeline.snapshotDates),
       snapshotReady: this.snapshotReady(profile.id),
+      versionMismatch: this.software?.mismatch || null,
       snapshotSync: this.snapshots?.summary(profile.id),
       forecastAvailable: fs.existsSync(path.join(this.publishRoot, "catalog.json")),
       telemetry: this.telemetry.latest,
@@ -312,6 +328,9 @@ class ClusterService {
         reusableBaseData: entry.pipeline?.reusableBaseData || null,
         snapshotDates: Boolean(entry.pipeline?.snapshotDates),
         snapshotReady: connected && this.snapshotReady(entry.profile.id),
+        versionMismatch: this.software?.reachable(entry.profile.id) && !this.versionMatches(entry.software?.commit) ? {
+          actual: entry.software?.commit || null, expected: this.software.release.commit,
+        } : null,
         snapshotSync: this.snapshots?.summary(entry.profile.id),
         forecastAvailable: fs.existsSync(path.join(this.forecastRoot, entry.profile.id, "catalog.json")),
         telemetry: entry.telemetry || null,
@@ -342,6 +361,8 @@ class ClusterService {
       currentRun,
       activeRuns,
       chassisRegistrationError: this.chassisRegistrationError,
+      softwareMismatch: this.software?.mismatch || null,
+      softwareMaintenance: Boolean(this.software?.maintenance()),
       pipeline: { ...status.pipeline, active: nodes.some((node) => node.active) },
     };
   }
@@ -496,10 +517,12 @@ class ClusterService {
 
   async createRun(trigger, options = {}, queueOnly = false) {
     if (!this.profile) throw new Error("Configure this server as a master or slave node first.");
+    this.software?.assertJobAllowed();
     const status = await this.adminService.status();
     const nodeId = options.nodeId || this.profile.id;
     const node = this.findNode(nodeId, status);
     if (!node) throw new Error("Selected node was not found.");
+    if (this.executionBlocked(node)) throw new Error(this.executionBlocked(node));
     if (!node.connected) throw new Error(`${node.name} is offline.`);
     this.requireSnapshotReady(nodeId, options.requestedDate);
     if (options.requestedDate != null && !node.snapshotDates) throw new Error(`${node.name} needs the date picker update.`);
@@ -510,9 +533,9 @@ class ClusterService {
     }
     const compute = this.validateCompute(node, options.computeConfig);
     const runOptions = { ...options, ...compute, nodeId };
-    if (nodeId === this.profile.id) return queueOnly
-      ? this.adminService.queueRun(trigger, runOptions)
-      : this.adminService.startRun(trigger, runOptions);
+    this.software?.assertJobAllowed();
+    if (nodeId === this.profile.id) return queueOnly ? this.adminService.queueRun(trigger, runOptions)
+      : this.startLocalJob(() => this.adminService.startRun(trigger, runOptions));
     if (!this.isMaster()) throw new Error("Only a master node can trigger another node.");
     const entry = this.registry.get(nodeId);
     const result = await requestJson(`${entry.baseUrl}/api/cluster/trigger`, {
@@ -575,6 +598,7 @@ class ClusterService {
 
   async startQueuedRun(runId) {
     if (!this.profile) throw new Error("Configure this server as a master or slave node first.");
+    this.software?.assertJobAllowed();
     const status = await this.adminService.status();
     const run = status.runs.find((candidate) => candidate.id === runId);
     if (!run) {
@@ -584,11 +608,13 @@ class ClusterService {
     }
     if (run.status !== "queued") throw new Error("This pipeline execution is not queued.");
     const nodeId = run.nodeId || this.profile.id;
+    const node = this.findNode(nodeId, status);
+    if (this.executionBlocked(node)) throw new Error(this.executionBlocked(node));
     this.requireSnapshotReady(nodeId, run.requestedDate);
-    if (nodeId === this.profile.id) return this.adminService.startQueuedRun(runId);
+    this.software?.assertJobAllowed();
+    if (nodeId === this.profile.id) return this.startLocalJob(() => this.adminService.startQueuedRun(runId));
     if (!this.isMaster()) throw new Error("Only a master node can start another node's queued execution.");
     const entry = this.registry.get(nodeId);
-    const node = this.findNode(nodeId, status);
     if (!entry || !node?.connected) throw new Error("The queued execution node is offline.");
     const result = await requestJson(`${entry.baseUrl}/api/cluster/runs/${encodeURIComponent(runId)}/start`, {
       method: "POST",
@@ -637,7 +663,17 @@ class ClusterService {
 
   registryEntryForRequest(request, nodeId) {
     const entry = this.registry.get(nodeId);
-    return entry && this.authorized(request, entry.token) ? entry : null;
+    return entry && this.versionMatches(entry.software?.commit) && this.authorized(request, entry.token) ? entry : null;
+  }
+
+  startLocalJob(start) { return this.software ? this.software.startJob(start) : start(); }
+
+  reserveSoftwareJob(lease, released) {
+    return requestJson(`${this.profile.masterUrl}/api/cluster/job-lease`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.masterToken}` },
+      body: JSON.stringify({ nodeId: this.profile.id, lease, released }),
+    });
   }
 
   saveRegistry() {
@@ -646,7 +682,13 @@ class ClusterService {
     writeJson(this.registryPath, serializable);
   }
 
-  async registerWithMaster() {
+  registerWithMaster() {
+    if (this.registration) return this.registration;
+    this.registration = this.sendRegistration().finally(() => { this.registration = null; });
+    return this.registration;
+  }
+
+  async sendRegistration() {
     if (!this.isSlave()) return;
     const profile = this.profile;
     try {
@@ -661,6 +703,9 @@ class ClusterService {
         headers: { "Content-Type": "application/json", ...(this.masterToken ? { Authorization: `Bearer ${this.masterToken}` } : {}) },
         body: JSON.stringify({
           profile,
+          software: this.software?.version(),
+          softwareJob: this.software?.jobReport(),
+          softwareUpdate: this.software?.workerReport(),
           baseUrl: this.publicUrl(),
           pipeline: {
             ready: status.pipeline.ready,
@@ -683,6 +728,8 @@ class ClusterService {
       this.masterToken = result.token;
       this.masterSeenAt = Date.now();
       this.chassisRegistrationError = null;
+      if (this.software) this.software.mismatch = null;
+      this.software?.receive(result.softwareDirective);
       this.adminService.syncHistoryPins(result.master?.id, result.historyPins);
       for (const id of result.historyDeletions || []) {
         if (profile !== this.profile) return;
@@ -709,11 +756,23 @@ class ClusterService {
     } catch (error) {
       if (profile !== this.profile) return;
       if (error.code === "SLOT_OCCUPIED") this.chassisRegistrationError = error.message;
+      if (error.code === "VERSION_MISMATCH" && this.software) {
+        this.masterSeenAt = 0;
+        if (this.snapshots) this.snapshots.workerCatalogReceived = false;
+        this.software.mismatch = {
+          actual: this.software.release.commit, expected: error.body?.expected || null,
+          updating: error.body?.softwareUpdating === true, message: error.message,
+        };
+        try { this.software.receive(error.body?.softwareDirective); }
+        catch (directiveError) { console.warn(`Cluster update: ${directiveError.message}`); }
+        return;
+      }
       console.warn(`Master registration failed: ${error.message}`);
     }
   }
 
   async handleRunUpdated(run, finished) {
+    if (finished) this.software?.finishJob(run);
     if (this.isMaster() && (run.baseDataPath || finished)) this.snapshots?.refresh();
     if (run.status === "running") this.telemetry.setActiveRun(run);
     else this.telemetry.updateRun(run);
@@ -926,8 +985,40 @@ class ClusterService {
       return true;
     }
     if (pathname === "/api/node/config" && request.method === "PUT") {
-      try { sameOrigin(request); sendJson(response, 200, { profile: this.configure(await collectJson(request)) }); }
+      try {
+        sameOrigin(request);
+        const profile = await collectJson(request);
+        if (this.isConfigured() && this.software?.maintenance()) throw new Error("Wait for the software update to finish before changing the node profile.");
+        sendJson(response, 200, { profile: this.configure(profile) });
+      }
       catch (error) { sendJson(response, 400, { error: error.message }); }
+      return true;
+    }
+    if (this.software && (pathname === "/api/admin/software" || /^\/api\/admin\/software\/(check|start|retry)$/.test(pathname))) {
+      try {
+        if (!this.isMaster()) throw new Error("Manage software updates from the master admin page.");
+        if (request.method === "GET" && pathname === "/api/admin/software") sendJson(response, 200, this.software.status());
+        else if (request.method === "POST" && pathname !== "/api/admin/software") {
+          sameOrigin(request);
+          const { branch, checkedAt, nodeId } = await collectJson(request);
+          if (pathname.endsWith("/check")) sendJson(response, 200, await this.software.check(branch));
+          else if (pathname.endsWith("/start")) sendJson(response, 202, this.software.begin(branch, checkedAt));
+          else sendJson(response, 202, this.software.retryNode(nodeId));
+        } else sendJson(response, 405, { error: "Method not allowed." });
+      } catch (error) { sendJson(response, 409, { error: error.message }); }
+      return true;
+    }
+    if (this.software && pathname === "/api/cluster/job-lease" && request.method === "POST") {
+      try {
+        const { nodeId, lease, released } = await collectJson(request);
+        const entry = this.registryEntryForRequest(request, nodeId);
+        if (!this.isMaster() || !entry || !this.nodeConnected(entry)) {
+          sendJson(response, 403, { error: "This node must register with the master before starting a job." });
+          return true;
+        }
+        this.software.reserveJob(nodeId, lease, released);
+        sendJson(response, 200, { reserved: true });
+      } catch (error) { sendJson(response, 409, { error: error.message }); }
       return true;
     }
     if (pathname === "/api/admin/status" && request.method === "GET") {
@@ -1079,6 +1170,21 @@ class ClusterService {
           sendJson(response, 401, { error: "Unauthorized worker registration." });
           return true;
         }
+        const trusted = entry && this.authorized(request, entry.token);
+        if (!this.versionMatches(body.software?.commit)) {
+          const softwareDirective = trusted ? this.software?.recordWorker(entry, body) : null;
+          if (trusted) {
+            entry.lastSeen = null;
+            this.snapshots?.inventories.delete(profile.id);
+            this.saveRegistry();
+          }
+          sendJson(response, 409, {
+            code: "VERSION_MISMATCH", expected: this.software.release.commit, softwareDirective,
+            softwareUpdating: Boolean(trusted && this.software.expectedDuringRollout(profile.id, body.software?.commit)),
+            error: "This node is running a different software version from the master. Registration and execution are blocked.",
+          });
+          return true;
+        }
         if (!entry || !this.nodeConnected(entry)) this.snapshots?.inventories.delete(profile.id);
         // Heartbeats from older nodes omit the slot. Keep their saved placement, if present.
         if (profile.slot === null && entry?.profile.slot != null && profile.serverModel === entry.profile.serverModel) {
@@ -1091,10 +1197,12 @@ class ClusterService {
         const token = (enrolling && offeredToken) || entry?.token || crypto.randomBytes(32).toString("base64url");
         entry = { ...entry, profile, baseUrl: normalizeMasterUrl(body.baseUrl), pipeline: body.pipeline || {}, telemetry: body.telemetry || null, lastSeen: new Date().toISOString(), token };
         this.registry.set(profile.id, entry);
+        const softwareDirective = this.software?.recordWorker(entry, body);
         this.saveRegistry();
         this.recordRunTiming(profile.id, body.timing);
         sendJson(response, 200, {
           token: entry.token, master: publicNode(this.profile),
+          softwareDirective,
           historyDeletions: this.adminService.pendingHistoryDeletions(profile.id),
           historyPins: this.adminService.historyPinSnapshot(profile.id),
           historySync: this.adminService.missingFinishedHistory(Array.isArray(body.finishedHistory) ? body.finishedHistory : []),
@@ -1190,7 +1298,7 @@ class ClusterService {
         const id = decodeURIComponent(remoteStart[1]);
         const queued = this.adminService.state?.runs.find((run) => run.id === id);
         this.requireSnapshotReady(this.profile.id, queued?.requestedDate);
-        const run = this.adminService.startQueuedRun(id);
+        const run = await this.startLocalJob(() => this.adminService.startQueuedRun(id));
         sendJson(response, 202, { run, timing: this.localRunTiming(run) });
       } catch (error) {
         sendJson(response, /Unauthorized/.test(error.message) ? 401 : error.code === "RUN_NOT_FOUND" ? 404 : 409, { error: error.message });
@@ -1213,7 +1321,7 @@ class ClusterService {
       const runId = decodeURIComponent(telemetryUpload[1]);
       try {
         if (!this.isMaster()) throw new Error("Not a master node.");
-        const nodeId = [...this.registry.entries()].find(([, entry]) => this.authorized(request, entry.token))?.[0];
+        const nodeId = [...this.registry.keys()].find((id) => this.registryEntryForRequest(request, id));
         if (!nodeId) throw new Error("Unauthorized telemetry upload.");
         const content = await collectBody(request, 4 * 1024 * 1024);
         await this.runTelemetryTask(runId, async () => {
@@ -1237,7 +1345,7 @@ class ClusterService {
     if (upload && request.method === "PUT") {
       try {
         if (!this.isMaster()) throw new Error("Not a master node.");
-        const nodeId = [...this.registry.entries()].find(([, entry]) => this.authorized(request, entry.token))?.[0];
+        const nodeId = [...this.registry.keys()].find((id) => this.registryEntryForRequest(request, id));
         if (!nodeId) throw new Error("Unauthorized artifact upload.");
         const relative = safeRelativeFile(new URL(request.url, "http://local").searchParams.get("path"));
         if (!relative) throw new Error("Invalid artifact path.");
@@ -1251,7 +1359,7 @@ class ClusterService {
     const complete = /^\/api\/cluster\/results\/([^/]+)\/complete$/.exec(pathname);
     if (complete && request.method === "POST") {
       try {
-        const nodeId = [...this.registry.entries()].find(([, entry]) => this.authorized(request, entry.token))?.[0];
+        const nodeId = [...this.registry.keys()].find((id) => this.registryEntryForRequest(request, id));
         if (!this.isMaster() || !nodeId) throw new Error("Unauthorized artifact upload.");
         const body = await collectJson(request);
         this.completeUploadedForecast(nodeId, complete[1], body.publishedRunId, body.completedAt);

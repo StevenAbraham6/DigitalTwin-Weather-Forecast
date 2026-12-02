@@ -20,6 +20,7 @@
 .chassis-label { font-size: .95rem; font-weight: 400; }
 .chassis-panel [data-state="idle"] { --node-accent: var(--idle); }
 .chassis-panel [data-state="offline"] { --node-accent: var(--offline); }
+.chassis-panel [data-state="mismatch"] { --node-accent: var(--warning); }
 .chassis-panel [data-state="queued"] { --node-accent: var(--queued); }
 .chassis-panel [data-state="syncing"] { --node-accent: var(--queued); }
 .chassis-panel [data-state="running"] { --node-accent: var(--running); }

@@ -31,7 +31,7 @@ npm start
 2. Choose **Master** for the computer hosting the globe. Enter a unique node name, select a server model, chassis slot, and at least one compute configuration, then select **Start this node**.
 3. Open [http://localhost:8080/](http://localhost:8080/) for the globe. Keep the terminal running while using the application. Press `Ctrl+C` to stop the server.
 
-The node role must be confirmed after every server start; the previous profile is retained to prefill the form. On supported Intel Linux nodes, startup may request administrator access once to enable CPU energy monitoring.
+Manual starts open the node setup form with the previous profile prefilled. Restarts initiated by the cluster updater restore the saved profile automatically. On supported Intel Linux nodes, startup may request administrator access once to enable CPU energy monitoring.
 
 If port 8080 is occupied, choose another port and use it in the URLs:
 
@@ -98,6 +98,25 @@ Install the project and required pipeline environment on each worker. Start it, 
 
 The master can dispatch jobs to registered workers and displays node-tagged history. Successful workers transfer the manifest and globe-ready snapshots to the master; native NetCDF artifacts remain on the worker. A worker can also run or schedule jobs from its own admin page. For more details, see [OPEN_ME.md](OPEN_ME.md).
 
+## Install cluster updates
+
+After all forecast jobs have finished, stop the old app process on every node. Run these commands from the existing repository checkout on the master and each slave, using the same account that normally starts the server:
+
+```bash
+git fetch origin
+git switch staging
+git pull --ff-only origin staging
+npm ci
+npm run updater:install
+npm run start:managed
+```
+
+Start the master first and confirm its saved profile in `/admin/`. Start each slave and confirm its saved profile. Keep each managed process running as you would the original server. Preserve any existing `PORT`, `HOST`, or `CLUSTER_DATA_ROOT` settings when starting it. Each node needs Git read access to `origin` under its runtime account. The selected branch must contain a compatible updater.
+
+Use **Settings → Software updates** on the master. **Check for updates** refreshes the branch list. **Update cluster** uses the checked commit, prepares the reachable nodes, restarts the slaves, then restarts the master. The Settings page reconnects and reports progress. An offline slave catches up when it reconnects and the cluster is idle. A version mismatch blocks registration and job execution. A known active job blocks updates until it finishes or is confirmed stopped.
+
+The updater leaves the checkout at the exact deployed commit. To switch branches manually, stop managed mode before using Git, then start it again and confirm the node profile. `npm start` still opens the configuration form and runs without the updater. Node profiles, history, forecast output, and installed Python environments live outside the tracked code and are reused. Changes that require a new Python environment still use the corresponding pipeline setup command.
+
 ## Project layout
 
 | Path | Purpose |
@@ -115,7 +134,7 @@ Pipeline outputs and admin state are stored under `pipeline/output/` and `pipeli
 ## Checks and troubleshooting
 
 ```bash
-npm test                 # JavaScript syntax and service tests
+npm test                 # JavaScript syntax, service, and local rollout tests
 npm run pipeline:test    # Python tests, after npm run pipeline:setup
 ```
 

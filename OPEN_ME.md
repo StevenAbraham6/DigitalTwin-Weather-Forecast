@@ -21,8 +21,9 @@ for administrator access once to enable CPU energy monitoring. The permission
 is retained across restarts, reboots, and later code updates.
 
 Open `http://localhost:8080/admin/` and confirm whether this process is the
-master or a slave. This confirmation is required after every server start;
-the last node profile is retained to prefill the form.
+master or a slave. A manual start prefills the form from the last node profile.
+An update-triggered restart restores the profile automatically. See the
+[cluster updater setup](README.md#install-cluster-updates) to enable it on each node.
 
 Choose **Master** for the presentation computer. The master serves the globe
 at `/`, the iPad controller, and the admin UI. Choose **Slave** for an execution

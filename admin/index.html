@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=44" />
-  <link rel="stylesheet" href="/admin/chassis.css?v=10" />
+  <link rel="stylesheet" href="/admin/admin.css?v=45" />
+  <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
   <main class="shell">
@@ -49,6 +49,7 @@
 
     <section id="slave-landing" class="panel slave-landing" aria-labelledby="slave-landing-title" hidden>
       <h2 id="slave-landing-title">Please visit the master node by clicking the link below.</h2>
+      <p id="slave-landing-version" class="software-notice" role="status" hidden></p>
       <a id="master-admin-link" class="primary-button" href="/admin/">Master admin</a>
       <button id="proceed-slave-admin" class="slave-admin-link" type="button">Proceed to slave admin</button>
     </section>
@@ -60,6 +61,7 @@
         <button id="live-tab" class="dashboard-tab" type="button" role="tab" aria-selected="true" aria-controls="live-view">Live</button>
         <button id="history-tab" class="dashboard-tab" type="button" role="tab" aria-selected="false" aria-controls="history-view" tabindex="-1">History</button>
         <button id="data-tab" class="dashboard-tab" type="button" role="tab" aria-selected="false" aria-controls="data-view" tabindex="-1">Data</button>
+        <button id="settings-tab" class="dashboard-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-view" tabindex="-1" hidden>Settings</button>
       </div>
       <div id="snapshot-download-controls" class="snapshot-download-controls" role="group" aria-label="Snapshot transfers" hidden>
         <button id="download-snapshot" class="secondary-button" type="button" aria-haspopup="dialog" aria-controls="execution-dialog" disabled>Download Snapshot</button>
@@ -68,6 +70,7 @@
     </div>
 
     <div id="live-view" role="tabpanel" aria-labelledby="live-tab">
+    <p id="slave-version" class="software-notice" role="status" hidden></p>
     <section id="chassis" class="chassis-panel" aria-label="Cisco Unified Edge">
       <div class="chassis-toolbar">
         <strong class="chassis-label">Cisco Unified Edge</strong>
@@ -201,8 +204,49 @@
         </div>
       </section>
     </section>
+    <section id="settings-view" class="panel software-panel" role="tabpanel" aria-labelledby="settings-tab" hidden>
+      <header class="software-heading">
+        <h2>Software updates</h2>
+        <p>Deployed branch <strong id="software-deployed-branch">—</strong></p>
+      </header>
+      <div class="software-controls">
+        <div id="software-rollout" class="software-rollout" hidden>
+          <div class="software-progress-caption" role="status">
+            <strong id="software-rollout-stage"></strong>
+            <span id="software-rollout-count"></span>
+          </div>
+          <progress id="software-progress" aria-label="Reachable nodes updated" value="0" max="1"></progress>
+          <p id="software-rollout-target" hidden></p>
+        </div>
+        <div id="software-check-result" class="software-check-result" role="status" hidden>
+          <strong id="software-check-summary"></strong>
+          <span>Last checked <time id="software-check-time"></time></span>
+        </div>
+        <div id="software-fields" class="software-fields">
+          <label for="software-branch">GitHub branch<select id="software-branch" disabled></select></label>
+          <button id="software-check" class="secondary-button" type="button">Check for updates</button>
+          <button id="software-start" class="primary-button" type="button" hidden>Update cluster</button>
+        </div>
+        <p id="software-blocker" class="software-notice" role="status" hidden></p>
+        <p id="software-error" class="form-message error" role="status" hidden></p>
+      </div>
+      <h3 id="software-nodes-heading" class="software-nodes-heading">Cluster software versions</h3>
+      <ul id="software-nodes" class="software-nodes" aria-labelledby="software-nodes-heading"></ul>
+    </section>
     </div>
   </main>
+
+  <dialog id="software-confirm" class="panel software-confirm" aria-labelledby="software-confirm-heading">
+    <form method="dialog">
+      <h2 id="software-confirm-heading">Update cluster?</h2>
+      <p id="software-confirm-release"></p>
+      <p id="software-confirm-offline" hidden></p>
+      <div class="software-confirm-actions">
+        <button class="quiet-button" type="submit" value="cancel" autofocus>Cancel</button>
+        <button class="primary-button" type="submit" value="update">Update cluster</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="execution-dialog" class="panel execution-dialog" aria-labelledby="execution-dialog-title" data-mode="execution">
     <div class="execution-settings">
@@ -377,9 +421,10 @@
   </dialog>
 
   <script src="/admin/chassis-layout.js"></script>
-  <script src="/admin/chassis.js?v=8"></script>
+  <script src="/admin/chassis.js?v=9"></script>
   <script src="/admin/snapshot-dates.js?v=4"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
-  <script src="/admin/admin.js?v=39"></script>
+  <script src="/admin/software-updates.js?v=1"></script>
+  <script src="/admin/admin.js?v=40"></script>
 </body>
 </html>

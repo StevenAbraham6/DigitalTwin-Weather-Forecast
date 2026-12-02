@@ -233,26 +233,30 @@ class ChassisView {
     const callout = chassisElement("div", "chassis-callout");
     callout.style.setProperty("--slot-row", row);
     callout.style.setProperty("--slot-height", slots.length);
-    return { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label, sync, syncTip };
+    return { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label, sync, syncIcon, syncTip };
   }
 
   updateBay(bay, node, run, selected) {
-    const { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label, sync, syncTip } = bay;
-    const state = run?.status || (node.active ? "running" : !node.connected ? "offline" : node.snapshotReady === false ? "syncing" : "idle");
+    const { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label, sync, syncIcon, syncTip } = bay;
+    const mismatch = node.versionMismatch;
+    const connected = node.connected && !mismatch;
+    const state = mismatch ? "mismatch" : run?.status || (node.active ? "running" : !connected ? "offline" : node.snapshotReady === false ? "syncing" : "idle");
     const queued = run?.status === "queued";
     const running = run?.status === "running";
     const stopping = Boolean(run?.cancelRequestedAt);
     const pending = Boolean(run && this.pending(run.id));
-    const status = stopping ? "Stopping" : capitalize(state);
-    const connection = node.connected || state === "offline" ? "" : " · Offline";
+    const status = mismatch ? "Version mismatch" : stopping ? "Stopping" : capitalize(state);
+    const connection = connected || state === "offline" || mismatch ? "" : " · Offline";
     face.dataset.state = state;
     name.textContent = node.name;
     stateLabel.textContent = status + connection;
     select.setAttribute("aria-pressed", String(selected));
-    select.setAttribute("aria-label", `${node.name}, slot ${label}, ${status}${connection}${node.connected ? ". Select for execution." : ""}`);
-    select.setAttribute("aria-disabled", String(!node.connected));
-    sync.hidden = !node.connected || !node.snapshotSync?.rawPending;
-    if (!sync.hidden) syncTip.textContent = `Syncing raw ERA5T files. ${node.snapshotSync.complete} of ${node.snapshotSync.total} snapshots fully synced.`;
+    select.setAttribute("aria-label", `${node.name}, slot ${label}, ${status}${connection}${connected ? ". Select for execution." : ""}`);
+    select.setAttribute("aria-disabled", String(!connected));
+    sync.hidden = !mismatch && (!connected || !node.snapshotSync?.rawPending);
+    syncIcon.setAttribute("aria-label", mismatch ? "Software version mismatch" : "ERA5T file sync");
+    if (!sync.hidden) syncTip.textContent = mismatch ? window.softwareMismatchDetails(mismatch)
+      : `Syncing raw ERA5T files. ${node.snapshotSync.complete} of ${node.snapshotSync.total} snapshots fully synced.`;
 
     bay.runningId = running ? run.id : null;
     elapsed.hidden = !queued && !running;
@@ -269,8 +273,8 @@ class ChassisView {
       action.dataset.action = queued ? "start" : "stop";
       action.textContent = queued ? "▶" : "■";
       action.setAttribute("aria-label", text);
-      action.title = node.connected ? text : `${node.name} is offline`;
-      action.disabled = !node.connected || pending || stopping || (queued && (run.snapshotReady ?? node.snapshotReady) === false);
+      action.title = mismatch ? `${node.name} is running a different version` : connected ? text : `${node.name} is offline`;
+      action.disabled = !connected || pending || stopping || (queued && (run.snapshotReady ?? node.snapshotReady) === false);
       action.onclick = () => (queued ? this.startRun : this.stopRun)(run, action);
     }
 

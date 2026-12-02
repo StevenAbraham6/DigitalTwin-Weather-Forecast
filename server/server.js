@@ -75,6 +75,7 @@ clusterService = new ClusterService({
   publicUrl: () => `http://${localAddress()}:${port}`,
   localUrl: () => `http://${loopbackHost}:${port}`,
   dataRoot: process.env.CLUSTER_DATA_ROOT || null,
+  enableSoftwareUpdates: true,
 });
 
 function makePairCode() {
@@ -333,9 +334,12 @@ const heartbeat = setInterval(() => {
 }, 20_000);
 
 server.listen(port, host, () => {
+  const resumed = clusterService.software.managed && process.env.CLUSTER_RESUME_PROFILE === "1";
+  if (resumed) clusterService.configure(clusterService.savedProfile);
+  if (clusterService.software.managed) process.send({ type: "cluster-ready", configured: clusterService.isConfigured() });
   stormService.start();
   const lanUrl = `http://${localAddress()}:${port}`;
-  console.log(`Choose master or slave mode: http://localhost:${port}/admin/`);
+  if (!resumed) console.log(`Choose master or slave mode: http://localhost:${port}/admin/`);
   console.log(`LAN admin: ${lanUrl}/admin/`);
 });
 
@@ -346,7 +350,10 @@ server.on("error", (error) => {
   process.exitCode = 1;
 });
 
+let shuttingDown = false;
 function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
   clearInterval(heartbeat);
   stormService.close();
   clusterService.close();

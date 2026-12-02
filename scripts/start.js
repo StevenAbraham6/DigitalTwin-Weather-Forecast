@@ -9,6 +9,8 @@ const { RULE_PATH, energyFiles, ruleForGroup } = require("./setup-energy-access.
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 const SERVER_PATH = path.join(PROJECT_ROOT, "server", "server.js");
 const SETUP_PATH = path.join(__dirname, "setup-energy-access.js");
+const UPDATER_SOURCE = path.join(__dirname, "cluster-updater.cjs");
+const UPDATER_PATH = path.join(PROJECT_ROOT, "pipeline", "admin-data", "cluster-updater.cjs");
 
 function needsEnergyAccessSetup() {
   if (process.platform !== "linux") return false;
@@ -36,16 +38,25 @@ function run(command, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-function start() {
+function start(mode) {
+  if (mode === "--install-updater") {
+    fs.mkdirSync(path.dirname(UPDATER_PATH), { recursive: true, mode: 0o700 });
+    const temporary = `${UPDATER_PATH}.${process.pid}.tmp`;
+    fs.copyFileSync(UPDATER_SOURCE, temporary);
+    fs.renameSync(temporary, UPDATER_PATH);
+    console.log("Cluster updater installed. Start the node with npm run start:managed.");
+    return;
+  }
+  if (mode === "--managed" && !fs.existsSync(UPDATER_PATH)) throw new Error("Run npm run updater:install before starting managed mode.");
   if (needsEnergyAccessSetup()) {
     process.stdout.write("One-time setup: CPU energy monitoring needs administrator access.\n");
     run("sudo", [process.execPath, SETUP_PATH]);
   }
-  run(process.execPath, [SERVER_PATH]);
+  run(process.execPath, mode === "--managed" ? [UPDATER_PATH, PROJECT_ROOT] : [SERVER_PATH]);
 }
 
 if (require.main === module) {
-  try { start(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+  try { start(process.argv[2]); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
 
 module.exports = { needsEnergyAccessSetup };
