@@ -1047,8 +1047,6 @@ function renderHistory(runs) {
       run.historyDeletionPending
         ? { text: "Deletion pending", className: "run-status deletion-pending" }
         : { text: run.status, className: `run-status ${run.status}` },
-      { text: formatRunElapsed(run.durationMs) },
-      { text: runInputAction(run) === "Reused" ? "Reused" : formatDuration(run.downloadDurationMs) },
       { text: formatDuration(run.inferenceDurationMs) },
       { text: run.snapshotCount == null ? "—" : run.snapshotCount.toLocaleString() },
       { text: formatDate(run.startedAt || run.queuedAt) },
@@ -1171,12 +1169,6 @@ async function deleteHistoryEntry() {
     button.disabled = false;
   }
   await refresh();
-}
-
-function runInputAction(run) {
-  if (run.inputAction === "reuse" || run.mode === "inference") return "Reused";
-  if (run.baseDataPath) return "Downloaded";
-  return run.status === "queued" ? "Pending" : "Download";
 }
 
 async function saveRunName(run, input) {
