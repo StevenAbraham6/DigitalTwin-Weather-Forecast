@@ -267,13 +267,13 @@
         <label for="compute-device">Compute
           <select id="compute-device"></select>
         </label>
-        <label for="forecast-steps">Forecast frames
+        <label for="forecast-steps">Forecast duration
           <select id="forecast-steps">
-            <option value="4">4 · 24 hours</option>
-            <option value="8" selected>8 · 48 hours</option>
-            <option value="12">12 · 72 hours</option>
-            <option value="20">20 · 5 days</option>
-            <option value="40">40 · 10 days</option>
+            <option value="4">4 snapshots or 1 day</option>
+            <option value="8">8 snapshots or 2 days</option>
+            <option value="12">12 snapshots or 3 days</option>
+            <option value="20">20 snapshots or 5 days</option>
+            <option value="40" selected>40 snapshots or 10 days</option>
           </select>
         </label>
       </div>
@@ -442,6 +442,6 @@
   <script src="/admin/calendar-storms.js?v=1"></script>
   <script src="/admin/software-updates.js?v=2"></script>
   <script src="/admin/snapshot-upload.js?v=3"></script>
-  <script src="/admin/admin.js?v=49"></script>
+  <script src="/admin/admin.js?v=50"></script>
 </body>
 </html>

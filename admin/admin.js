@@ -493,7 +493,6 @@ function render(state) {
   if (!scheduleHydrated) {
     elements.scheduleEnabled.checked = schedule.enabled;
     elements.runName.value = schedule.namePrefix;
-    elements.forecastSteps.value = String(schedule.steps);
     elements.runsPerPeriod.value = schedule.runsPerPeriod;
     elements.schedulePeriod.value = schedule.period;
     if (schedule.nodeId && [...elements.executionNode.options].some((option) => option.value === schedule.nodeId)) elements.executionNode.value = schedule.nodeId;
@@ -1941,6 +1940,7 @@ elements.historyNext.addEventListener("click", () => {
 
 function openDatePicker(mode, uploadDate = null) {
   setMessage(elements.runMessage, "");
+  if (mode === "execution") elements.forecastSteps.value = "40";
   elements.executionDialog.dataset.mode = mode;
   elements.executionDialogTitle.textContent = mode === "download" ? "Download Snapshot" : mode === "upload" ? "Upload Snapshot" : "New Execution";
   document.querySelector("#upload-form").hidden = mode !== "upload";
