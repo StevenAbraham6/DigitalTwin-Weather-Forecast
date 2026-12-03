@@ -108,7 +108,7 @@ const elements = {
 };
 
 const stages = ["download", "preparation", "inference", "publish"];
-const { DAY_MS, REUSE_DAYS, dateAction, snapshotForDate, uploadDateAction } = window.snapshotDates || {};
+const { DAY_MS, REUSE_DAYS, dateAction, snapshotForDate, executionDateAction, executionMonths, uploadDateAction } = window.snapshotDates || {};
 const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
 const UTC_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const UTC_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
@@ -135,7 +135,6 @@ let refreshSequence = 0;
 let editingChassisSlot = false;
 let slaveAdminAllowed = false;
 let scheduleHydrated = false;
-let scheduleUseLatest = false;
 let submittingExecution = false;
 let submittingDownload = false;
 let downloadCalendarError = "";
@@ -518,11 +517,8 @@ function render(state) {
 }
 
 function renderSchedulePolicy() {
-  const reusesSaved = latestState.schedule.mode === "inference" && !scheduleUseLatest;
-  elements.scheduleUseLatest.hidden = !reusesSaved;
-  elements.scheduleHint.textContent = reusesSaved
-    ? "This schedule uses a saved snapshot."
-    : "Scheduled runs use the latest source date and add a timestamp to the execution name.";
+  elements.scheduleUseLatest.hidden = true;
+  elements.scheduleHint.textContent = "Scheduled runs use a saved snapshot and add a timestamp to the execution name.";
 }
 
 function snapshotEndpoint(nodeId) {
@@ -574,7 +570,7 @@ async function refreshCalendar(force = false) {
 
 function selectedDateAction() {
   return !isDownloadCalendar() && selectedDate && calendarInventory && calendarNodeId === getSelectedNode()?.id
-    ? dateAction(calendarInventory.snapshots, selectedDate, calendarInventory.coverage) : null;
+    ? executionDateAction(calendarInventory.snapshots, selectedDate) : null;
 }
 
 function downloadDateAction(date) {
@@ -594,19 +590,19 @@ function renderDatePreview() {
   else if (download) {
     if (downloadCalendarError) parts.push(downloadCalendarError);
     else if (submittingDownload) parts.push("Starting download…");
-    else if (!calendarInventory.coverage && !isUploadCalendar()) parts.push("Could not check ERA5T availability. Try opening the calendar again.");
-    else if (!selectedDate) parts.push("Choose a date to preview its 10-day reuse window.");
+    else if (!calendarInventory.coverage) parts.push("Could not check ERA5T availability. Try opening the calendar again.");
+    else if (!selectedDate) parts.push("Choose a date to preview its 10-day inference window.");
     else if (downloadAction?.kind === "download") {
       const start = new Date(`${selectedDate}T00:00:00Z`);
       const end = new Date(+start + REUSE_DAYS * DAY_MS);
       parts.push(`Snapshot ${formatUtc(start)}`, `Reuse through ${UTC_DAY_FORMAT.format(end)}`);
     } else parts.push("That date is no longer available to download. Choose another date.");
-  } else if (!action) parts.push("Choose a date to see which inputs the run will use.");
-  else if (action.kind === "pending") parts.push("Data not available yet.");
-  else if (action.kind === "outside") parts.push("This date is outside the source archive.");
+  } else if (!calendarInventory.snapshots.length) parts.push("No saved snapshots. Add one from the Data page to start an execution.");
+  else if (!action) parts.push("Choose a saved snapshot or a date in its inference window.");
+  else if (action.kind === "unavailable") parts.push("No saved snapshot is available for this date.");
   else {
-    const stamp = action.snapshot?.initializationTime || `${selectedDate}T00:00:00Z`;
-    parts.push(`${action.snapshot?.ready === false ? "Syncing" : action.snapshot ? "Reuses" : "Downloads"} ${formatUtc(stamp)}`);
+    const stamp = action.snapshot.initializationTime;
+    parts.push(`${action.snapshot.ready === false ? "Syncing" : "Reuses"} ${formatUtc(stamp)}`);
     const end = new Date(Date.parse(stamp) + Number(elements.forecastSteps.value) * 21_600_000);
     parts.push(`Forecast ends ${formatUtc(end)}`);
   }
@@ -619,6 +615,14 @@ function renderCalendar() {
   if (!calendarMonth) return;
   const { snapshots = [], coverage = null } = calendarInventory || {};
   const download = isDownloadCalendar();
+  const months = download ? [] : executionMonths(snapshots);
+  let monthKey = calendarMonth.toISOString().slice(0, 7);
+  if (!download && months.length && !months.includes(monthKey)) {
+    monthKey = months.filter((month) => month <= monthKey).at(-1) || months[0];
+    calendarMonth = new Date(`${monthKey}-01T00:00:00Z`);
+  }
+  elements.datePrevious.disabled = !calendarInventory || (!download && !months.some((month) => month < monthKey));
+  elements.dateNext.disabled = !calendarInventory || (!download && !months.some((month) => month > monthKey));
   const previewStart = download && selectedDate ? Date.parse(selectedDate) : NaN;
   elements.dateMonth.textContent = MONTH_FORMAT.format(calendarMonth);
   elements.dateSource.textContent = "";
@@ -629,7 +633,7 @@ function renderCalendar() {
   const cells = Array.from({ length: count }, (_, index) => {
     const day = new Date(+calendarMonth + (index - offset) * DAY_MS);
     const date = day.toISOString().slice(0, 10);
-    const action = download ? downloadDateAction(date) : dateAction(snapshots, date, coverage);
+    const action = download ? downloadDateAction(date) : executionDateAction(snapshots, date);
     const reuse = download ? snapshotForDate(snapshots, date) : action;
     let description = {
       saved: `saved snapshot, ${formatUtc(action.snapshot?.initializationTime)}`,
@@ -639,6 +643,7 @@ function renderCalendar() {
       downloading: "download in progress",
       download: download ? "available to download" : "downloads on run",
       unknown: "source availability unconfirmed",
+      unavailable: "no saved snapshot available",
     }[action.kind];
     if (isUploadCalendar() && date.slice(5) === "01-01") description = "January 1 uploads unavailable";
     const cell = document.createElement("button");
@@ -649,7 +654,7 @@ function renderCalendar() {
     cell.textContent = day.getUTCDate();
     cell.disabled = !calendarInventory || (download
       ? action.kind !== "download"
-      : ["pending", "outside"].includes(action.kind));
+      : !["saved", "reuse"].includes(action.kind));
     cell.setAttribute("aria-pressed", String(date === selectedDate));
     if (reuse?.age > 0) {
       cell.dataset.reuse = "";
@@ -660,7 +665,7 @@ function renderCalendar() {
     if (previewDay >= 0 && previewDay <= REUSE_DAYS) {
       cell.dataset.downloadPreview = previewDay === 0 ? "start" : "range";
       cell.style.setProperty("--preview-fade", `${100 - previewDay * 7.5}%`);
-      description += previewDay === 0 ? ", selected download date" : ", in the selected snapshot’s reuse window";
+      description += previewDay === 0 ? ", selected download date" : ", in the selected snapshot’s inference window";
     }
     cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);
     cell.addEventListener("click", () => {
@@ -690,7 +695,14 @@ function renderCalendar() {
 }
 
 function changeCalendarMonth(direction) {
-  calendarMonth = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + direction, 1));
+  if (isDownloadCalendar()) calendarMonth = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + direction, 1));
+  else {
+    const key = calendarMonth.toISOString().slice(0, 7);
+    const months = executionMonths(calendarInventory?.snapshots || []);
+    const next = direction < 0 ? months.filter((month) => month < key).at(-1) : months.find((month) => month > key);
+    if (!next) return;
+    calendarMonth = new Date(`${next}-01T00:00:00Z`);
+  }
   renderCalendar();
 }
 
@@ -1814,13 +1826,6 @@ elements.stopRun.addEventListener("click", () => {
   stopRun(run, elements.stopRun, elements.stopMessage);
 });
 
-elements.scheduleUseLatest.addEventListener("click", () => {
-  scheduleUseLatest = true;
-  renderSchedulePolicy();
-  elements.saveSchedule.focus();
-  setMessage(elements.scheduleMessage, "Save schedule to switch to the latest source date.");
-});
-
 elements.saveSchedule.addEventListener("click", async () => {
   elements.saveSchedule.disabled = true;
   setMessage(elements.scheduleMessage, "Saving schedule…");
@@ -1829,7 +1834,7 @@ elements.saveSchedule.addEventListener("click", async () => {
       enabled: elements.scheduleEnabled.checked,
       nodeId: elements.executionNode.value,
       namePrefix: elements.runName.value,
-      mode: scheduleUseLatest ? "full" : latestState.schedule.mode,
+      mode: "inference",
       computeConfig: elements.computeDevice.value,
       steps: Number(elements.forecastSteps.value),
       runsPerPeriod: Number(elements.runsPerPeriod.value),
@@ -1837,7 +1842,6 @@ elements.saveSchedule.addEventListener("click", async () => {
     };
     const result = await api("/api/admin/schedule", { method: "PUT", body: JSON.stringify(body) });
     latestState.schedule = result.schedule;
-    scheduleUseLatest = false;
     render(latestState);
     setMessage(elements.scheduleMessage, body.enabled ? "Schedule saved and active." : "Schedule disabled.");
   } catch (error) {
@@ -1855,7 +1859,7 @@ function updateRunAvailability() {
   if (!latestState) return;
   const node = getSelectedNode();
   const action = selectedDateAction();
-  const dateReady = action && !["pending", "outside"].includes(action.kind);
+  const dateReady = action && ["saved", "reuse"].includes(action.kind);
   const snapshotReady = action?.snapshot?.ready ?? node?.snapshotReady;
   const softwareBlocked = latestState.softwareMismatch || latestState.softwareMaintenance;
   elements.newExecution.disabled = Boolean(softwareBlocked);
@@ -1959,7 +1963,6 @@ elements.dateNext.addEventListener("click", () => changeCalendarMonth(1));
 elements.forecastSteps.addEventListener("change", renderDatePreview);
 elements.closeExecutionDialog.addEventListener("click", () => elements.executionDialog.close());
 elements.executionDialog.addEventListener("close", () => {
-  scheduleUseLatest = false;
   renderSchedulePolicy();
 });
 elements.executionDialog.addEventListener("click", (event) => {

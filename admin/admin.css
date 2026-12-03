@@ -123,6 +123,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .calendar-day[data-download-preview]:not([data-kind="saved"]) {
   background-color: color-mix(in srgb, var(--snapshot-preview) var(--preview-fade), var(--control-bg));
 }
+.calendar-day[data-kind="pending"][data-download-preview] { opacity: 1; }
 .calendar-day[data-download-preview][data-kind="saved"] { box-shadow: inset 0 -3px var(--snapshot-preview); }
 .calendar-day[data-download-preview="start"][aria-pressed="true"] { outline-color: var(--snapshot-preview-outline); font-weight: 700; }
 .calendar-context { align-self: center; }

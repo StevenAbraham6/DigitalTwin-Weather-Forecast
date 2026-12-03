@@ -36,15 +36,34 @@
     return { kind: "download" };
   }
 
+  function executionDateAction(snapshots, date) {
+    const match = snapshotForDate(snapshots, date);
+    return match ? { ...match, kind: match.age === 0 ? "saved" : "reuse" } : { kind: "unavailable" };
+  }
+
+  function executionMonths(snapshots) {
+    const months = new Set();
+    for (const snapshot of snapshots) {
+      const start = Date.parse(snapshot.initializationTime.slice(0, 10));
+      if (!Number.isFinite(start)) continue;
+      for (let age = 0; age <= REUSE_DAYS; age++) months.add(new Date(start + age * DAY_MS).toISOString().slice(0, 7));
+    }
+    return [...months].sort();
+  }
+
   function uploadDateAction(inventory, date) {
     if (date.slice(5) === "01-01") return { kind: "outside" };
     if (!inventory) return { kind: "unknown" };
+    if (inventory.coverage && Date.parse(date) > Date.parse(inventory.coverage.end)) return { kind: "pending" };
     if (inventory.pendingDates?.has(date)) return { kind: "downloading" };
     const saved = (inventory.snapshots || []).find(item => item.initializationTime.slice(0, 10) === date);
-    return saved ? { kind: "saved", snapshot: saved } : { kind: "download" };
+    if (saved) return { kind: "saved", snapshot: saved };
+    const availability = dateAction([], date, inventory.coverage, 0);
+    if (availability.kind === "pending" || availability.kind === "unknown") return { kind: availability.kind };
+    return { kind: "download" };
   }
 
-  const dates = { DAY_MS, REUSE_DAYS, isDate, snapshotForDate, dateAction, uploadDateAction };
+  const dates = { DAY_MS, REUSE_DAYS, isDate, snapshotForDate, dateAction, executionDateAction, executionMonths, uploadDateAction };
   if (typeof module !== "undefined") module.exports = dates;
   else root.snapshotDates = dates;
 })(globalThis);

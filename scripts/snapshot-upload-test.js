@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { Readable } = require('node:stream');
-const { uploadDateAction } = require('../admin/snapshot-dates.js');
+const { uploadDateAction, executionDateAction, executionMonths } = require('../admin/snapshot-dates.js');
 const { ClusterUpdates } = require('../server/cluster-updates.js');
 const { SnapshotDownloads } = require('../server/snapshot-downloads.js');
 const { SnapshotFiles } = require('../server/snapshot-sync.js');
@@ -86,10 +86,18 @@ async function main() {
 
     assert.equal(uploadDateAction(null, '2026-09-15').kind, 'unknown');
     assert.equal(uploadDateAction(null, '2027-01-01').kind, 'outside');
-    const inventory = { snapshots: [{ initializationTime: '2026-09-15T00:00:00Z' }], pendingDates: new Set(['2026-09-16']) };
+    const inventory = { snapshots: [{ initializationTime: '2026-09-15T00:00:00Z' }], pendingDates: new Set(['2026-09-16']), coverage: { start: '1940-01-01T00:00:00Z', end: '2026-09-17T00:00:00Z' } };
     assert.equal(uploadDateAction(inventory, '2026-09-15').kind, 'saved');
     assert.equal(uploadDateAction(inventory, '2026-09-16').kind, 'downloading');
     assert.equal(uploadDateAction(inventory, '2026-09-17').kind, 'download');
+    assert.equal(uploadDateAction(inventory, '2026-09-18').kind, 'pending', 'an inference window does not make unreleased upload data available');
+    assert.equal(uploadDateAction(inventory, '2026-09-26').kind, 'pending', 'unreleased dates are marked unavailable');
+    assert.equal(uploadDateAction({ ...inventory, coverage: { ...inventory.coverage, end: '2026-09-26T00:00:00Z' } }, '2026-09-26').kind, 'download', 'the mark clears when coverage advances');
+    assert.equal(uploadDateAction({ ...inventory, coverage: null }, '2026-09-26').kind, 'unknown');
+    assert.equal(executionDateAction(inventory.snapshots, '2026-09-15').kind, 'saved');
+    assert.equal(executionDateAction(inventory.snapshots, '2026-09-25').kind, 'reuse');
+    assert.equal(executionDateAction(inventory.snapshots, '2026-09-26').kind, 'unavailable');
+    assert.deepEqual(executionMonths([{ initializationTime: '2026-11-25T00:00:00Z' }, { initializationTime: '2027-03-01T00:00:00Z' }]), ['2026-11', '2026-12', '2027-03']);
 
     const nodes = new Map();
     const node = selector => { if (!nodes.has(selector)) nodes.set(selector, { addEventListener() {}, files: [], value: '', textContent: '', hidden: false }); return nodes.get(selector); };

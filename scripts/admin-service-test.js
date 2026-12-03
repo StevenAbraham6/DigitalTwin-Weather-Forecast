@@ -325,8 +325,12 @@ async function main() {
       assert.equal(service.savedSnapshots(true)[1].bytes, 11, "size includes inputs only");
       assert.throws(() => service.queueRun("manual", { requestedDate: "2026-11-31" }), /valid UTC date/);
 
+      assert.throws(() => service.queueRun("manual", { requestedDate: "2026-11-21" }), /No saved snapshot/);
+      saveSnapshot("20261121T0000Z");
       const queuedDate = service.queueRun("manual", { requestedDate: "2026-11-21" });
       assert.equal(queuedDate.initializationTime, null);
+      service.removeSnapshot("20261121T0000Z");
+      assert.throws(() => service.startQueuedRun(queuedDate.id), /No saved snapshot/);
       saveSnapshot("20261121T0000Z");
       assert.equal(action("2026-11-23").snapshot.id, "20261122T0000Z");
       const reusedDate = service.startQueuedRun(queuedDate.id);
@@ -338,11 +342,7 @@ async function main() {
 
       service.removeSnapshot("20261121T0000Z");
       assert.equal(action("2026-11-21").kind, "download");
-      const newDate = service.startRun("manual", { requestedDate: "2026-11-21" });
-      assert.equal(newDate.inputAction, "download");
-      await once(service.activeProcess, "close");
-      assert.ok(newDate.logs.some(({ message }) => message === "2026-11-21T00:00:00Z"));
-      assert.ok(!newDate.logs.some(({ message }) => message === "--base-data"));
+      assert.throws(() => service.startRun("manual", { requestedDate: "2026-11-21" }), /No saved snapshot/);
 
       assert.throws(() => service.removeSnapshot("../published"), { code: "BAD_SNAPSHOT" });
       service.removeSnapshot("20261110T0000Z");

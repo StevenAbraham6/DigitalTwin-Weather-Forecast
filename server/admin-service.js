@@ -693,7 +693,7 @@ class AdminService {
     this._save();
     try {
       const options = {
-        mode: schedule.mode,
+        mode: "inference",
         computeDevice: schedule.computeDevice,
         computeConfig: schedule.computeConfig,
         nodeId: schedule.nodeId,
@@ -738,6 +738,9 @@ class AdminService {
     const now = new Date().toISOString();
     const requestedDate = options.requestedDate ?? null;
     if (requestedDate !== null && !isDate(requestedDate)) throw new Error("Choose a valid UTC date.");
+    if (requestedDate && !snapshotForDate(this.snapshotSelection?.() ?? this.savedSnapshots(), requestedDate)) {
+      throw Object.assign(new Error("No saved snapshot is available for this date. Add one from the Data page."), { code: "NO_BASE_DATA" });
+    }
     const mode = requestedDate ? "full" : validateRunMode(options.mode);
     const reusableBaseData = mode === "inference" ? findReusableBaseData(this.workDir, this.state.runs) : null;
     if (mode === "inference" && !reusableBaseData) {
@@ -826,6 +829,9 @@ class AdminService {
     const selected = run.requestedDate
       ? snapshotForDate(this.snapshotSelection?.() ?? this.savedSnapshots(), run.requestedDate)?.snapshot
       : null;
+    if (run.requestedDate && !selected) {
+      throw Object.assign(new Error("No saved snapshot is available for this date. Add one from the Data page."), { code: "NO_BASE_DATA" });
+    }
     const mode = run.requestedDate ? (selected ? "inference" : "full") : validateRunMode(run.mode);
     const reusableBaseData = selected ? {
       path: preparedPath(this.workDir, selected.id),
