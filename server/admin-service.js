@@ -10,9 +10,12 @@ const EVENT_PREFIX = "@@PIPELINE_EVENT@@";
 const HISTORY_LIMIT = 100;
 const MAX_LOG_LINES = 500;
 const PERIOD_MS = {
+  minute: 60 * 1000,
+  hour: 60 * 60 * 1000,
   day: 24 * 60 * 60 * 1000,
   week: 7 * 24 * 60 * 60 * 1000,
 };
+const PERIOD_LIMITS = { minute: 1, hour: 60, day: 24, week: 168 };
 
 function defaultState() {
   return {
@@ -152,9 +155,9 @@ function nextScheduledTime(schedule, from = Date.now()) {
 
 function validateSchedule(input) {
   const enabled = Boolean(input?.enabled);
-  const period = input?.period === "week" ? "week" : "day";
+  const period = Object.hasOwn(PERIOD_MS, input?.period) ? input.period : "day";
   const runsPerPeriod = Number(input?.runsPerPeriod);
-  const limit = period === "day" ? 24 : 168;
+  const limit = PERIOD_LIMITS[period];
   if (!Number.isInteger(runsPerPeriod) || runsPerPeriod < 1 || runsPerPeriod > limit) {
     throw new Error(`Runs per ${period} must be a whole number from 1 to ${limit}.`);
   }

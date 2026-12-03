@@ -65,6 +65,12 @@ async function main() {
     namePrefix: "Weekend model",
   });
   assert.throws(() => validateSchedule({ enabled: true, runsPerPeriod: 25, period: "day" }), /1 to 24/);
+  assert.equal(validateSchedule({ enabled: true, runsPerPeriod: 1, period: "minute" }).period, "minute");
+  assert.equal(validateSchedule({ enabled: true, runsPerPeriod: 4, period: "hour" }).period, "hour");
+  assert.throws(() => validateSchedule({ enabled: true, runsPerPeriod: 2, period: "minute" }), /1 to 1/);
+  assert.throws(() => validateSchedule({ enabled: true, runsPerPeriod: 61, period: "hour" }), /1 to 60/);
+  assert.equal(nextScheduledTime({ enabled: true, runsPerPeriod: 1, period: "minute" }, Date.parse("2026-08-19T00:00:00Z")), "2026-08-19T00:01:00.000Z");
+  assert.equal(nextScheduledTime({ enabled: true, runsPerPeriod: 4, period: "hour" }, Date.parse("2026-08-19T00:00:00Z")), "2026-08-19T00:15:00.000Z");
   assert.equal(
     nextScheduledTime({ enabled: true, runsPerPeriod: 4, period: "day", nextRunAt: null }, Date.parse("2026-08-19T00:00:00Z")),
     "2026-08-19T06:00:00.000Z",

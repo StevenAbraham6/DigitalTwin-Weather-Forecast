@@ -1851,7 +1851,7 @@ elements.saveSchedule.addEventListener("click", async () => {
 });
 
 function updateScheduleLimit() {
-  elements.runsPerPeriod.max = elements.schedulePeriod.value === "day" ? "24" : "168";
+  elements.runsPerPeriod.max = String({ minute: 1, hour: 60, day: 24, week: 168 }[elements.schedulePeriod.value]);
 }
 
 function updateRunAvailability() {
