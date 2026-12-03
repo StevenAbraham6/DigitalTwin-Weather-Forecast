@@ -15,7 +15,6 @@ const PERIOD_MS = {
   day: 24 * 60 * 60 * 1000,
   week: 7 * 24 * 60 * 60 * 1000,
 };
-const PERIOD_LIMITS = { minute: 1, hour: 60, day: 24, week: 168 };
 
 function defaultState() {
   return {
@@ -146,26 +145,16 @@ function durationMs(start, end = new Date().toISOString()) {
 
 function nextScheduledTime(schedule, from = Date.now()) {
   if (!schedule.enabled) return null;
-  const interval = PERIOD_MS[schedule.period] / schedule.runsPerPeriod;
-  let candidate = schedule.nextRunAt ? new Date(schedule.nextRunAt).getTime() : from + interval;
-  if (!Number.isFinite(candidate)) candidate = from + interval;
-  while (candidate <= from) candidate += interval;
-  return new Date(candidate).toISOString();
+  return new Date(from + PERIOD_MS[schedule.period] * schedule.frequency).toISOString();
 }
 
 function validateSchedule(input) {
-  const enabled = Boolean(input?.enabled);
-  const period = Object.hasOwn(PERIOD_MS, input?.period) ? input.period : "day";
-  const runsPerPeriod = Number(input?.runsPerPeriod);
-  const limit = PERIOD_LIMITS[period];
-  if (!Number.isInteger(runsPerPeriod) || runsPerPeriod < 1 || runsPerPeriod > limit) {
-    throw new Error(`Runs per ${period} must be a whole number from 1 to ${limit}.`);
-  }
-  const mode = validateRunMode(input?.mode);
-  const computeDevice = validateComputeDevice(input?.computeDevice);
-  const steps = validateForecastSteps(input?.steps);
-  const namePrefix = validateScheduleNamePrefix(input?.namePrefix ?? "Forecast run");
-  return { enabled, period, runsPerPeriod, mode, computeDevice, steps, namePrefix };
+  const totalRuns = Number(input?.totalRuns);
+  const frequency = Number(input?.frequency);
+  if (!Number.isSafeInteger(totalRuns) || totalRuns < 1 || totalRuns > 1000) throw new Error("Number of runs must be a whole number from 1 to 1000.");
+  if (!Number.isSafeInteger(frequency) || frequency < 1 || frequency > 10000) throw new Error("Frequency must be a whole number from 1 to 10000.");
+  if (!Object.hasOwn(PERIOD_MS, input?.period)) throw new Error("Choose a valid time period.");
+  return { totalRuns, frequency, period: input.period };
 }
 
 function safeNumber(value) {
@@ -269,6 +258,10 @@ class AdminService {
       historyPins: { ...loadedState.historyPins },
     };
     this.state.schedule.computeDevice = validateComputeDevice(this.state.schedule.computeDevice);
+    if (!Number.isInteger(this.state.schedule.totalRuns) && this.state.schedule.enabled) {
+      this.state.schedule.enabled = false;
+      this.state.schedule.migratedLegacy = true;
+    }
     for (const run of this.state.runs) {
       run.mode ||= "full";
       run.computeDevice = validateComputeDevice(run.computeDevice);
@@ -278,6 +271,7 @@ class AdminService {
     this.activeRunId = null;
     this.activeRunStartedAt = null;
     this.cancelTimer = null;
+    this.scheduleStarting = false;
     this.onRunUpdated = onRunUpdated;
     this.onScheduleRun = onScheduleRun;
     this.onValidateSchedule = onValidateSchedule;
@@ -644,18 +638,9 @@ class AdminService {
       try {
         this._assertSameOrigin(request);
         const body = await collectBody(request);
-        const input = validateSchedule(body);
-        if (this.onValidateSchedule) await this.onValidateSchedule(input, body);
-        else if (input.enabled && input.mode === "inference" && !findReusableBaseData(this.workDir, this.state.runs)) {
-          throw new Error("An inference-only schedule requires base data from a previous full pipeline run.");
-        }
-        this.state.schedule = {
-          ...input,
-          nodeId: typeof body.nodeId === "string" ? body.nodeId : null,
-          computeConfig: typeof body.computeConfig === "string" ? body.computeConfig : input.computeDevice,
-          nextRunAt: input.enabled ? nextScheduledTime({ ...input, nextRunAt: null }) : null,
-          updatedAt: new Date().toISOString(),
-        };
+        if (body.enabled !== false) throw new Error("Start or queue an execution to create a schedule.");
+        this.state.schedule.enabled = false;
+        this.state.schedule.nextRunAt = null;
         this._save();
         this._sendJson(response, 200, { schedule: this.state.schedule });
       } catch (error) {
@@ -687,30 +672,63 @@ class AdminService {
     response.end(body);
   }
 
-  _tickSchedule() {
-    const schedule = this.state.schedule;
-    if (this.canSchedule && !this.canSchedule()) return;
-    if (!schedule.enabled || !schedule.nextRunAt) return;
-    if (Date.now() < new Date(schedule.nextRunAt).getTime()) return;
-    schedule.nextRunAt = nextScheduledTime(schedule);
+  validateNewSchedule(config) {
+    validateSchedule(config);
+    if (this.state.schedule.enabled) throw new Error("Stop the existing schedule before starting another.");
+  }
+
+  beginSchedule(config, run) {
+    const input = validateSchedule(config);
+    this.state.schedule = { ...input, id: crypto.randomUUID(), enabled: true, firstRunId: run.id,
+      startedRuns: 0, nextRunAt: null, nodeId: run.nodeId || null, requestedDate: run.requestedDate,
+      computeDevice: run.computeDevice, computeConfig: run.computeConfig, steps: run.steps, namePrefix: run.name };
+    this.observeScheduledFirstRun(run);
     this._save();
+  }
+
+  observeScheduledFirstRun(run) {
+    const schedule = this.state.schedule;
+    if (!schedule.enabled || schedule.firstRunId !== run.id || schedule.startedRuns) return;
+    if (run.startedAt) {
+      schedule.startedRuns = 1;
+      schedule.enabled = schedule.startedRuns < schedule.totalRuns;
+      schedule.nextRunAt = nextScheduledTime(schedule, Date.parse(run.startedAt));
+      this._save();
+    } else if (["canceled", "failed"].includes(run.status)) {
+      schedule.enabled = false;
+      this._save();
+    }
+  }
+
+  async _tickSchedule() {
+    const schedule = this.state.schedule;
+    if (this.scheduleStarting || (this.canSchedule && !this.canSchedule())) return;
+    if (!schedule.enabled || !schedule.nextRunAt || !schedule.startedRuns) return;
+    if (Date.now() < new Date(schedule.nextRunAt).getTime()) return;
+    this.scheduleStarting = true;
     try {
       const options = {
-        mode: "inference",
+        mode: "inference", requestedDate: schedule.requestedDate,
         computeDevice: schedule.computeDevice,
         computeConfig: schedule.computeConfig,
         nodeId: schedule.nodeId,
         steps: schedule.steps,
         name: scheduledRunName(schedule.namePrefix),
       };
-      if (this.onScheduleRun) {
-        Promise.resolve(this.onScheduleRun("scheduled", options)).catch((error) => {
-          console.error(`Could not start scheduled pipeline: ${error.message}`);
-        });
-      }
-      else this.startRun("scheduled", options);
+      const run = await (this.onScheduleRun ? this.onScheduleRun("scheduled", options) : this.startRun("scheduled", options));
+      if (this.state.schedule.id !== schedule.id || !schedule.enabled) return;
+      schedule.startedRuns++;
+      schedule.enabled = schedule.startedRuns < schedule.totalRuns;
+      schedule.nextRunAt = nextScheduledTime(schedule, Date.parse(run.startedAt));
+      schedule.lastError = null;
+      this._save();
     } catch (error) {
-      console.error(`Could not start scheduled pipeline: ${error.message}`);
+      if (this.state.schedule.id === schedule.id && schedule.lastError !== error.message) {
+        schedule.lastError = error.message;
+        this._save();
+      }
+    } finally {
+      this.scheduleStarting = false;
     }
   }
 

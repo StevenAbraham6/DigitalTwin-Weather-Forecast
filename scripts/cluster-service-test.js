@@ -665,8 +665,14 @@ async function main() {
         const removed = await call(master, "DELETE", "/api/admin/nodes/slave-1/snapshots/20261110T0000Z", {});
         assert.equal(removed.body.deleted, "20261110T0000Z");
         assert.equal(dispatched.url, "http://127.0.0.1:8081/api/cluster/snapshots/20261110T0000Z");
-        const remoteRun = await master.startRun("manual", { nodeId: "slave-1", computeConfig: "gpu_amd", requestedDate: "2026-11-21", steps: 8, name: "Dispatched" });
+        let scheduledRun;
+        const schedule = { totalRuns: 3, frequency: 2, period: "hour" };
+        admin.validateNewSchedule = config => assert.deepEqual(config, schedule);
+        admin.beginSchedule = (config, run) => { scheduledRun = { config, run }; };
+        const remoteRun = await master.startRun("manual", { nodeId: "slave-1", computeConfig: "gpu_amd", requestedDate: "2026-11-21", steps: 8, name: "Dispatched", schedule });
         assert.equal(remoteRun.id, "remote-trigger");
+        assert.equal(scheduledRun.run.id, remoteRun.id, "the master attaches the schedule to the dispatched run");
+        assert.equal(JSON.parse(dispatched.options.body).options.schedule, undefined, "the worker does not create a second schedule");
         assert.equal(dispatched.url, "http://127.0.0.1:8081/api/cluster/trigger");
         assert.equal(JSON.parse(dispatched.options.body).options.computeDevice, "gpu_amd");
         assert.equal(JSON.parse(dispatched.options.body).options.requestedDate, "2026-11-21");

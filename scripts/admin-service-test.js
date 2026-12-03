@@ -38,44 +38,13 @@ async function adminRequest(service, method, pathname, body) {
 }
 
 async function main() {
-  assert.deepEqual(validateSchedule({ enabled: true, runsPerPeriod: 4, period: "day" }), {
-    enabled: true,
-    runsPerPeriod: 4,
-    period: "day",
-    mode: "full",
-    computeDevice: "cpu",
-    steps: 8,
-    namePrefix: "Forecast run",
-  });
-  assert.deepEqual(validateSchedule({
-    enabled: true,
-    runsPerPeriod: 2,
-    period: "week",
-    mode: "inference",
-    computeDevice: "gpu_amd",
-    steps: 20,
-    namePrefix: "Weekend model",
-  }), {
-    enabled: true,
-    runsPerPeriod: 2,
-    period: "week",
-    mode: "inference",
-    computeDevice: "gpu_amd",
-    steps: 20,
-    namePrefix: "Weekend model",
-  });
-  assert.throws(() => validateSchedule({ enabled: true, runsPerPeriod: 25, period: "day" }), /1 to 24/);
-  assert.equal(validateSchedule({ enabled: true, runsPerPeriod: 1, period: "minute" }).period, "minute");
-  assert.equal(validateSchedule({ enabled: true, runsPerPeriod: 4, period: "hour" }).period, "hour");
-  assert.throws(() => validateSchedule({ enabled: true, runsPerPeriod: 2, period: "minute" }), /1 to 1/);
-  assert.throws(() => validateSchedule({ enabled: true, runsPerPeriod: 61, period: "hour" }), /1 to 60/);
-  assert.equal(nextScheduledTime({ enabled: true, runsPerPeriod: 1, period: "minute" }, Date.parse("2026-08-19T00:00:00Z")), "2026-08-19T00:01:00.000Z");
-  assert.equal(nextScheduledTime({ enabled: true, runsPerPeriod: 4, period: "hour" }, Date.parse("2026-08-19T00:00:00Z")), "2026-08-19T00:15:00.000Z");
-  assert.equal(
-    nextScheduledTime({ enabled: true, runsPerPeriod: 4, period: "day", nextRunAt: null }, Date.parse("2026-08-19T00:00:00Z")),
-    "2026-08-19T06:00:00.000Z",
-  );
-  assert.equal(nextScheduledTime({ enabled: false, runsPerPeriod: 1, period: "day" }), null);
+  assert.deepEqual(validateSchedule({ totalRuns: 5, frequency: 2, period: "hour" }), { totalRuns: 5, frequency: 2, period: "hour" });
+  assert.throws(() => validateSchedule({ totalRuns: 0, frequency: 1, period: "day" }), /Number of runs/);
+  assert.throws(() => validateSchedule({ totalRuns: 5, frequency: 0, period: "day" }), /Frequency/);
+  assert.throws(() => validateSchedule({ totalRuns: 5, frequency: 1, period: "year" }), /valid time period/);
+  assert.equal(nextScheduledTime({ enabled: true, frequency: 2, period: "hour" }, Date.parse("2026-08-19T00:00:00Z")), "2026-08-19T02:00:00.000Z");
+  assert.equal(nextScheduledTime({ enabled: true, frequency: 3, period: "minute" }, Date.parse("2026-08-19T00:00:00Z")), "2026-08-19T00:03:00.000Z");
+  assert.equal(nextScheduledTime({ enabled: false, frequency: 1, period: "day" }), null);
   assert.equal(validateRunMode(undefined), "full");
   assert.equal(validateRunMode("inference"), "inference");
   assert.throws(() => validateRunMode("download"), /full or inference/);
@@ -85,10 +54,6 @@ async function main() {
   assert.equal(validateComputeDevice("gpu_rtx_pro_4500"), "gpu_rtx_pro_4500");
   assert.equal(validateComputeDevice("gpu"), "gpu_l4");
   assert.throws(() => validateComputeDevice("tpu"), /cpu, gpu_l4, gpu_amd, or gpu_rtx_pro_4500/);
-  assert.throws(
-    () => validateSchedule({ enabled: true, runsPerPeriod: 1, period: "day", computeDevice: "tpu" }),
-    /cpu, gpu_l4, gpu_amd, or gpu_rtx_pro_4500/,
-  );
   assert.equal(validateForecastSteps(12), 12);
   assert.throws(() => validateForecastSteps(0), /1 to 40/);
   assert.equal(validateScheduleNamePrefix("  Nightly forecast  "), "Nightly forecast");
@@ -188,31 +153,44 @@ async function main() {
         /requires base data from a previous full pipeline run/,
       );
       assert.equal(service.state.runs.length, 0);
-      const blockedInferenceSchedule = await adminRequest(service, "PUT", "/api/admin/schedule", {
-        enabled: true,
-        namePrefix: "Scheduled inference",
-        mode: "inference",
-        computeDevice: "gpu_amd",
-        steps: 8,
-        runsPerPeriod: 1,
-        period: "day",
-      });
-      assert.equal(blockedInferenceSchedule.status, 400);
-      assert.match(blockedInferenceSchedule.body.error, /requires base data/);
-      const savedFullSchedule = await adminRequest(service, "PUT", "/api/admin/schedule", {
-        enabled: true,
-        namePrefix: "Nightly model",
-        mode: "full",
-        computeDevice: "gpu_amd",
-        steps: 12,
-        runsPerPeriod: 2,
-        period: "day",
-      });
-      assert.equal(savedFullSchedule.status, 200);
-      assert.equal(savedFullSchedule.body.schedule.mode, "full");
-      assert.equal(savedFullSchedule.body.schedule.computeDevice, "gpu_amd");
-      assert.equal(savedFullSchedule.body.schedule.steps, 12);
-      assert.equal(savedFullSchedule.body.schedule.namePrefix, "Nightly model");
+      const scheduled = { totalRuns: 3, frequency: 2, period: "minute" };
+      const first = { id: "scheduled-first", status: "queued", startedAt: null, nodeId: "local", requestedDate: "2026-08-14", name: "Test", steps: 8, computeDevice: "cpu" };
+      service.beginSchedule(scheduled, first);
+      assert.equal(service.state.schedule.nextRunAt, null, "queue time does not start the clock");
+      await service._tickSchedule();
+      assert.equal(service.state.schedule.startedRuns, 0);
+      first.startedAt = "2026-08-19T00:00:00.000Z";
+      first.status = "running";
+      service.observeScheduledFirstRun(first);
+      assert.equal(service.state.schedule.nextRunAt, "2026-08-19T00:02:00.000Z");
+      let attempts = 0;
+      service.onScheduleRun = async (trigger, options) => {
+        assert.equal(trigger, "scheduled");
+        assert.equal(options.requestedDate, "2026-08-14");
+        attempts++;
+        if (attempts === 1) throw new Error("node busy");
+        return { startedAt: "2026-08-19T00:05:00.000Z" };
+      };
+      await service._tickSchedule();
+      assert.equal(service.state.schedule.startedRuns, 1, "a busy node does not consume a run");
+      assert.equal(service.state.schedule.lastError, "node busy");
+      await service._tickSchedule();
+      assert.equal(service.state.schedule.startedRuns, 2);
+      assert.equal(service.state.schedule.nextRunAt, "2026-08-19T00:07:00.000Z", "frequency follows the actual start");
+      await service._tickSchedule();
+      assert.equal(service.state.schedule.startedRuns, 3);
+      assert.equal(service.state.schedule.enabled, false, "the schedule ends after its final run starts");
+      service.beginSchedule({ totalRuns: 1, frequency: 1, period: "hour" }, first);
+      assert.equal(service.state.schedule.enabled, false, "a one-run schedule finishes when the first run starts");
+      service.beginSchedule(scheduled, { ...first, id: "cancelled-first", startedAt: null, status: "queued" });
+      service.observeScheduledFirstRun({ id: "cancelled-first", status: "canceled", startedAt: null });
+      assert.equal(service.state.schedule.enabled, false, "canceling the queued first run stops the schedule");
+      service.beginSchedule(scheduled, first);
+      assert.throws(() => service.validateNewSchedule(scheduled), /Stop the existing schedule/);
+      assert.equal((await adminRequest(service, "PUT", "/api/admin/schedule", { enabled: false })).body.schedule.enabled, false);
+      service.onScheduleRun = null;
+      const rejectedSchedule = await adminRequest(service, "PUT", "/api/admin/schedule", { enabled: true });
+      assert.equal(rejectedSchedule.status, 400);
       service.state.runs.push({
         id: "rename-me",
         name: "Original name",

@@ -171,6 +171,7 @@ class ClusterService {
     this.pendingTelemetryUploads = new Map();
     this.telemetryTasks = new Map();
     this.flushingTelemetry = false;
+    this.creatingSchedule = false;
     this.snapshots = adminService.workDir ? new ClusterSnapshots(this, requestJson) : null;
     this.history = adminService.state ? new ClusterHistory(this, requestJson) : null;
     this.snapshotTimer = null;
@@ -410,6 +411,7 @@ class ClusterService {
     const known = this.adminService.historyRun?.(run.id);
     if (known?.name !== undefined) run = { ...run, name: known.name };
     const saved = this.adminService.upsertExternalRun(run);
+    this.adminService.observeScheduledFirstRun?.(saved);
     if (saved.status === "running" && timing?.runId === saved.id) this.recordRunTiming(nodeId, timing);
     return saved;
   }
@@ -535,8 +537,20 @@ class ClusterService {
   }
 
   async createRun(trigger, options = {}, queueOnly = false) {
+    if (!options.schedule) return this.createRunInternal(trigger, options, queueOnly);
+    if (this.creatingSchedule) throw new Error("A schedule is already being created.");
+    this.creatingSchedule = true;
+    try { return await this.createRunInternal(trigger, options, queueOnly); }
+    finally { this.creatingSchedule = false; }
+  }
+
+  async createRunInternal(trigger, options = {}, queueOnly = false) {
     if (!this.profile) throw new Error("Configure this server as a master or slave node first.");
     this.software?.assertJobAllowed();
+    const schedule = options.schedule;
+    if (schedule) {
+      this.adminService.validateNewSchedule(schedule);
+    }
     const status = await this.adminService.status();
     const nodeId = options.nodeId || this.profile.id;
     const node = this.findNode(nodeId, status);
@@ -552,9 +566,14 @@ class ClusterService {
     }
     const compute = this.validateCompute(node, options.computeConfig);
     const runOptions = { ...options, ...compute, nodeId };
+    delete runOptions.schedule;
     this.software?.assertJobAllowed();
-    if (nodeId === this.profile.id) return queueOnly ? this.adminService.queueRun(trigger, runOptions)
-      : this.startLocalJob(() => this.adminService.startRun(trigger, runOptions));
+    if (nodeId === this.profile.id) {
+      const run = queueOnly ? this.adminService.queueRun(trigger, runOptions)
+        : await this.startLocalJob(() => this.adminService.startRun(trigger, runOptions));
+      if (schedule) this.adminService.beginSchedule(schedule, run);
+      return run;
+    }
     if (!this.isMaster()) throw new Error("Only a master node can trigger another node.");
     const entry = this.registry.get(nodeId);
     const result = await requestJson(`${entry.baseUrl}/api/cluster/trigger`, {
@@ -562,7 +581,9 @@ class ClusterService {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${entry.token}` },
       body: JSON.stringify({ trigger: "master", options: runOptions, queueOnly }),
     });
-    return this.recordRemoteRun(nodeId, result);
+    const run = this.recordRemoteRun(nodeId, result);
+    if (schedule) this.adminService.beginSchedule(schedule, run);
+    return run;
   }
 
   async nodeSnapshots(nodeId, snapshotId, detailed) {
@@ -806,6 +827,7 @@ class ClusterService {
   }
 
   async handleRunUpdated(run, finished) {
+    this.adminService.observeScheduledFirstRun?.(run);
     if (finished) this.software?.finishJob(run);
     if (this.isMaster() && (run.baseDataPath || finished)) this.snapshots?.refresh();
     if (run.status === "running") this.telemetry.setActiveRun(run);
@@ -815,6 +837,7 @@ class ClusterService {
       this.adminService.persistRunState?.();
       if (this.isSlave() && !this.adminService.historyDeletion(run.id) && this.telemetry.has(run.id)) this.pendingTelemetryUploads.set(run.id, run);
       await this.enforceHistoryLimit();
+      void this.adminService._tickSchedule?.();
     }
     return this.reportRun(run, finished);
   }
@@ -1345,7 +1368,10 @@ class ClusterService {
           const run = { ...body.run, ...this.nodeMetadata(entry.profile), logs: Array.isArray(body.run.logs) ? body.run.logs.slice(-500) : [] };
           const saved = this.recordRemoteRun(nodeId, { run, timing: body.timing });
           if (!body.historySync && !saved.removedFromHistory) entry.pipeline = { ...entry.pipeline, active: ["queued", "running"].includes(saved.status) };
-          if (isFinishedRun(saved)) await this.enforceHistoryLimit();
+          if (isFinishedRun(saved)) {
+            await this.enforceHistoryLimit();
+            void this.adminService._tickSchedule?.();
+          }
         }
         sendJson(response, 200, { accepted: true });
       } catch (error) { sendJson(response, 401, { error: error.message }); }

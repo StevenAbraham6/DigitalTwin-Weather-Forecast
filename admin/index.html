@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=53" />
+  <link rel="stylesheet" href="/admin/admin.css?v=54" />
   <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
@@ -358,10 +358,13 @@
           </label>
         </div>
         <div class="schedule-fields">
-          <label>Runs
-            <input id="runs-per-period" type="number" min="1" max="24" value="1" />
+          <label>Number of runs
+            <input id="schedule-runs" type="number" min="1" max="1000" value="2" />
           </label>
-          <label>Per
+          <label>Every
+            <input id="schedule-frequency" type="number" min="1" max="10000" value="1" />
+          </label>
+          <label>Time period
             <select id="schedule-period">
               <option value="minute">minute</option>
               <option value="hour">hour</option>
@@ -369,7 +372,7 @@
               <option value="week">week</option>
             </select>
           </label>
-          <button id="save-schedule" class="secondary-button" type="button">Save schedule</button>
+          <button id="stop-schedule" class="secondary-button" type="button" hidden>Stop schedule</button>
         </div>
       </div>
     </div>
@@ -378,7 +381,6 @@
       <p id="schedule-message" class="form-message" role="status"></p>
     </div>
     <p id="schedule-hint" class="hint schedule-hint" data-execution-only></p>
-    <button id="schedule-use-latest" class="quiet-button schedule-use-latest" type="button" data-execution-only hidden>Switch schedule to latest data</button>
   </dialog>
 
   <dialog id="log-dialog" aria-labelledby="dialog-title">
@@ -444,6 +446,6 @@
   <script src="/admin/calendar-storms.js?v=1"></script>
   <script src="/admin/software-updates.js?v=2"></script>
   <script src="/admin/snapshot-upload.js?v=3"></script>
-  <script src="/admin/admin.js?v=51"></script>
+  <script src="/admin/admin.js?v=52"></script>
 </body>
 </html>

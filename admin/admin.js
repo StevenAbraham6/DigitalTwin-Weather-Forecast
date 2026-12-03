@@ -40,12 +40,12 @@ const elements = {
   runMessage: document.querySelector("#run-message"),
   executionStatus: document.querySelector("#execution-status"),
   scheduleEnabled: document.querySelector("#schedule-enabled"),
-  runsPerPeriod: document.querySelector("#runs-per-period"),
+  scheduleRuns: document.querySelector("#schedule-runs"),
+  scheduleFrequency: document.querySelector("#schedule-frequency"),
   schedulePeriod: document.querySelector("#schedule-period"),
-  saveSchedule: document.querySelector("#save-schedule"),
+  stopSchedule: document.querySelector("#stop-schedule"),
   scheduleMessage: document.querySelector("#schedule-message"),
   scheduleHint: document.querySelector("#schedule-hint"),
-  scheduleUseLatest: document.querySelector("#schedule-use-latest"),
   activeRun: document.querySelector("#active-run"),
   activeRunTabs: document.querySelector("#active-run-tabs"),
   activeTitle: document.querySelector("#active-title"),
@@ -491,14 +491,12 @@ function render(state) {
   elements.computeDevice.disabled = selectedActive;
   elements.forecastSteps.disabled = selectedActive;
   if (!scheduleHydrated) {
-    elements.scheduleEnabled.checked = schedule.enabled;
+    elements.scheduleEnabled.checked = false;
     elements.runName.value = schedule.namePrefix;
-    elements.runsPerPeriod.value = schedule.runsPerPeriod;
-    elements.schedulePeriod.value = schedule.period;
+    elements.schedulePeriod.value = schedule.period || "day";
     if (schedule.nodeId && [...elements.executionNode.options].some((option) => option.value === schedule.nodeId)) elements.executionNode.value = schedule.nodeId;
     updateComputeOptions();
     if (schedule.computeConfig && [...elements.computeDevice.options].some((option) => option.value === schedule.computeConfig)) elements.computeDevice.value = schedule.computeConfig;
-    updateScheduleLimit();
     scheduleHydrated = true;
   }
   renderSchedulePolicy();
@@ -516,8 +514,12 @@ function render(state) {
 }
 
 function renderSchedulePolicy() {
-  elements.scheduleUseLatest.hidden = true;
-  elements.scheduleHint.textContent = "Scheduled runs use a saved snapshot and add a timestamp to the execution name.";
+  const schedule = latestState.schedule;
+  elements.stopSchedule.hidden = !schedule.enabled;
+  elements.scheduleHint.textContent = schedule.enabled
+    ? `Schedule: ${schedule.startedRuns} of ${schedule.totalRuns} runs started${schedule.nextRunAt ? ` · next due ${formatDate(schedule.nextRunAt)}` : " · waiting for queued run to start"}${schedule.lastError ? ` · waiting: ${schedule.lastError}` : ""}.`
+    : schedule.migratedLegacy ? "The previous recurring schedule was stopped. Create a new schedule to continue."
+      : "Enable a schedule, then choose Run now or Queue to begin it.";
 }
 
 function snapshotEndpoint(nodeId) {
@@ -1739,8 +1741,12 @@ async function submitExecution(queueOnly = false) {
         steps: Number(elements.forecastSteps.value),
         computeConfig: elements.computeDevice.value,
         name: elements.runName.value,
+        ...(elements.scheduleEnabled.checked ? { schedule: {
+          totalRuns: Number(elements.scheduleRuns.value), frequency: Number(elements.scheduleFrequency.value), period: elements.schedulePeriod.value,
+        } } : {}),
       }),
     });
+    elements.scheduleEnabled.checked = false;
     elements.executionDialog.close();
     setMessage(elements.executionStatus, queueOnly
       ? "Execution queued. Start it from the chassis or History."
@@ -1825,34 +1831,20 @@ elements.stopRun.addEventListener("click", () => {
   stopRun(run, elements.stopRun, elements.stopMessage);
 });
 
-elements.saveSchedule.addEventListener("click", async () => {
-  elements.saveSchedule.disabled = true;
-  setMessage(elements.scheduleMessage, "Saving schedule…");
+elements.stopSchedule.addEventListener("click", async () => {
+  elements.stopSchedule.disabled = true;
+  setMessage(elements.scheduleMessage, "Stopping schedule…");
   try {
-    const body = {
-      enabled: elements.scheduleEnabled.checked,
-      nodeId: elements.executionNode.value,
-      namePrefix: elements.runName.value,
-      mode: "inference",
-      computeConfig: elements.computeDevice.value,
-      steps: Number(elements.forecastSteps.value),
-      runsPerPeriod: Number(elements.runsPerPeriod.value),
-      period: elements.schedulePeriod.value,
-    };
-    const result = await api("/api/admin/schedule", { method: "PUT", body: JSON.stringify(body) });
+    const result = await api("/api/admin/schedule", { method: "PUT", body: JSON.stringify({ enabled: false }) });
     latestState.schedule = result.schedule;
     render(latestState);
-    setMessage(elements.scheduleMessage, body.enabled ? "Schedule saved and active." : "Schedule disabled.");
+    setMessage(elements.scheduleMessage, "Schedule stopped.");
   } catch (error) {
     setMessage(elements.scheduleMessage, error.message, true);
   } finally {
-    elements.saveSchedule.disabled = false;
+    elements.stopSchedule.disabled = false;
   }
 });
-
-function updateScheduleLimit() {
-  elements.runsPerPeriod.max = String({ minute: 1, hour: 60, day: 24, week: 168 }[elements.schedulePeriod.value]);
-}
 
 function updateRunAvailability() {
   if (!latestState) return;
@@ -2013,7 +2005,6 @@ elements.saveNode.addEventListener("click", async () => {
     elements.saveNode.disabled = false;
   }
 });
-elements.schedulePeriod.addEventListener("change", updateScheduleLimit);
 elements.refresh.addEventListener("click", refresh);
 elements.retryTelemetry.addEventListener("click", loadRunTelemetry);
 telemetryCharts.forEach(bindTelemetryInspection);
