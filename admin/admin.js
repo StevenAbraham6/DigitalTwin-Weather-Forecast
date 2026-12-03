@@ -721,7 +721,8 @@ function markSelectedSnapshotNode() {
 }
 
 function renderDataNodeOptions(nodes) {
-  const signature = JSON.stringify(nodes.map(({ id, name, connected, active, snapshotSync }) => [id, name, connected, active, snapshotSync]));
+  const signature = JSON.stringify(nodes.map(({ id, name, connected, active, historySync, snapshotSync }) =>
+    [id, name, connected, active, historySync, snapshotSync]));
   if (signature === dataNodeSignature) return false;
   const previous = elements.dataNode.value || elements.executionNode.value;
   dataNodeSignature = signature;
@@ -742,19 +743,27 @@ function renderDataNodeOptions(nodes) {
     select.textContent = node.name;
     select.addEventListener("click", () => { elements.dataNode.value = node.id; loadData(); });
     row.insertCell().append(select);
+    const history = node.historySync;
+    const historyCell = row.insertCell();
+    fillSnapshotCount(historyCell, history?.applied, history?.total);
+    historyCell.title = history?.error || (!node.connected || history?.offline ? "Last reported history count."
+      : history?.synced ? "Run details, telemetry, and pins are current." : "Waiting for current history.");
     const sync = node.snapshotSync;
     const total = sync?.checked ? sync.total : null;
     fillSnapshotCount(row.insertCell(), sync?.prepared, total);
     fillSnapshotCount(row.insertCell(), sync?.complete, total);
     const status = row.insertCell();
     if (!node.connected) setSnapshotStatus(status, "Offline", "muted");
+    else if (history?.offline) setSnapshotStatus(status, "History source offline", "muted");
     else if (sync?.conflicts) setSnapshotStatus(status, "Needs review", "danger");
     else if (sync?.error) setSnapshotStatus(status, "Sync retry pending", "warning");
+    else if (history?.error) setSnapshotStatus(status, "History retry pending", "warning");
     else if (!sync?.checked || sync.prepared < sync.total) setSnapshotStatus(status, "Syncing lite snapshots", "syncing");
     else if (sync.rawPending) setSnapshotStatus(status, "Syncing full snapshots", "syncing");
     else if (sync.unavailable) setSnapshotStatus(status, "Raw files unavailable", "warning");
+    else if (history && !history.synced) setSnapshotStatus(status, "Syncing history", "syncing");
     else setSnapshotStatus(status, "Fully synced", "success");
-    if (sync?.error) status.title = sync.error;
+    if (sync?.error || history?.error) status.title = sync?.error || history?.error;
     return row;
   }));
   markSelectedSnapshotNode();
@@ -978,7 +987,7 @@ function renderHistory(runs) {
   const start = historyPage * historyPageSize;
   const historyTime = (run) => Date.parse(run.startedAt || run.queuedAt || run.endedAt) || 0;
   const pageRuns = [...runs].sort((left, right) =>
-    (right.historyPin || 0) - (left.historyPin || 0) || historyTime(right) - historyTime(left))
+    (right.historyPin || 0) - (left.historyPin || 0) || historyTime(right) - historyTime(left) || left.id.localeCompare(right.id))
     .slice(start, start + historyPageSize);
   elements.history.replaceChildren(...pageRuns.map((run) => {
     const row = document.createElement("tr");
@@ -1032,7 +1041,8 @@ function renderHistory(runs) {
     const actions = document.createElement("div");
     actions.className = "history-actions";
     actionCell.append(actions);
-    if (run.status === "queued") {
+    const node = latestState.node;
+    if (run.status === "queued" && (node.role === "master" || !run.nodeId || run.nodeId === node.id)) {
       const startButton = document.createElement("button");
       startButton.className = "quiet-button";
       startButton.type = "button";
@@ -1152,10 +1162,7 @@ async function deleteHistoryEntry() {
   closeHistoryOptions(true);
   if (pendingRunActions.has(run.id)) return;
   const name = run.name || `Execution ${run.id.slice(0, 8)}`;
-  const node = latestState.node;
-  const remote = node.role === "slave" || (run.nodeId && run.nodeId !== node.id);
-  const location = remote ? "the master and the node that ran it" : "this node";
-  if (!window.confirm(`Delete “${name}”, its logs, and its telemetry from ${location}? Published forecasts and saved snapshots are kept.`)) return;
+  if (!window.confirm(`Delete “${name}”, its logs, and its telemetry from the cluster? Published forecasts and saved snapshots are kept.`)) return;
   pendingRunActions.add(run.id);
   button.disabled = true;
   try {
@@ -1285,7 +1292,7 @@ function showRun(run) {
   elements.dialogInferenceDuration.textContent = formatDuration(run.inferenceDurationMs);
   elements.dialogStarted.hidden = !run.startedAt;
   elements.dialogStarted.textContent = run.startedAt ? `Started ${formatDate(run.startedAt)}` : "";
-  const hasInputSnapshot = Boolean(run.baseDataPath && run.initializationTime);
+  const hasInputSnapshot = run.snapshotUsed || Boolean(run.baseDataPath && run.initializationTime);
   elements.dialogSnapshotUsed.hidden = !hasInputSnapshot;
   elements.dialogSnapshotUsed.textContent = hasInputSnapshot ? `Input snapshot ${formatUtc(run.initializationTime)}` : "";
   const error = shortenGpuNames(run.error || "");

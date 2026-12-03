@@ -76,9 +76,10 @@ an active manual run on that node.
 
 On a master, the execution-node selector contains the master and connected
 slaves. Its compute choices are populated from the selected node's profile.
-The master dispatches remote runs, displays their live progress and logs, and
-combines every node's executions in one node-tagged history table. A slave can
-also run or schedule its own executions from its local admin page.
+The master dispatches remote runs and displays their live progress and logs.
+Each node shows the cluster's run history with node names, logs, telemetry, and
+the same pinned order. A slave can also run or schedule its own executions from
+its local admin page.
 
 Slaves report progress and completed execution records to the master. After a
 successful run they upload the forecast manifest and UI-surface snapshot files

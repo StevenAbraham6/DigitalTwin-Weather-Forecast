@@ -7,6 +7,7 @@ const { models: NODE_MODELS, slots: CHASSIS_SLOTS, occupiedSlots } = require("..
 const { getCdsCoverage } = require("./snapshot-service.js");
 const { ClusterSnapshots, ROUTE: SNAPSHOT_SYNC_ROUTE } = require("./cluster-snapshots.js");
 const { ClusterUpdates } = require("./cluster-updates.js");
+const { ClusterHistory, HISTORY_ROUTE, workerRunChecksum } = require("./cluster-history.js");
 
 const NODE_CONFIGS = ["cpu_12c", "cpu_20c", "cpu_32c", "gpu_amd", "gpu_l4", "gpu_rtx_pro_4500"];
 const CONFIG_LABELS = {
@@ -171,6 +172,7 @@ class ClusterService {
     this.telemetryTasks = new Map();
     this.flushingTelemetry = false;
     this.snapshots = adminService.workDir ? new ClusterSnapshots(this, requestJson) : null;
+    this.history = adminService.state ? new ClusterHistory(this, requestJson) : null;
     this.snapshotTimer = null;
     this.masterSeenAt = 0;
     this.registration = null;
@@ -247,6 +249,8 @@ class ClusterService {
     this.telemetry.setGpuConfigs(profile.config);
     this.masterToken = null;
     this.masterSeenAt = 0;
+    this.history?.reset();
+    this.pendingTelemetryUploads.clear();
     if (this.software) this.software.mismatch = null;
     this.chassisRegistrationError = null;
     if (this.registrationTimer) clearInterval(this.registrationTimer);
@@ -263,10 +267,6 @@ class ClusterService {
     if (this.isSlave()) {
       const credentials = this.snapshots && readJson(this.masterCredentialsPath, null);
       if (credentials?.masterUrl === profile.masterUrl) this.masterToken = credentials.token;
-      for (const run of this.adminService.state?.runs || []) {
-        if (isFinishedRun(run)
-          && !this.adminService.historyDeletion(run.id) && this.telemetry.has(run.id)) this.pendingTelemetryUploads.set(run.id, run);
-      }
       this.registerWithMaster();
       this.registrationTimer = setInterval(() => this.registerWithMaster(), 5_000);
       this.registrationTimer.unref();
@@ -288,7 +288,7 @@ class ClusterService {
     }
   }
 
-  localNode(status) {
+  localNode(status, historyManifest) {
     const profile = this.profile;
     const activeRun = status.runs.find((run) => (
       ["queued", "running"].includes(run.status)
@@ -306,6 +306,9 @@ class ClusterService {
       snapshotReady: this.snapshotReady(profile.id),
       versionMismatch: this.software?.mismatch || null,
       snapshotSync: this.snapshots?.summary(profile.id),
+      historySync: this.isMaster() && historyManifest
+        ? { checked: true, applied: Object.keys(historyManifest.entries).length, total: Object.keys(historyManifest.entries).length, synced: true }
+        : this.history?.workerSummary(profile, Date.now() - this.masterSeenAt < ONLINE_WINDOW_MS),
       forecastAvailable: fs.existsSync(path.join(this.publishRoot, "catalog.json")),
       telemetry: this.telemetry.latest,
     });
@@ -313,7 +316,8 @@ class ClusterService {
 
   nodes(status) {
     if (!this.profile) return [];
-    const nodes = [this.localNode(status)];
+    const historyManifest = this.isMaster() ? this.history?.manifest() : null;
+    const nodes = [this.localNode(status, historyManifest)];
     if (!this.isMaster()) return nodes;
     for (const entry of this.registry.values()) {
       const connected = this.nodeConnected(entry);
@@ -332,6 +336,7 @@ class ClusterService {
           actual: entry.software?.commit || null, expected: this.software.release.commit,
         } : null,
         snapshotSync: this.snapshots?.summary(entry.profile.id),
+        historySync: this.history?.summary(historyManifest, entry.historyInventory),
         forecastAvailable: fs.existsSync(path.join(this.forecastRoot, entry.profile.id, "catalog.json")),
         telemetry: entry.telemetry || null,
       }));
@@ -353,6 +358,7 @@ class ClusterService {
     const currentRun = activeRuns[0] || null;
     return {
       ...status,
+      runs: this.history ? this.history.visibleRuns(this.profile, status.runs) : status.runs,
       configured: true,
       savedProfile: this.savedProfile,
       node: publicNode(this.profile),
@@ -401,6 +407,8 @@ class ClusterService {
   }
 
   recordRemoteRun(nodeId, { run, timing }) {
+    const known = this.adminService.historyRun?.(run.id);
+    if (known?.name !== undefined) run = { ...run, name: known.name };
     const saved = this.adminService.upsertExternalRun(run);
     if (saved.status === "running" && timing?.runId === saved.id) this.recordRunTiming(nodeId, timing);
     return saved;
@@ -420,7 +428,7 @@ class ClusterService {
       if (this.adminService.historyDeletion(id) !== true) {
         this.pendingTelemetryUploads.delete(id);
         await this.telemetry.remove(id);
-        this.adminService.finishHistoryDeletion(id);
+        this.adminService.finishHistoryDeletion(id, this.isMaster());
       }
       return { deleted: id };
     });
@@ -439,8 +447,11 @@ class ClusterService {
     if (!this.profile) throw new Error("Configure this server before deleting history entries.");
     if (this.isSlave()) {
       const result = await this.requestMasterHistory(id, "DELETE");
-      this.adminService.requestHistoryDeletion(id, { allowMissing: true });
-      await this.tryFinishHistoryDeletion(id);
+      const local = this.adminService.historyRun(id);
+      if (local && (!local.nodeId || local.nodeId === this.profile.id)) {
+        this.adminService.requestHistoryDeletion(id);
+        await this.tryFinishHistoryDeletion(id);
+      }
       return result;
     }
     const deletion = this.adminService.requestHistoryDeletion(id, { masterId: this.profile.id });
@@ -458,10 +469,12 @@ class ClusterService {
     }
   }
 
-  async requestMasterHistory(id, method, pinChange = {}) {
+  async requestMasterHistory(id, method, change = {}) {
     const run = this.adminService.historyRun(id);
-    if (!run || (run.nodeId && run.nodeId !== this.profile.id)) {
-      const error = new Error("Execution not found on this node.");
+    const owned = run && (!run.nodeId || run.nodeId === this.profile.id);
+    const known = this.history?.findRun(this.profile, id);
+    if (!owned && !known && !this.adminService.historyDeletion(id)) {
+      const error = new Error("Execution not found.");
       error.code = "RUN_NOT_FOUND";
       throw error;
     }
@@ -470,7 +483,7 @@ class ClusterService {
     return requestJson(`${this.profile.masterUrl}/api/cluster/runs/${encodeURIComponent(id)}/history`, {
       method,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.masterToken}` },
-      body: JSON.stringify({ nodeId: this.profile.id, run, ...pinChange }),
+      body: JSON.stringify({ nodeId: this.profile.id, ...(owned && !known && { run }), ...change }),
     });
   }
 
@@ -485,6 +498,12 @@ class ClusterService {
     const result = this.adminService.setHistoryPin(id, pinned, confirmedDeletion);
     if (!result.unpinConfirmation) await this.enforceHistoryLimit();
     return result;
+  }
+
+  async renameHistoryRun(id, name) {
+    if (!this.profile) throw new Error("Configure this server before renaming history entries.");
+    if (this.isSlave()) return this.requestMasterHistory(id, "PATCH", { name });
+    return { run: this.adminService.renameHistoryRun(id, name) };
   }
 
   findNode(nodeId, status) {
@@ -694,6 +713,8 @@ class ClusterService {
     try {
       const status = await this.adminService.status();
       if (profile !== this.profile) return;
+      const ownedHistory = status.runs.filter((run) => isFinishedRun(run) && !run.historyDeletionPending
+        && (!run.nodeId || run.nodeId === profile.id));
       if (this.snapshots && !this.masterToken) {
         this.masterToken = crypto.randomBytes(32).toString("base64url");
         writeJson(this.masterCredentialsPath, { masterUrl: profile.masterUrl, token: this.masterToken }, 0o600);
@@ -716,9 +737,12 @@ class ClusterService {
           },
           telemetry: this.telemetry.latest,
           timing: this.localRunTiming(status.currentRun),
-          finishedHistory: status.runs
-            .filter((run) => isFinishedRun(run) && !run.historyDeletionPending && (!run.nodeId || run.nodeId === profile.id))
-            .map((run) => run.id),
+          finishedHistory: ownedHistory.map((run) => run.id),
+          ...(this.history && {
+            historyInventory: this.history.inventory(profile),
+            historyTelemetry: ownedHistory.filter((run) => this.telemetry.has(run.id)).map((run) => run.id),
+            historyReports: Object.fromEntries(ownedHistory.map((run) => [run.id, workerRunChecksum(run)])),
+          }),
         }),
       });
       if (profile !== this.profile) return;
@@ -752,7 +776,17 @@ class ClusterService {
           await this.sendRunToMaster(run, false, true);
         }
       }
-      await this.flushPendingTelemetry();
+      for (const id of result.historyTelemetryNeeded || []) {
+        const run = this.adminService.historyRun(id);
+        if (isFinishedRun(run) && (!run.nodeId || run.nodeId === profile.id) && !this.adminService.historyDeletion(id)) {
+          this.pendingTelemetryUploads.set(id, run);
+        }
+      }
+      if (profile === this.profile && result.history && this.history) {
+        const pending = Boolean(result.historySync?.length || result.historyDeletions?.length || result.historyTelemetryNeeded?.length);
+        await this.history.receive(profile, result.token, result.history, pending);
+      }
+      if (profile === this.profile) await this.flushPendingTelemetry();
     } catch (error) {
       if (profile !== this.profile) return;
       if (error.code === "SLOT_OCCUPIED") this.chassisRegistrationError = error.message;
@@ -1137,13 +1171,19 @@ class ClusterService {
       return true;
     }
     const historyEntry = /^\/api\/admin\/runs\/([^/]+)$/.exec(pathname);
-    if (historyEntry && request.method === "DELETE") {
+    if (historyEntry && ["DELETE", "PATCH"].includes(request.method)) {
       try {
         sameOrigin(request);
-        const result = await this.deleteHistoryEntry(decodeURIComponent(historyEntry[1]));
-        sendJson(response, result.pending ? 202 : 200, result);
+        const id = decodeURIComponent(historyEntry[1]);
+        if (request.method === "PATCH") {
+          const { name } = await collectJson(request);
+          sendJson(response, 200, await this.renameHistoryRun(id, name));
+        } else {
+          const result = await this.deleteHistoryEntry(id);
+          sendJson(response, result.pending ? 202 : 200, result);
+        }
       } catch (error) {
-        const status = error.code === "RUN_NOT_FOUND" ? 404 : error.code === "RUN_NOT_FINISHED" ? 409 : 400;
+        const status = error.code === "RUN_NOT_FOUND" ? 404 : ["RUN_NOT_FINISHED", "RUN_DELETION_PENDING"].includes(error.code) ? 409 : 400;
         sendJson(response, status, { error: error.message });
       }
       return true;
@@ -1225,7 +1265,31 @@ class ClusterService {
         const offeredToken = /^Bearer ([\w-]{43})$/.exec(request.headers.authorization || "")?.[1];
         const enrolling = this.snapshots && body.pipeline?.snapshotSync === true && !entry?.pipeline?.snapshotSync;
         const token = (enrolling && offeredToken) || entry?.token || crypto.randomBytes(32).toString("base64url");
-        entry = { ...entry, profile, baseUrl: normalizeMasterUrl(body.baseUrl), pipeline: body.pipeline || {}, telemetry: body.telemetry || null, lastSeen: new Date().toISOString(), token };
+        const finishedHistory = Array.isArray(body.finishedHistory) ? body.finishedHistory : [];
+        const historySync = this.adminService.missingFinishedHistory(finishedHistory);
+        if (this.history && body.historyReports && historySync.length < 10) {
+          for (const id of finishedHistory) {
+            if (typeof id !== "string" || historySync.includes(id) || this.adminService.historyDeletion(id)) continue;
+            const run = this.adminService.historyRun(id);
+            if (run?.nodeId === profile.id && isFinishedRun(run) && Object.hasOwn(body.historyReports, id)
+              && workerRunChecksum(run) !== body.historyReports[id]) {
+              historySync.push(id);
+              if (historySync.length === 10) break;
+            }
+          }
+        }
+        const historyDeletions = [...new Set([
+          ...this.adminService.pendingHistoryDeletions(profile.id),
+          ...finishedHistory.filter((id) => typeof id === "string" && this.adminService.historyDeletion(id) === true),
+        ])];
+        const history = body.historyInventory !== undefined ? this.history?.manifest() : undefined;
+        const historyTelemetryNeeded = history && Array.isArray(body.historyTelemetry) ? body.historyTelemetry.filter((id) => {
+          if (typeof id !== "string" || !finishedHistory.includes(id) || this.adminService.historyDeletion(id)) return false;
+          const run = this.adminService.historyRun(id);
+          return (run?.nodeId === profile.id || historySync.includes(id)) && !this.telemetry.has(id);
+        }).slice(0, 10) : undefined;
+        entry = { ...entry, profile, baseUrl: normalizeMasterUrl(body.baseUrl), pipeline: body.pipeline || {}, telemetry: body.telemetry || null,
+          historyInventory: history ? body.historyInventory : null, lastSeen: new Date().toISOString(), token };
         this.registry.set(profile.id, entry);
         const softwareDirective = this.software?.recordWorker(entry, body);
         this.saveRegistry();
@@ -1233,12 +1297,36 @@ class ClusterService {
         sendJson(response, 200, {
           token: entry.token, master: publicNode(this.profile),
           softwareDirective,
-          historyDeletions: this.adminService.pendingHistoryDeletions(profile.id),
-          historyPins: this.adminService.historyPinSnapshot(profile.id),
-          historySync: this.adminService.missingFinishedHistory(Array.isArray(body.finishedHistory) ? body.finishedHistory : []),
+          historyDeletions, historySync, historyTelemetryNeeded, history,
+          historyPins: this.adminService.historyPinSnapshot(),
         });
         if (entry.pipeline.snapshotSync) this.snapshots?.refresh();
       } catch (error) { sendJson(response, 400, { error: error.message, code: error.code }); }
+      return true;
+    }
+    const historyRead = /^\/api\/cluster\/history\/([A-Za-z0-9._-]{1,128})(\/telemetry)?$/.exec(pathname);
+    if (historyRead && request.method === "GET") {
+      const nodeId = new URL(request.url, this.publicUrl()).searchParams.get("nodeId");
+      if (!this.isMaster() || !this.history || !this.registryEntryForRequest(request, nodeId)) {
+        sendJson(response, 401, { error: "Unauthorized history download." });
+        return true;
+      }
+      const [, id, telemetryPath] = historyRead;
+      const run = this.adminService.historyRun(id);
+      if (!isFinishedRun(run)) {
+        sendJson(response, 404, { error: "Finished execution not found." });
+      } else if (!telemetryPath) {
+        sendJson(response, 200, { run: this.history.publishedRun(run).run });
+      } else {
+        try {
+          if (this.adminService.historyDeletion(id)) throw new Error("Execution deletion is pending.");
+          const content = await this.telemetry.readCompressed(id);
+          response.writeHead(200, { "Content-Type": "application/gzip", "Content-Length": content.length, "Cache-Control": "no-store" });
+          response.end(content);
+        } catch {
+          sendJson(response, 404, { error: "Telemetry is not available for this execution." });
+        }
+      }
       return true;
     }
     const runUpdate = /^\/api\/cluster\/runs\/([^/]+)$/.exec(pathname);
@@ -1247,7 +1335,11 @@ class ClusterService {
         const body = await collectJson(request, 2 * 1024 * 1024);
         const nodeId = body.run?.nodeId;
         const entry = this.registryEntryForRequest(request, nodeId);
-        if (!entry) throw new Error("Unauthorized slave update.");
+        const id = decodeURIComponent(runUpdate[1]);
+        const known = this.adminService.historyRun?.(id);
+        if (!entry || body.run?.id !== id || (known && (known.nodeId || this.profile.id) !== nodeId)) {
+          throw new Error("Unauthorized slave update.");
+        }
         entry.lastSeen = new Date().toISOString();
         if (!this.adminService.historyDeletion(body.run.id)) {
           const run = { ...body.run, ...this.nodeMetadata(entry.profile), logs: Array.isArray(body.run.logs) ? body.run.logs.slice(-500) : [] };
@@ -1260,9 +1352,9 @@ class ClusterService {
       return true;
     }
     const workerHistory = /^\/api\/cluster\/runs\/([^/]+)\/history$/.exec(pathname);
-    if (workerHistory && ["PUT", "DELETE"].includes(request.method)) {
+    if (workerHistory && ["PUT", "DELETE", "PATCH"].includes(request.method)) {
       try {
-        const { nodeId, pinned, confirmedDeletion, run } = await collectJson(request, 2 * 1024 * 1024);
+        const { nodeId, pinned, confirmedDeletion, name, run } = await collectJson(request, 2 * 1024 * 1024);
         const entry = this.registryEntryForRequest(request, nodeId);
         if (!this.isMaster() || !entry) {
           sendJson(response, 401, { error: "Unauthorized execution history change." });
@@ -1270,8 +1362,8 @@ class ClusterService {
         }
         const id = decodeURIComponent(workerHistory[1]);
         const known = this.adminService.historyRun(id);
-        if ((known && known.nodeId !== nodeId) || (!known && run?.id !== id)) {
-          sendJson(response, 404, { error: "Execution not found on this node.", code: "RUN_NOT_FOUND" });
+        if (!known && !this.adminService.historyDeletion(id) && (run?.id !== id || (run.nodeId && run.nodeId !== nodeId))) {
+          sendJson(response, 404, { error: "Execution not found.", code: "RUN_NOT_FOUND" });
           return true;
         }
         if (!known && !this.adminService.historyDeletion(id)) {
@@ -1282,14 +1374,16 @@ class ClusterService {
         if (request.method === "DELETE") {
           const result = await this.deleteHistoryEntry(id);
           sendJson(response, result.pending ? 202 : 200, result);
+        } else if (request.method === "PATCH") {
+          sendJson(response, 200, await this.renameHistoryRun(id, name));
         } else {
           const result = await this.setHistoryPin(id, pinned, confirmedDeletion);
           sendJson(response, 200, result.unpinConfirmation
             ? result
-            : { ...result, masterId: this.profile.id, historyPins: this.adminService.historyPinSnapshot(nodeId) });
+            : { ...result, masterId: this.profile.id, historyPins: this.adminService.historyPinSnapshot() });
         }
       } catch (error) {
-        const status = error.code === "RUN_NOT_FOUND" ? 404 : error.code === "RUN_NOT_FINISHED" ? 409 : 400;
+        const status = error.code === "RUN_NOT_FOUND" ? 404 : ["RUN_NOT_FINISHED", "RUN_DELETION_PENDING"].includes(error.code) ? 409 : 400;
         sendJson(response, status, { error: error.message, code: error.code });
       }
       return true;
@@ -1356,14 +1450,11 @@ class ClusterService {
         const content = await collectBody(request, 4 * 1024 * 1024);
         await this.runTelemetryTask(runId, async () => {
           if (this.adminService.historyDeletion(runId)) return;
-          try {
-            await this.telemetry.writeCompressed(runId, content);
-            const document = await this.telemetry.read(runId);
+          const run = this.adminService.historyRun?.(runId);
+          if (run && run.nodeId !== nodeId) throw new Error("Unauthorized telemetry upload for this execution.");
+          await this.telemetry.writeCompressed(runId, content, (document) => {
             if (document.runId !== runId || (document.nodeId && document.nodeId !== nodeId)) throw new Error("Telemetry does not match this execution or node.");
-          } catch (error) {
-            await this.telemetry.remove(runId).catch(() => {});
-            throw error;
-          }
+          });
         });
         sendJson(response, 200, { accepted: true });
       } catch (error) {

@@ -403,21 +403,41 @@ class AdminService {
     return ids.filter((id) => typeof id === "string" && !known.has(id) && !this.historyDeletion(id)).slice(0, 10);
   }
 
-  historyPinSnapshot(workerId) {
-    const pins = Object.fromEntries(this.state.runs
-      .filter((run) => run.nodeId === workerId && this.state.historyPins[run.id])
+  historyPinSnapshot() {
+    const pins = Object.fromEntries(this.state.runs.filter((run) => !run.removedFromHistory && Object.hasOwn(this.state.historyPins, run.id))
       .map((run) => [run.id, this.state.historyPins[run.id]]));
     return { revision: this.state.historyPinRevision, pins };
   }
 
   syncHistoryPins(masterId, snapshot) {
     if (!masterId || !Number.isSafeInteger(snapshot?.revision)) return;
-    if (this.state.historyPinMaster === masterId && this.state.historyPinRevision >= snapshot.revision) return;
+    const sameMaster = this.state.historyPinMaster === masterId;
+    if (sameMaster && this.state.historyPinRevision > snapshot.revision) return;
     const pins = Object.fromEntries(Object.entries(snapshot.pins || {}).filter(([id, rank]) =>
-      Number.isSafeInteger(rank) && rank > 0 && this.historyRun(id) && !this.historyDeletion(id)));
+      /^[A-Za-z0-9._-]{1,128}$/.test(id) && Number.isSafeInteger(rank) && rank > 0));
+    if (sameMaster && this.state.historyPinRevision === snapshot.revision
+      && Object.keys(pins).length === Object.keys(this.state.historyPins).length
+      && Object.entries(pins).every(([id, rank]) => this.state.historyPins[id] === rank)) return;
     const next = { ...this.state, historyPinMaster: masterId, historyPinRevision: snapshot.revision, historyPins: pins };
     atomicWriteJson(this.statePath, next);
     this.state = next;
+  }
+
+  renameHistoryRun(id, name) {
+    const run = this.historyRun(id);
+    if (!run) {
+      const error = new Error("Execution not found.");
+      error.code = "RUN_NOT_FOUND";
+      throw error;
+    }
+    if (this.historyDeletion(id)) {
+      const error = new Error("Execution deletion is pending.");
+      error.code = "RUN_DELETION_PENDING";
+      throw error;
+    }
+    run.name = validateRunName(name);
+    this._save();
+    return run;
   }
 
   setHistoryPin(id, pinned, confirmedDeletion) {
@@ -494,12 +514,13 @@ class AdminService {
     return deletion;
   }
 
-  finishHistoryDeletion(id) {
+  finishHistoryDeletion(id, updatePinRevision = false) {
     const runs = this.state.runs.filter((run) => run.id !== id);
     const historyDeletions = { ...this.state.historyDeletions, [id]: true };
     const historyPins = { ...this.state.historyPins };
     delete historyPins[id];
-    const next = { ...this.state, runs, historyDeletions, historyPins };
+    const historyPinRevision = this.state.historyPinRevision + Number(updatePinRevision && Boolean(this.state.historyPins[id]));
+    const next = { ...this.state, runs, historyDeletions, historyPins, historyPinRevision };
     atomicWriteJson(this.statePath, next);
     this.state = next;
   }
@@ -608,20 +629,11 @@ class AdminService {
       try {
         this._assertSameOrigin(request);
         const body = await collectBody(request);
-        const run = this.state.runs.find((candidate) => candidate.id === runMatch[1] && !candidate.removedFromHistory);
-        if (!run) {
-          this._sendJson(response, 404, { error: "Execution not found." });
-          return true;
-        }
-        if (this.historyDeletion(run.id)) {
-          this._sendJson(response, 409, { error: "Execution deletion is pending." });
-          return true;
-        }
-        run.name = validateRunName(body.name);
-        this._save();
+        const run = this.renameHistoryRun(decodeURIComponent(runMatch[1]), body.name);
         this._sendJson(response, 200, { run });
       } catch (error) {
-        this._sendJson(response, 400, { error: error.message });
+        const status = error.code === "RUN_NOT_FOUND" ? 404 : error.code === "RUN_DELETION_PENDING" ? 409 : 400;
+        this._sendJson(response, status, { error: error.message });
       }
       return true;
     }

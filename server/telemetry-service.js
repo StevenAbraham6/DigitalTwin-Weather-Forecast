@@ -1,4 +1,5 @@
 const fs = require("node:fs");
+const { randomUUID } = require("node:crypto");
 const os = require("node:os");
 const path = require("node:path");
 const util = require("node:util");
@@ -503,7 +504,7 @@ class TelemetryService {
       summary,
     };
     const content = await gzipAsync(Buffer.from(JSON.stringify(document)));
-    await fs.promises.writeFile(this.filePath(run.id), content);
+    await this.writeCompressed(run.id, content);
     run.telemetry = {
       available: true,
       sampleCount: samples.length,
@@ -520,7 +521,18 @@ class TelemetryService {
 
   has(runId) { try { return fs.existsSync(this.filePath(runId)); } catch { return false; } }
   readCompressed(runId) { return fs.promises.readFile(this.filePath(runId)); }
-  writeCompressed(runId, content) { return fs.promises.writeFile(this.filePath(runId), content); }
+  async writeCompressed(runId, content, validate) {
+    if (validate) validate(JSON.parse((await gunzipAsync(content)).toString("utf8")));
+    const file = this.filePath(runId);
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    try {
+      await fs.promises.writeFile(temporary, content);
+      await fs.promises.rename(temporary, file);
+    } catch (error) {
+      await fs.promises.rm(temporary, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
   remove(runId) { return fs.promises.rm(this.filePath(runId), { force: true }); }
   async read(runId) { return JSON.parse((await gunzipAsync(await this.readCompressed(runId))).toString("utf8")); }
 }

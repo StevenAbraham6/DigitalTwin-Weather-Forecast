@@ -91,10 +91,22 @@ async function call(service, method, pathname, body, headers = {}) {
   let responseBody;
   const response = {
     writeHead(value) { status = value; },
-    end(value) { responseBody = value ? JSON.parse(value) : null; },
+    end(value) { responseBody = Buffer.isBuffer(value) ? value : value ? JSON.parse(value) : null; },
   };
   assert.equal(await service.handleRequest(request, response, new URL(pathname, "http://local").pathname), true);
   return { status, body: responseBody };
+}
+
+async function clusterFetch(nodes, url, options = {}) {
+  const destination = new URL(url);
+  const service = nodes.get(destination.origin);
+  if (!service) throw new Error(`Node is offline: ${destination.origin}`);
+  const headers = Object.fromEntries(new Headers(options.headers));
+  const body = typeof options.body === "string" ? JSON.parse(options.body) : options.body;
+  const result = await call(service, options.method || "GET", destination.pathname + destination.search, body, headers);
+  return Buffer.isBuffer(result.body)
+    ? new Response(result.body, { status: result.status })
+    : Response.json(result.body, { status: result.status });
 }
 
 async function testHistoryDeletion() {
@@ -171,13 +183,7 @@ async function testHistoryDeletion() {
     const confirmation = "/api/cluster/runs/worker-run/deletion-confirmation";
     assert.equal((await call(master.cluster, "POST", confirmation, { nodeId: slaveProfile.id })).status, 401);
 
-    global.fetch = async (url, options) => {
-      const destination = new URL(url);
-      assert.equal(destination.origin, masterUrl);
-      const headers = Object.fromEntries(new Headers(options.headers));
-      const response = await call(master.cluster, options.method, destination.pathname, JSON.parse(options.body), headers);
-      return Response.json(response.body, { status: response.status });
-    };
+    global.fetch = (url, options) => clusterFetch(new Map([[masterUrl, master.cluster]]), url, options);
     await slave.cluster.registerWithMaster();
     for (const node of [master, slave]) {
       assert.ok(!node.admin.state.runs.some(({ id }) => id === remoteRun.id));
@@ -269,6 +275,114 @@ async function testHistoryDeletion() {
     global.fetch = originalFetch;
     slave?.close();
     master?.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function testClusterHistoryReplication() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "digital-twin-history-replica-"));
+  const originalFetch = global.fetch;
+  const masterUrl = "http://127.0.0.1:9080";
+  const services = new Map();
+  const common = { serverModel: "XE130c M8", config: ["cpu_12c"] };
+  function openNode(id, slot) {
+    const url = `http://127.0.0.1:${9079 + slot}`;
+    const role = slot === 1 ? "master" : "slave";
+    const projectRoot = path.join(root, id);
+    const publishRoot = path.join(projectRoot, "published");
+    const admin = new AdminService({ projectRoot, publishRoot });
+    const cluster = new ClusterService({ projectRoot, publishRoot, adminService: admin, publicUrl: () => url });
+    cluster.profile = { ...common, id, name: id, role, slot, masterUrl: role === "slave" ? masterUrl : null };
+    if (fs.existsSync(cluster.masterCredentialsPath)) {
+      cluster.masterToken = JSON.parse(fs.readFileSync(cluster.masterCredentialsPath, "utf8")).token;
+    }
+    services.set(url, cluster);
+    return { admin, cluster, url, close() { cluster.close(); admin.close(); services.delete(url); } };
+  }
+
+  let master;
+  let first;
+  let second;
+  try {
+    master = openNode("main", 1);
+    first = openNode("first", 2);
+    second = openNode("second", 3);
+    global.fetch = (url, options) => clusterFetch(services, url, options);
+    const mainRun = { id: "main-run", name: "Main forecast", status: "complete", logs: [{ message: "From Main." }] };
+    const firstRun = { id: "first-run", name: "First forecast", nodeId: "first", status: "failed", logs: [{ message: "From First." }] };
+    const secondRun = { id: "second-run", name: "Second forecast", nodeId: "second", status: "canceled", logs: [{ message: "From Second." }] };
+    master.admin.upsertExternalRun(mainRun);
+    master.admin.upsertExternalRun({ id: "queued-run", name: "Queued on Main", status: "queued" });
+    master.admin.upsertExternalRun({ ...secondRun, status: "failed", error: "Master stopped receiving updates." });
+    first.admin.upsertExternalRun(firstRun);
+    second.admin.upsertExternalRun(secondRun);
+    const telemetry = { runId: firstRun.id, nodeId: "first", samples: [{ stage: "inference" }] };
+    await first.cluster.telemetry.writeCompressed(firstRun.id, zlib.gzipSync(JSON.stringify(telemetry)));
+    const ownTelemetry = { runId: mainRun.id, nodeId: "main", samples: [{ stage: "download" }] };
+    await master.cluster.telemetry.writeCompressed(mainRun.id, zlib.gzipSync(JSON.stringify(ownTelemetry)));
+    assert.equal((await call(master.cluster, "GET", "/api/cluster/history/main-run?nodeId=first")).status, 401);
+
+    for (let pass = 0; pass < 3; pass += 1) {
+      await first.cluster.registerWithMaster();
+      await second.cluster.registerWithMaster();
+    }
+    const expectedIds = ["first-run", "main-run", "queued-run", "second-run"];
+    for (const node of [master, first, second]) {
+      const status = await node.cluster.status();
+      assert.deepEqual(status.runs.map((run) => run.id).sort(), expectedIds);
+      assert.deepEqual((await call(node.cluster, "GET", "/api/admin/runs/first-run/telemetry")).body, telemetry);
+      assert.deepEqual((await call(node.cluster, "GET", "/api/admin/runs/main-run/telemetry")).body, ownTelemetry);
+      const recovered = status.runs.find((run) => run.id === "second-run");
+      assert.equal(recovered.logs[0].message, "From Second.");
+      assert.equal(recovered.status, "canceled");
+      assert.equal(status.runs.find((run) => run.id === "main-run").telemetry.available, true);
+    }
+    assert.equal((await first.cluster.status()).activeRuns.length, 0);
+    assert.deepEqual(first.admin.state.runs.map((run) => run.id), ["first-run"], "replicas stay out of local execution state");
+    assert.ok((await master.cluster.status()).nodes.every((node) => node.historySync.synced));
+
+    const firstRename = await call(second.cluster, "PATCH", "/api/admin/runs/first-run", { name: "Renamed from Second" });
+    assert.equal(firstRename.body.run.name, "Renamed from Second");
+    await first.cluster.sendRunToMaster(first.admin.historyRun(firstRun.id), false, true);
+    assert.equal(master.admin.historyRun(firstRun.id).name, "Renamed from Second");
+    const pinMain = await call(first.cluster, "PUT", "/api/admin/runs/main-run/pin", { pinned: true });
+    const pinFirst = await call(second.cluster, "PUT", "/api/admin/runs/first-run/pin", { pinned: true });
+    assert.ok(pinFirst.body.historyPin > pinMain.body.historyPin);
+    assert.equal((await master.cluster.status()).nodes.find((node) => node.id === "second").historySync.synced, false);
+    await first.cluster.registerWithMaster();
+    await second.cluster.registerWithMaster();
+    for (const node of [master, first, second]) {
+      const { runs } = await node.cluster.status();
+      assert.equal(runs.find((run) => run.id === "first-run").name, "Renamed from Second");
+      assert.deepEqual(runs.filter((run) => run.historyPin).sort((a, b) => b.historyPin - a.historyPin).map((run) => run.id),
+        ["first-run", "main-run"]);
+    }
+    await first.cluster.registerWithMaster();
+    await second.cluster.registerWithMaster();
+    assert.ok((await master.cluster.status()).nodes.every((node) => node.historySync.synced));
+
+    second.close();
+    second = openNode("second", 3);
+    const offline = await second.cluster.status();
+    assert.equal(offline.nodes[0].historySync.offline, true);
+    assert.equal(offline.runs.find((run) => run.id === "first-run").name, "Renamed from Second");
+    assert.deepEqual((await call(second.cluster, "GET", "/api/admin/runs/first-run/telemetry")).body, telemetry);
+
+    assert.equal((await call(first.cluster, "DELETE", "/api/admin/runs/main-run", {})).status, 200);
+    assert.equal((await call(first.cluster, "PUT", "/api/admin/runs/first-run/pin", { pinned: false })).status, 200);
+    await first.cluster.registerWithMaster();
+    await second.cluster.registerWithMaster();
+    for (const node of [master, first, second]) {
+      const { runs } = await node.cluster.status();
+      assert.equal(runs.some((run) => run.id === "main-run"), false);
+      assert.equal(runs.find((run) => run.id === "first-run").historyPin, null);
+      assert.equal(node.cluster.telemetry.has(mainRun.id), false);
+    }
+  } finally {
+    global.fetch = originalFetch;
+    master?.close();
+    first?.close();
+    second?.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
@@ -715,6 +829,7 @@ async function main() {
     fs.rmSync(root, { recursive: true, force: true });
   }
   await testHistoryDeletion();
+  await testClusterHistoryReplication();
   await testSnapshotSync();
   console.log("Cluster profiles, execution controls, history, telemetry, forecast transfer, and snapshot replication passed.");
 }
