@@ -653,13 +653,13 @@ function renderCalendar() {
     cell.setAttribute("aria-pressed", String(date === selectedDate));
     if (reuse?.age > 0) {
       cell.dataset.reuse = "";
-      cell.style.setProperty("--fade", `${45 + (REUSE_DAYS - reuse.age) * 4}%`);
+      cell.style.setProperty("--fade", `${100 - (reuse.age - 1) * 75 / (REUSE_DAYS - 1)}%`);
       if (download) description += `, New Execution can reuse ${formatUtc(reuse.snapshot.initializationTime)}`;
     }
     const previewDay = (+day - previewStart) / DAY_MS;
     if (previewDay >= 0 && previewDay <= REUSE_DAYS) {
       cell.dataset.downloadPreview = previewDay === 0 ? "start" : "range";
-      cell.style.setProperty("--preview-fade", `${100 - previewDay * 7}%`);
+      cell.style.setProperty("--preview-fade", `${100 - previewDay * 7.5}%`);
       description += previewDay === 0 ? ", selected download date" : ", in the selected snapshot’s reuse window";
     }
     cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);

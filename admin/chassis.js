@@ -68,7 +68,7 @@ function chassisDetails(node, { run, telemetry, status, slot }) {
   subtitle.append(chassisElement("span", "", node.serverModel), chassisElement("span", "", `Slot ${slot}`));
   content.append(header, subtitle);
 
-  const hardware = [telemetry?.cpu?.model, ...(node.configLabels || [])].filter(Boolean);
+  const hardware = [telemetry?.cpu?.model?.replace(/\(r\)/gi, ""), ...(node.configLabels || [])].filter(Boolean);
   if (hardware.length) content.append(chassisElement("p", "chassis-details-hardware", shortenGpuNames(hardware.join(" · "))));
 
   if (run?.name) {
@@ -94,7 +94,7 @@ function chassisDetails(node, { run, telemetry, status, slot }) {
     const group = chassisElement("div", "chassis-details-gpu");
     const readings = [
       ["GPU usage", formatPercent(gpu.utilizationPercent), gpu.utilizationPercent],
-      ["Video memory", `${formatBytes(gpu.memoryUsedBytes)} / ${formatBytes(gpu.memoryTotalBytes)}`],
+      ["GPU VRAM", `${formatBytes(gpu.memoryUsedBytes)} / ${formatBytes(gpu.memoryTotalBytes)}`],
     ];
     if (Number.isFinite(gpu.temperatureC)) readings.push(["GPU temperature", formatTemperature(gpu.temperatureC)]);
     if (Number.isFinite(gpu.powerWatts)) readings.push(["GPU power", `${Math.round(gpu.powerWatts)} W`]);

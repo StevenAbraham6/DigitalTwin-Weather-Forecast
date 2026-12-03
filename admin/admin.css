@@ -92,7 +92,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .execution-fields label { display: grid; gap: 6px; }
 .execution-description { margin-bottom: 5px; }
 .execution-calendar {
-  --snapshot-reuse: #355d85;
+  --snapshot-reuse: #4b7cad;
   --snapshot-preview: #176b76;
   --snapshot-preview-outline: #7adce6;
   display: grid;
@@ -110,6 +110,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .calendar-day { width: 100%; min-height: 36px; padding: 0; border: 1px solid transparent; border-radius: 6px; color: var(--text); background: var(--control-bg); font-size: .83rem; font-variant-numeric: tabular-nums; }
 .calendar-day:not(:disabled):hover { border-color: var(--accent); }
 .calendar-day[data-kind="saved"], .calendar-mark.saved { background: var(--accent); color: var(--bg); font-weight: 700; }
+.calendar-day[data-kind="saved"]:disabled { opacity: 1; }
 .calendar-day[data-reuse], .calendar-mark.reuse {
   border: 1px solid color-mix(in srgb, var(--accent-border) 36%, var(--control-bg));
 }
@@ -128,7 +129,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .calendar-legend { display: flex; flex-wrap: wrap; gap: 8px 15px; color: var(--muted); font-size: .75rem; }
 .calendar-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .calendar-mark { display: inline-block; width: 16px; height: 11px; border-radius: 3px; }
-.calendar-mark.reuse { background: linear-gradient(90deg, var(--snapshot-reuse), color-mix(in srgb, var(--snapshot-reuse) 45%, var(--control-bg))); }
+.calendar-mark.reuse { background: linear-gradient(90deg, var(--snapshot-reuse), color-mix(in srgb, var(--snapshot-reuse) 25%, var(--control-bg))); }
 .storm-icon-definitions { position: absolute; width: 0; height: 0; }
 .storm-legend { margin-top: 10px; align-items: center; }
 .storm-legend .storm-legend-label { color: var(--text); font-weight: 600; }
