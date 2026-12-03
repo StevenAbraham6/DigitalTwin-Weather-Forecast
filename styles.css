@@ -37,7 +37,7 @@ body {
 
 .city-search {
   position: absolute;
-  top: calc(var(--globe-overlay-inset) + 52px);
+  top: var(--globe-overlay-inset);
   left: var(--globe-overlay-inset);
   width: 44px;
   z-index: 5;
@@ -91,7 +91,7 @@ body {
 
 .fullscreen-toggle {
   position: absolute;
-  top: var(--globe-overlay-inset);
+  top: calc(var(--globe-overlay-inset) + 52px);
   left: var(--globe-overlay-inset);
   z-index: 5;
   width: 44px;
@@ -807,7 +807,7 @@ button:hover {
 }
 
 .stage.ipad-controller-connected .legend-disclosure {
-  top: calc(var(--globe-overlay-inset) + 52px);
+  top: calc(var(--globe-overlay-inset) + 104px);
 }
 
 .stage.ipad-controller-connected .controls {

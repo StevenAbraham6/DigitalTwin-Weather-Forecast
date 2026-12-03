@@ -11,11 +11,6 @@
     <main class="stage">
       <canvas id="earth-canvas" aria-label="Animated 3D Earth with forecast weather overlay"></canvas>
 
-      <button id="fullscreen-toggle" class="globe-overlay-toggle fullscreen-toggle" type="button" aria-label="Enter full screen" title="Enter full screen" aria-pressed="false">
-        <svg class="fullscreen-enter-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
-        <svg class="fullscreen-exit-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4M15 4v5h5M20 15h-5v5M9 20v-5H4"/></svg>
-      </button>
-
       <form class="city-search" id="city-search" role="search">
         <div class="city-search-bar">
           <button id="city-search-toggle" class="globe-overlay-toggle" type="button" aria-label="Open city search" aria-expanded="false" aria-controls="city-search-fields" aria-keyshortcuts="Meta+F Control+F">
@@ -37,6 +32,11 @@
         <div id="city-results" class="city-results" role="listbox" hidden></div>
         <span id="city-search-message" class="city-search-message" aria-live="polite"></span>
       </form>
+
+      <button id="fullscreen-toggle" class="globe-overlay-toggle fullscreen-toggle" type="button" aria-label="Enter full screen" title="Enter full screen" aria-pressed="false">
+        <svg class="fullscreen-enter-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+        <svg class="fullscreen-exit-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4M15 4v5h5M20 15h-5v5M9 20v-5H4"/></svg>
+      </button>
 
       <aside class="location-panel" id="location-panel" aria-live="polite" hidden>
           <button id="location-close" class="icon-button" type="button" title="Close location forecast" aria-label="Close location forecast">&times;</button>

@@ -117,8 +117,8 @@ const globeRaycaster = new THREE.Raycaster();
 const globePointer = new THREE.Vector2();
 
 const root = new THREE.Group();
-root.rotation.y = -0.55;
-root.rotation.x = 0.06;
+// Default/reset view centers on central Europe (about 50°N, 10°E).
+root.rotation.set(1.6963732, -0.6994927, -0.7560121);
 scene.add(root);
 const baseRotation = { x: root.rotation.x, y: root.rotation.y, z: root.rotation.z };
 
