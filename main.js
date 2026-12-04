@@ -1153,16 +1153,17 @@ function updateForecastStatus() {
   const current = forecastNodes.find((candidate) => candidate.id === node.id);
   const failed = current && forecastLoadFailed(current);
   const replacement = readyForecastReplacement();
-  const canApply = Boolean(replacement && (!isPlaying || isForecastScrubbing() || forecastFrames.length < 2));
   const buffering = pendingFrame || (isPlaying && activeFrame === 0 && !hasPlaybackBuffer());
-  const updating = replacement || (current?.forecastRunId && current.forecastRunId !== manifest.runId);
+  const updating = current?.forecastRunId && current.forecastRunId !== manifest.runId;
   let message = "";
-  if (buffering && !canApply) message = failed ? "Forecast frame unavailable. Retrying…" : "Buffering forecast…";
-  else if (complete && updating && !canApply) {
-    message = failed ? "Forecast update delayed. Showing the previous run." : "Updating forecast…";
+  if (!replacement) {
+    if (buffering) message = failed ? "Forecast frame unavailable. Retrying…" : "Buffering forecast…";
+    else if (complete && updating) {
+      message = failed ? "Forecast update delayed. Showing the previous run." : "Updating forecast…";
+    }
   }
   if (textureStatus.textContent !== message) textureStatus.textContent = message;
-  forecastReadyButton.hidden = !canApply;
+  forecastReadyButton.hidden = !replacement;
 }
 
 function activateForecast(run) {
@@ -1389,7 +1390,6 @@ renderer.setAnimationLoop(() => {
   }
 
   advanceForecast(delta);
-  if (!forecastReadyButton.hidden && isPlaying && !isForecastScrubbing() && forecastFrames.length > 1) updateForecastStatus();
 
   if (targetRotation) {
     root.rotation.x = dampAngle(root.rotation.x, targetRotation.x, delta, 4.6);

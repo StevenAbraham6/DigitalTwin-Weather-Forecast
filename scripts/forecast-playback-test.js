@@ -168,6 +168,7 @@ async function startupAndReplacement() {
   globe.document.hidden = false;
   globe.element("#forecast-ready").listeners.get("click")();
   assert.equal(globe.run("displayedForecast.manifest.runId"), "worker-2");
+  assert.equal(globe.element("#forecast-ready").hidden, true);
   assert.equal(globe.run("isPlaying"), false);
   assert.equal(globe.run("weatherVisible"), false);
   assert.equal(globe.run("activeFrame"), 0);
@@ -176,7 +177,13 @@ async function startupAndReplacement() {
   globe.publish("xe150", "worker-3", -20);
   await globe.run("refreshForecastNodes()");
   await until(() => globe.run("readyForecasts.get('xe150').manifest.runId") === "worker-3");
-  globe.run("for (let frame = 1; frame < 5; frame++) advanceForecast(0.36)");
+  assert.equal(globe.element("#forecast-ready").hidden, false, "autoplay displays a ready replacement");
+  globe.run("scrubForecastTo(1)");
+  globe.advanceTime();
+  globe.run("advanceForecast(0.36)");
+  assert.equal(globe.run("activeFrame"), 2);
+  assert.equal(globe.element("#forecast-ready").hidden, false, "the button stays visible after scrubbing ends");
+  globe.run("advanceForecast(0.36); advanceForecast(0.36)");
   assert.equal(globe.run("activeFrame"), 4);
   assert.equal(globe.run("displayedForecast.manifest.runId"), "worker-2");
   globe.run("executeRemoteCommand({ type: controllerProtocol.COMMANDS.TIMELINE_SCRUB_SET, scrubbing: true }, 1); advanceForecast(0.36)");
@@ -187,6 +194,7 @@ async function startupAndReplacement() {
   globe.run("advanceForecast(0.36)");
   assert.equal(globe.run("displayedForecast.manifest.runId"), "worker-3");
   assert.equal(globe.run("activeFrame"), 0);
+  assert.equal(globe.element("#forecast-ready").hidden, true, "the button clears when autoplay applies the replacement");
 
   const reloaded = createGlobe(session);
   const mainAfterReload = reloaded.publish("main", "main-1");
