@@ -333,6 +333,19 @@ dayNight.addEventListener("click", () => sendCommand({ type: protocol.COMMANDS.E
 earthRotation.addEventListener("click", () => sendCommand({ type: protocol.COMMANDS.EARTH_ROTATION_SET, rotating: !currentState?.earth.rotating }));
 playback.addEventListener("click", () => sendCommand({ type: protocol.COMMANDS.PLAYBACK_SET, playing: !currentState?.playback.playing }));
 timelineSlider.addEventListener("input", () => sendCommand({ type: protocol.COMMANDS.TIMELINE_FRAME_SET, frame: Number(timelineSlider.value) }));
+let timelineScrubPointer = null;
+timelineSlider.addEventListener("pointerdown", (event) => {
+  timelineScrubPointer = event.pointerId;
+  sendCommand({ type: protocol.COMMANDS.TIMELINE_SCRUB_SET, scrubbing: true });
+});
+function stopTimelineScrub(event) {
+  if (timelineScrubPointer === null || (event.type !== "blur" && event.pointerId !== timelineScrubPointer)) return;
+  timelineScrubPointer = null;
+  sendCommand({ type: protocol.COMMANDS.TIMELINE_SCRUB_SET, scrubbing: false });
+}
+window.addEventListener("pointerup", stopTimelineScrub);
+window.addEventListener("pointercancel", stopTimelineScrub);
+window.addEventListener("blur", stopTimelineScrub);
 
 function syncOptions(select, options, value) {
   const signature = JSON.stringify(options);

@@ -165,9 +165,11 @@ array views to the existing renderer. While an older schema 1.0 run remains the
 latest published forecast, the UI can still read its JSON surface frames; new
 schema 2.0 runs automatically use the binary path.
 
-The UI loads frames as playback reaches them and retains them in its existing
-in-memory cache. This binary-format cutover intentionally does not add
-prefetching, persistent browser storage, or byte-budget eviction.
+On a fresh tab, the globe prepares the full Main forecast before starting
+playback. It tries the other nodes if Main cannot load, and opens without
+weather if no forecast loads. The globe prepares the latest forecasts for
+other nodes one run at a time and keeps them in memory for fast switching.
+The timeline advances with the weather frames that are ready to display.
 
 ## City selection
 

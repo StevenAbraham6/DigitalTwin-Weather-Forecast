@@ -6,6 +6,9 @@ const dataStatus = document.querySelector("#forecast-data-status");
 const sampleDateLabel = document.querySelector("#forecast-sample-date");
 const timeLabel = document.querySelector("#forecast-time");
 const textureStatus = document.querySelector("#texture-status");
+const forecastReadyButton = document.querySelector("#forecast-ready");
+const forecastStartup = document.querySelector("#forecast-startup");
+const forecastStartupProgress = document.querySelector("#forecast-startup-progress");
 const playToggle = document.querySelector("#play-toggle");
 const earthRotationToggle = document.querySelector("#earth-rotation-toggle");
 const weatherToggle = document.querySelector("#weather-toggle");
@@ -191,12 +194,20 @@ const windStreamlines = makeWindStreamlines(windParticleCount, 6);
 root.add(windStreamlines.lines);
 
 const pipelineLayers = new Map();
-const pipelineSurfaceCache = new Map();
-let pipelineManifest = null;
-let pipelineRefreshPromise = null;
+const readyForecasts = new Map();
+const failedForecasts = new Map();
+const forecastNodeKey = "digital-twin-earth.node-source";
+const forecastStartupKey = "digital-twin-earth.forecast-startup";
+const forecastPollMs = 15_000;
+const forecastFrameConcurrency = 3;
+const startupBufferFrames = 4;
+let forecastNodes = [];
+let forecastLoad = null;
+let displayedForecast = null;
+let refreshingForecastNodes = false;
+let startupPending = openForecastStartup();
 let forecastFrames = [];
-let activeWeatherSource = "pipeline-unavailable";
-let requestedWeatherSource = localStorage.getItem("digital-twin-earth.node-source") || "";
+let requestedWeatherSource = startupPending ? "" : savedForecastNode();
 let nodeSourcesSignature = "";
 const layerPreferencesKey = "digital-twin-earth.layer-preferences";
 let layerPreferences = {};
@@ -214,12 +225,17 @@ let isPlaying = true;
 let earthRotationEnabled = true;
 let activeFrame = 0;
 let frameTimer = 0;
+let pendingFrame = null;
+let localScrubPointer = null;
+let remoteScrubbing = false;
+let lastScrubAt = -Infinity;
 let pointerDown = false;
 let previousPointerX = 0;
 let previousPointerY = 0;
 let pointerStartX = 0;
 let pointerStartY = 0;
 let weatherVisible = false;
+let weatherWanted = true;
 let selectedCity = null;
 let locationLookupRequest = 0;
 let targetRotation = null;
@@ -242,11 +258,10 @@ let lastRemoteCameraSequence = -1;
 let remoteCameraIntent = { pan: 0, tilt: 0, zoom: 0 };
 let remoteCameraInputAt = 0;
 
-initializeNodeSources();
-window.setInterval(refreshLatestPipeline, 60_000);
-window.setInterval(initializeNodeSources, 15_000);
+refreshForecastNodes();
+window.setInterval(refreshForecastNodes, forecastPollMs);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) refreshLatestPipeline();
+  if (!document.hidden) refreshForecastNodes();
 });
 
 playToggle.addEventListener("click", () => {
@@ -260,7 +275,18 @@ earthRotationToggle.addEventListener("click", () => {
 resetViewButton.addEventListener("click", resetCameraView);
 
 slider.addEventListener("input", () => {
-  updateFrame(Number(slider.value));
+  scrubForecastTo(Number(slider.value));
+});
+slider.addEventListener("pointerdown", (event) => {
+  localScrubPointer = event.pointerId;
+  startForecastScrub();
+});
+window.addEventListener("pointerup", endLocalForecastScrub);
+window.addEventListener("pointercancel", endLocalForecastScrub);
+window.addEventListener("blur", () => { localScrubPointer = null; });
+forecastReadyButton.addEventListener("click", () => {
+  const replacement = readyForecastReplacement();
+  if (replacement) activateForecast(replacement);
 });
 
 weatherToggle.addEventListener("click", () => {
@@ -312,7 +338,7 @@ citySearchToggle.addEventListener("click", () => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (controllerConnected || event.defaultPrevented || event.isComposing) return;
+  if (startupPending || controllerConnected || event.defaultPrevented || event.isComposing) return;
   if (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
     event.preventDefault();
     openCitySearch();
@@ -455,7 +481,10 @@ connectControllerService();
 
 function setPlaying(value) {
   isPlaying = Boolean(value);
+  if (!isPlaying && pendingFrame && !pendingFrame.manual) pendingFrame = null;
+  frameTimer = 0;
   setControlState(playToggle, isPlaying, isPlaying ? "Weather timeline playing" : "Weather timeline paused");
+  updateForecastStatus();
   publishControlState();
 }
 
@@ -466,19 +495,22 @@ function setEarthRotation(value) {
 }
 
 function setWeatherVisibility(value) {
-  weatherVisible = Boolean(value);
+  weatherWanted = Boolean(value);
+  weatherVisible = weatherWanted && Boolean(displayedForecast);
+  const windWasVisible = windStreamlines.lines.visible;
   setLayerVisibility();
+  if (!windWasVisible && windStreamlines.lines.visible) refreshWindTrailsForFrame(activeFrame);
   setControlState(weatherToggle, weatherVisible, weatherVisible ? "Forecast layers on" : "Forecast layers off");
   publishControlState();
 }
 
 function selectWeatherSource(source) {
-  if (![...weatherSourceSelect.options].some((option) => option.value === source)) return;
-  requestedWeatherSource = source;
-  weatherSourceSelect.value = source;
-  localStorage.setItem("digital-twin-earth.node-source", requestedWeatherSource);
-  setWeatherSource(requestedWeatherSource);
-  publishControlState({ sourceStatus: "loading" });
+  if (startupPending || ![...weatherSourceSelect.options].some((option) => option.value === source)) return false;
+  setRequestedForecastNode(source);
+  reconcileForecastDisplay();
+  scheduleForecastLoad();
+  publishControlState();
+  return true;
 }
 
 function setDayNight(value) {
@@ -549,7 +581,9 @@ function setWeatherLayer(layerId, visible) {
 
 function applyLayerSelection() {
   saveLayerPreferences();
+  const windWasVisible = windStreamlines.lines.visible;
   setLayerVisibility();
+  if (!windWasVisible && windStreamlines.lines.visible) refreshWindTrailsForFrame(activeFrame);
   previewLayerLegend();
   publishControlState();
 }
@@ -571,7 +605,7 @@ function controllerState(extra = {}) {
     weather: {
       visible: weatherVisible,
       requestedSource: requestedWeatherSource,
-      activeSource: activeWeatherSource,
+      activeSource: displayedForecast?.node.id ?? "pipeline-unavailable",
       layers: layerInputs.map((input) => ({
         id: input.dataset.layer,
         label: input.parentElement?.textContent.trim() || input.dataset.layer,
@@ -610,6 +644,7 @@ function publishControlState(extra) {
 
 function setControllerStatus(message, connected = false) {
   controllerConnected = connected;
+  if (!connected) remoteScrubbing = false;
   if (connected) closeCitySearch();
   stage.classList.toggle("ipad-controller-connected", connected);
   controllerPanelEyebrow.hidden = connected;
@@ -719,9 +754,13 @@ function executeRemoteCommand(command, id) {
     case commands.TIMELINE_FRAME_SET: {
       const frame = Math.round(Number(command.frame));
       if (!Number.isFinite(frame) || frame < 0 || frame >= forecastFrames.length || slider.disabled) accepted = false;
-      else updateFrame(frame);
+      else scrubForecastTo(frame);
       break;
     }
+    case commands.TIMELINE_SCRUB_SET:
+      remoteScrubbing = Boolean(command.scrubbing);
+      startForecastScrub();
+      break;
     case commands.PLAYBACK_SET:
       setPlaying(command.playing);
       break;
@@ -732,7 +771,7 @@ function executeRemoteCommand(command, id) {
       setWeatherVisibility(command.visible);
       break;
     case commands.WEATHER_SOURCE_SET:
-      selectWeatherSource(command.source);
+      accepted = selectWeatherSource(command.source);
       break;
     case commands.WEATHER_LAYER_SET:
       setWeatherLayer(command.layer, command.visible);
@@ -746,117 +785,218 @@ function executeRemoteCommand(command, id) {
   sendControllerMessage({ type: "command.result", id, accepted });
 }
 
-async function setWeatherSource(mode) {
-  const request = mode;
-  const option = weatherSourceSelect.selectedOptions[0];
-  textureStatus.textContent = "Loading forecast pipeline...";
+function openForecastStartup() {
   try {
-    if (!mode || !option?.dataset.forecastUrl) throw new Error("No forecast node selected");
-    const pipeline = await loadPipelineForecast(mode);
-    if (request !== requestedWeatherSource) return;
-    activatePipeline(pipeline, {
-      mode: "pipeline",
-      label: `${option.textContent} · Google GraphCast Small`,
-      status: "",
-      cityNote: `Google GraphCast Small forecast from ${option.textContent}`,
-    });
+    if (sessionStorage.getItem(forecastStartupKey)) return false;
+    sessionStorage.setItem(forecastStartupKey, "1");
   } catch (error) {
-    if (request !== requestedWeatherSource) return;
-    console.warn("Forecast pipeline could not load", error);
-    activateUnavailablePipeline({
-      label: option?.textContent || "Selected node",
-      message: "The selected node has not published forecast data yet.",
-      status: "Forecast data unavailable.",
-    });
+    console.warn("Could not save forecast startup state", error);
+  }
+  forecastStartup.hidden = false;
+  stage.inert = true;
+  return true;
+}
+
+function savedForecastNode() {
+  try {
+    return sessionStorage.getItem(forecastNodeKey) || localStorage.getItem(forecastNodeKey) || "";
+  } catch {
+    return "";
   }
 }
 
-async function initializeNodeSources() {
+function setRequestedForecastNode(id) {
+  requestedWeatherSource = id;
+  weatherSourceSelect.value = id;
   try {
-    const response = await fetchJson(new URL("./api/nodes", window.location.href), { cache: "no-store" });
-    const nodes = (response.nodes || []).filter((node) => node.self || node.connected);
-    const signature = nodes.map((node) => `${node.id}:${node.name}:${node.connected}`).join("|");
-    if (signature === nodeSourcesSignature) return;
-    const previousSource = requestedWeatherSource;
-    weatherSourceSelect.replaceChildren(...nodes.map((node) => {
-      const option = document.createElement("option");
-      option.value = node.id;
-      option.textContent = `${node.name}${node.self ? " (master)" : ""}`;
-      option.dataset.forecastUrl = node.self
-        ? new URL("./forecasts/", window.location.href).href
-        : new URL(`./node-forecasts/${encodeURIComponent(node.id)}/`, window.location.href).href;
-      return option;
-    }));
-    if (!nodes.length) throw new Error("No configured nodes are available");
-    if (!nodes.some((node) => node.id === requestedWeatherSource)) requestedWeatherSource = nodes[0].id;
-    weatherSourceSelect.value = requestedWeatherSource;
-    localStorage.setItem("digital-twin-earth.node-source", requestedWeatherSource);
-    nodeSourcesSignature = signature;
-    if (!pipelineManifest || previousSource !== requestedWeatherSource) await setWeatherSource(requestedWeatherSource);
+    sessionStorage.setItem(forecastNodeKey, id);
+    localStorage.setItem(forecastNodeKey, id);
   } catch (error) {
-    console.warn("Could not load cluster nodes", error);
-    activateUnavailablePipeline({ label: "Cluster unavailable", message: "Connected nodes could not be loaded.", status: "Node service unavailable." });
+    console.warn("Could not save forecast node selection", error);
   }
 }
 
-async function loadPipelineForecast(source = requestedWeatherSource) {
-  const option = [...weatherSourceSelect.options].find((candidate) => candidate.value === source);
-  if (!option?.dataset.forecastUrl) throw new Error("Forecast node is unavailable");
-  const { catalog, catalogUrl } = await loadForecastCatalog(new URL("catalog.json", option.dataset.forecastUrl));
-  const model = catalog.models?.[0];
-  if (!model?.latestManifestPath) throw new Error("Forecast catalog has no model manifest");
-  const { manifest, manifestUrl } = await loadForecastManifest(model, catalogUrl);
+function syncForecastNodeOptions() {
+  const selectable = forecastNodes.filter((node) => node.self || node.connected || node.id === requestedWeatherSource);
+  const signature = JSON.stringify(selectable.map(({ id, name, self }) => [id, name, self]));
+  if (signature === nodeSourcesSignature) return false;
+  nodeSourcesSignature = signature;
+  weatherSourceSelect.replaceChildren(...selectable.map((node) => new Option(
+    `${node.name}${node.self && node.role === "master" ? " (master)" : ""}`,
+    node.id,
+  )));
+  weatherSourceSelect.value = requestedWeatherSource;
+  return true;
+}
+
+async function refreshForecastNodes() {
+  if (refreshingForecastNodes) return;
+  refreshingForecastNodes = true;
+  let optionsChanged = false;
+  try {
+    const url = new URL("./api/nodes", window.location.href);
+    const response = await fetchForecastAsset(url, "json", undefined, "no-store");
+    forecastNodes = response.nodes || [];
+    const nodeIds = new Set(forecastNodes.map((node) => node.id));
+    for (const id of readyForecasts.keys()) {
+      if (!nodeIds.has(id)) readyForecasts.delete(id);
+    }
+    for (const id of failedForecasts.keys()) {
+      if (!nodeIds.has(id)) failedForecasts.delete(id);
+    }
+    optionsChanged = syncForecastNodeOptions();
+    const main = forecastNodes.find((node) => node.self);
+    const connected = forecastNodes.filter((node) => !node.self && node.connected);
+    if (startupPending) {
+      const candidates = (main ? [main, ...connected] : connected)
+        .filter((node) => node.forecastAvailable !== false);
+      for (const node of candidates) {
+        forecastStartupProgress.removeAttribute("value");
+        const prepared = await startForecastLoad(node);
+        if (!prepared) continue;
+        setRequestedForecastNode(node.id);
+        activateForecast(prepared);
+        break;
+      }
+      if (!displayedForecast) setRequestedForecastNode(main?.id ?? connected[0]?.id ?? "");
+    } else if (!requestedWeatherSource || (!displayedForecast && !nodeIds.has(requestedWeatherSource))) {
+      setRequestedForecastNode(main?.id ?? connected[0]?.id ?? "");
+    }
+  } catch (error) {
+    console.warn("Could not check for node forecasts", error);
+    if (!displayedForecast) showForecastUnavailable("Forecasts are unavailable right now", "Cluster could not be reached.");
+    return;
+  } finally {
+    refreshingForecastNodes = false;
+    if (startupPending) {
+      startupPending = false;
+      forecastStartup.hidden = true;
+      stage.inert = false;
+    }
+  }
+  reconcileForecastDisplay();
+  scheduleForecastLoad();
+  if (optionsChanged) publishControlState();
+}
+
+function forecastNeedsLoading(node) {
+  if (!node || node.forecastAvailable === false) return false;
+  const ready = readyForecasts.get(node.id);
+  if (ready && (!node.forecastRunId || ready.manifest.runId === node.forecastRunId)) return false;
+  const failure = failedForecasts.get(node.id);
+  return !failure || failure.runId !== node.forecastRunId || Date.now() >= failure.retryAt;
+}
+
+function forecastLoadFailed(node) {
+  const failure = failedForecasts.get(node.id);
+  return Boolean(failure && failure.runId === node.forecastRunId);
+}
+
+function scheduleForecastLoad() {
+  if (startupPending) return;
+  const selected = forecastNodes.find((node) => node.id === requestedWeatherSource);
+  const next = forecastNeedsLoading(selected) ? selected
+    : forecastNodes.find((node) => (node.self || node.connected) && forecastNeedsLoading(node));
+  if (forecastLoad) {
+    const current = forecastNodes.find((node) => node.id === forecastLoad.node.id);
+    const superseded = current?.forecastRunId && current.forecastRunId !== forecastLoad.node.forecastRunId;
+    if (!current || superseded || (next === selected && next && next.id !== forecastLoad.node.id)) {
+      forecastLoad.cancelled = true;
+      forecastLoad.controller.abort();
+    }
+  } else if (next) {
+    void startForecastLoad(next);
+  }
+}
+
+async function startForecastLoad(node) {
+  const load = { node, controller: new AbortController(), run: null, cancelled: false };
+  forecastLoad = load;
+  try {
+    const { manifest, manifestUrl, binary } = await loadForecastManifest(node, load.controller.signal);
+    const displayed = displayedForecast;
+    const run = displayed?.node.id === node.id && displayed.manifest.runId === manifest.runId && !displayed.complete
+      ? displayed
+      : { node, manifest, manifestUrl, binary, surfaces: [], loaded: 0, complete: false };
+    load.run = run;
+    await loadForecastFrames(load);
+    if (load.cancelled) return null;
+    run.complete = true;
+    failedForecasts.delete(node.id);
+    readyForecasts.set(node.id, run);
+    return run;
+  } catch (error) {
+    if (!load.cancelled) {
+      failedForecasts.set(node.id, { runId: node.forecastRunId, retryAt: Date.now() + forecastPollMs });
+      console.warn(`Could not load forecast from ${node.name}`, error);
+    }
+    return null;
+  } finally {
+    forecastLoad = null;
+    if (!startupPending) {
+      reconcileForecastDisplay();
+      scheduleForecastLoad();
+    }
+  }
+}
+
+async function loadForecastManifest(node, signal) {
+  const root = node.self ? new URL("./forecasts/", window.location.href)
+    : new URL(`./node-forecasts/${encodeURIComponent(node.id)}/`, window.location.href);
+  let manifestUrl;
+  if (node.forecastManifestPath) {
+    manifestUrl = new URL(node.forecastManifestPath, root);
+  } else {
+    const catalogUrl = new URL("catalog.json", root);
+    const catalog = await fetchForecastAsset(catalogUrl, "json", signal, "no-store");
+    const model = catalog.models?.[0];
+    if (!model?.latestManifestPath) throw new Error("Forecast catalog has no model manifest");
+    manifestUrl = new URL(model.latestManifestPath, catalogUrl);
+  }
+  let manifest = await fetchForecastAsset(manifestUrl, "json", signal, "no-store");
+  if (manifest.manifestPath) {
+    manifestUrl = new URL(manifest.manifestPath, manifestUrl);
+    manifest = await fetchForecastAsset(manifestUrl, "json", signal, "no-store");
+  }
+  if (!Number.isFinite(Date.parse(manifest.initializationTime))) throw new Error("Invalid forecast initialization time");
+  if (node.forecastRunId && node.forecastRunId !== manifest.runId) throw new Error("The published forecast changed");
+  let binary;
   if (isBinaryForecastManifest(manifest)) {
-    if (!forecastBinary) throw new Error("Float32 forecast decoder could not load");
-    forecastBinary.validateManifest(manifest);
+    binary = forecastBinary.validateManifest(manifest);
   } else if (!isLegacyJsonForecastManifest(manifest)) {
     throw new Error(`Unsupported forecast manifest schema ${manifest?.schemaVersion ?? "unknown"}`);
   }
-  const surface = await loadPipelineSurfaceFrame(0, manifest, manifestUrl);
-  return { manifest, model, manifestUrl, surface };
+  return { manifest, manifestUrl, binary };
 }
 
-async function refreshLatestPipeline() {
-  if (!requestedWeatherSource || document.hidden || pipelineRefreshPromise) return;
-  const source = requestedWeatherSource;
-  const request = loadPipelineForecast(source);
-  pipelineRefreshPromise = request;
+async function loadForecastFrames(load) {
+  const { run, controller } = load;
+  const total = run.manifest.leadTimesHours.length;
+  const pending = new Set(Array.from({ length: total }, (_, index) => index).filter((index) => !run.surfaces[index]));
+  if (startupPending) {
+    forecastStartupProgress.max = total;
+    forecastStartupProgress.value = run.loaded;
+  }
+  const workers = Array.from({ length: Math.min(forecastFrameConcurrency, pending.size) }, async () => {
+    while (pending.size && !controller.signal.aborted) {
+      const priority = displayedForecast === run ? pendingFrame?.index : undefined;
+      const index = pending.has(priority) ? priority : pending.values().next().value;
+      pending.delete(index);
+      const surface = await fetchForecastFrame(run, index, controller.signal);
+      if (controller.signal.aborted) return;
+      run.surfaces[index] = surface;
+      run.loaded++;
+      if (startupPending) forecastStartupProgress.value = run.loaded;
+      else if (run.node.id === requestedWeatherSource) reconcileForecastDisplay();
+    }
+  });
   try {
-    const pipeline = await request;
-    if (source !== requestedWeatherSource || pipeline.manifest.runId === pipelineManifest?.runId) return;
-    const option = weatherSourceSelect.selectedOptions[0];
-    activatePipeline(pipeline, {
-      mode: "pipeline",
-      label: `${option?.textContent || "Selected node"} · Google GraphCast Small`,
-      status: "",
-      cityNote: `Google GraphCast Small forecast from ${option?.textContent || "selected node"}`,
-    });
-    publishControlState();
+    await Promise.all(workers);
   } catch (error) {
-    console.warn("Could not check for a newer forecast run", error);
-  } finally {
-    if (pipelineRefreshPromise === request) pipelineRefreshPromise = null;
+    controller.abort();
+    await Promise.allSettled(workers);
+    throw error;
   }
-}
-
-async function loadForecastCatalog(catalogUrl = new URL("./forecasts/catalog.json", window.location.href)) {
-  return { catalog: await fetchJson(catalogUrl, { cache: "no-store" }), catalogUrl };
-}
-
-async function loadForecastManifest(model, catalogUrl) {
-  const latestUrl = new URL(model.latestManifestPath, catalogUrl);
-  let manifest = await fetchJson(latestUrl, { cache: "no-store" });
-  let manifestUrl = latestUrl;
-  if (manifest.manifestPath) {
-    manifestUrl = new URL(manifest.manifestPath, latestUrl);
-    manifest = await fetchJson(manifestUrl);
-  }
-  return { manifest, manifestUrl };
-}
-
-function pipelineSurfaceCacheKey(manifest, frameIndex) {
-  const leadHours = manifest?.leadTimesHours?.[frameIndex];
-  return `${manifest?.runId ?? manifest?.initializationTime ?? "unknown"}:${leadHours ?? frameIndex}`;
 }
 
 function isBinaryForecastManifest(manifest) {
@@ -881,52 +1021,31 @@ function validateLegacyJsonSurface(surface, manifest, leadHours) {
   return surface;
 }
 
-function loadPipelineSurfaceFrame(frameIndex, manifest = pipelineManifest, manifestUrl = pipelineManifest?._url, cache = pipelineSurfaceCache) {
-  const cacheKey = pipelineSurfaceCacheKey(manifest, frameIndex);
-  const cached = cache.get(cacheKey);
-  if (cached) return cached instanceof Promise ? cached : Promise.resolve(cached);
-  const leadHours = manifest?.leadTimesHours?.[frameIndex];
-  if (leadHours === undefined) return Promise.reject(new Error("Unknown forecast lead time"));
-  let request;
-  if (isBinaryForecastManifest(manifest)) {
-    let file;
-    try {
-      file = forecastBinary.frameFile(manifest, leadHours);
-    } catch (error) {
-      return Promise.reject(error);
-    }
-    const url = new URL(file.path, new URL(".", manifestUrl));
-    request = fetchArrayBuffer(url).then((buffer) => forecastBinary.parseSnapshot(manifest, leadHours, buffer));
-  } else if (isLegacyJsonForecastManifest(manifest)) {
-    const path = manifest.uiSurface.pathTemplate.replaceAll("{leadHours}", String(leadHours));
-    const url = new URL(path, new URL(".", manifestUrl));
-    request = fetchJson(url).then((surface) => validateLegacyJsonSurface(surface, manifest, leadHours));
-  } else {
-    return Promise.reject(new Error("Unsupported forecast surface format"));
+async function fetchForecastFrame({ manifest, manifestUrl, binary }, index, signal) {
+  const leadHours = manifest.leadTimesHours[index];
+  if (binary) {
+    const url = new URL(binary.filesByLead.get(leadHours).path, manifestUrl);
+    const buffer = await fetchForecastAsset(url, "arrayBuffer", signal, "no-store");
+    return forecastBinary.parseSnapshot(manifest, leadHours, buffer);
   }
-  cache.set(cacheKey, request);
-  request.then(
-    (surface) => { if (cache.get(cacheKey) === request) cache.set(cacheKey, surface); },
-    () => { if (cache.get(cacheKey) === request) cache.delete(cacheKey); },
-  );
-  return request;
+  const path = manifest.uiSurface.pathTemplate.replaceAll("{leadHours}", String(leadHours));
+  const surface = await fetchForecastAsset(new URL(path, manifestUrl), "json", signal, "no-store");
+  return validateLegacyJsonSurface(surface, manifest, leadHours);
 }
 
-async function fetchJson(url, options) {
-  const response = await fetch(url, options);
-  if (!response.ok) throw new Error(`Could not load ${url.pathname}`);
-  return response.json();
-}
-
-async function fetchArrayBuffer(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Could not load ${url.pathname}`);
-  return response.arrayBuffer();
+async function fetchForecastAsset(url, type, signal, cache) {
+  const timeout = AbortSignal.timeout(forecastPollMs);
+  const response = await fetch(url, {
+    cache,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  if (!response.ok) throw new Error(`Could not load ${url.pathname} (HTTP ${response.status})`);
+  return response[type]();
 }
 
 function samplePipelineForecast(lon, lat, frameIndex) {
-  const surface = pipelineSurfaceCache.get(pipelineSurfaceCacheKey(pipelineManifest, frameIndex));
-  if (!surface || surface instanceof Promise) return { temperature: null, rain: null, pressure: null, windU: null, windV: null };
+  const surface = displayedForecast?.surfaces[frameIndex];
+  if (!surface) return { temperature: null, rain: null, pressure: null, windU: null, windV: null };
   return {
     temperature: samplePipelineField(surface, "temperature", lon, lat),
     rain: samplePipelineField(surface, "rain", lon, lat),
@@ -954,12 +1073,6 @@ function samplePipelineField(surface, fieldName, lon, lat) {
   const tx = x - x0;
   const ty = y - y0;
   return (cells[0] * (1 - tx) + cells[1] * tx) * (1 - ty) + (cells[2] * (1 - tx) + cells[3] * tx) * ty;
-}
-
-function makePipelineForecastFrame(frameIndex) {
-  const surface = pipelineSurfaceCache.get(pipelineSurfaceCacheKey(pipelineManifest, frameIndex));
-  if (!surface || surface instanceof Promise) return null;
-  return Object.fromEntries(Object.keys(surface.fields).map((field) => [field, makePipelineScalarTexture(surface, field)]));
 }
 
 function makePipelineScalarTexture(surface, fieldName) {
@@ -992,28 +1105,86 @@ function makePipelineScalarTexture(surface, fieldName) {
   return texture;
 }
 
-function activatePipeline({ manifest, model, manifestUrl, surface, surfaces }, source = {}) {
-  activeWeatherSource = source.mode ?? "pipeline";
-  weatherVisible = true;
-  setControlState(weatherToggle, true, "Forecast layers on");
-  pipelineManifest = manifest;
-  pipelineManifest._url = manifestUrl;
-  pipelineManifest._source = source;
-  pipelineSurfaceCache.clear();
-  if (surfaces) surfaces.forEach((frame, index) => pipelineSurfaceCache.set(pipelineSurfaceCacheKey(manifest, index), frame));
-  else pipelineSurfaceCache.set(pipelineSurfaceCacheKey(manifest, 0), surface);
-  resetWindTrailsForCurrentSource(0);
-  forecastFrames = manifest.leadTimesHours.map((leadHours, index) => ({
+function reconcileForecastDisplay() {
+  const node = forecastNodes.find((candidate) => candidate.id === requestedWeatherSource);
+  if (displayedForecast?.node.id !== requestedWeatherSource) {
+    const loading = forecastLoad?.run;
+    const forecast = readyForecasts.get(requestedWeatherSource)
+      ?? (loading?.node.id === requestedWeatherSource && loading.surfaces[0] ? loading : null);
+    if (forecast) {
+      activateForecast(forecast);
+      return;
+    }
+    const published = forecastNodes.filter((candidate) => (
+      (candidate.self || candidate.connected || candidate === node) && candidate.forecastAvailable !== false
+    ));
+    if (!published.length) {
+      showForecastUnavailable("No forecasts available yet");
+    } else if (published.every(forecastLoadFailed) || !node) {
+      showForecastUnavailable("Forecasts are unavailable right now");
+    } else if (node?.forecastAvailable === false) {
+      showForecastUnavailable("No forecast available for this node");
+    } else if (forecastLoadFailed(node)) {
+      showForecastUnavailable("Forecasts are unavailable right now");
+    } else {
+      showForecastUnavailable("Loading forecast…", node.name);
+    }
+    return;
+  }
+  if (pendingFrame && displayedForecast.surfaces[pendingFrame.index]) commitForecastFrame(pendingFrame.index);
+  else updateForecastStatus();
+}
+
+function readyForecastReplacement() {
+  if (!displayedForecast) return null;
+  const ready = readyForecasts.get(displayedForecast.node.id);
+  return ready && ready !== displayedForecast ? ready : null;
+}
+
+function hasPlaybackBuffer() {
+  const { surfaces, manifest } = displayedForecast;
+  const count = Math.min(startupBufferFrames, manifest.leadTimesHours.length);
+  return Array.from({ length: count }, (_, index) => surfaces[index]).every(Boolean);
+}
+
+function updateForecastStatus() {
+  if (!displayedForecast) return;
+  const { node, manifest, complete } = displayedForecast;
+  const current = forecastNodes.find((candidate) => candidate.id === node.id);
+  const failed = current && forecastLoadFailed(current);
+  const replacement = readyForecastReplacement();
+  const canApply = Boolean(replacement && (!isPlaying || isForecastScrubbing() || forecastFrames.length < 2));
+  const buffering = pendingFrame || (isPlaying && activeFrame === 0 && !hasPlaybackBuffer());
+  const updating = replacement || (current?.forecastRunId && current.forecastRunId !== manifest.runId);
+  let message = "";
+  if (buffering && !canApply) message = failed ? "Forecast frame unavailable. Retrying…" : "Buffering forecast…";
+  else if (complete && updating && !canApply) {
+    message = failed ? "Forecast update delayed. Showing the previous run." : "Updating forecast…";
+  }
+  if (textureStatus.textContent !== message) textureStatus.textContent = message;
+  forecastReadyButton.hidden = !canApply;
+}
+
+function activateForecast(run) {
+  displayedForecast = run;
+  activeFrame = 0;
+  pendingFrame = null;
+  weatherVisible = weatherWanted;
+  setControlState(weatherToggle, weatherVisible, weatherVisible ? "Forecast layers on" : "Forecast layers off");
+  const initialization = Date.parse(run.manifest.initializationTime);
+  forecastFrames = run.manifest.leadTimesHours.map((leadHours, index) => ({
     index,
     leadHours,
-    validTime: new Date(new Date(manifest.initializationTime).getTime() + leadHours * 3_600_000),
+    validTime: new Date(initialization + leadHours * 3_600_000),
   }));
   frameTimer = 0;
   updateTimelineBounds();
+  const surface = run.surfaces[0];
   buildPipelineLayers(surface);
   buildLayerControls(pipelineLayerControls(surface));
-  textureStatus.textContent = source.status ?? "Google GraphCast Small sample data, not live operational weather.";
-  updateFrame(0);
+  resetWindTrailsForCurrentSource(0);
+  updateForecastStatus();
+  updateForecastReadout(0);
 }
 
 function updateTimelineBounds() {
@@ -1044,13 +1215,14 @@ function setControlState(control, isActive, description) {
   control.title = description;
 }
 
-function activateUnavailablePipeline(source = {}) {
-  activeWeatherSource = "pipeline-unavailable";
-  pipelineManifest = null;
-  pipelineSurfaceCache.clear();
+function showForecastUnavailable(message, status = "") {
+  if (!displayedForecast && timeLabel.textContent === message && textureStatus.textContent === status) return;
+  displayedForecast = null;
   forecastFrames = [];
   activeFrame = 0;
+  pendingFrame = null;
   weatherVisible = false;
+  disposePipelineLayers();
   layerControls.replaceChildren();
   layerInputs = [];
   setLayerVisibility();
@@ -1058,8 +1230,9 @@ function activateUnavailablePipeline(source = {}) {
   updateTimelineBounds();
   frameDetails.hidden = true;
   sampleDateLabel.textContent = "";
-  timeLabel.textContent = source.message ?? "Published forecast assets could not be loaded.";
-  textureStatus.textContent = source.status ?? "Real pipeline mode requires schema 2.0 Float32 UI-surface snapshots in ./forecasts/.";
+  timeLabel.textContent = message;
+  textureStatus.textContent = status;
+  forecastReadyButton.hidden = true;
   if (selectedCity) updateLocationForecast(selectedCity);
   publishControlState();
 }
@@ -1100,13 +1273,17 @@ function pipelineLayerControls(surface) {
   ].filter(Boolean);
 }
 
-function buildPipelineLayers(surface) {
+function disposePipelineLayers() {
   pipelineLayers.forEach((mesh) => {
     root.remove(mesh);
     mesh.material.map?.dispose();
     mesh.material.dispose();
   });
   pipelineLayers.clear();
+}
+
+function buildPipelineLayers(surface) {
+  disposePipelineLayers();
   ["temperature", "rain", "pressure", "moisture"].filter((field) => surface.fields[field]).forEach((field, index) => {
     const material = new THREE.MeshBasicMaterial({
       map: makePipelineScalarTexture(surface, field), transparent: true,
@@ -1122,38 +1299,84 @@ function buildPipelineLayers(surface) {
   });
 }
 
-function updateFrame(index) {
-  const manifest = pipelineManifest;
-  if (!manifest || !forecastFrames[index]) return;
+function requestForecastFrame(index, manual = false) {
+  if (!forecastFrames[index]) return;
+  frameTimer = 0;
+  if (displayedForecast.surfaces[index]) {
+    commitForecastFrame(index);
+  } else {
+    pendingFrame = { index, manual };
+    slider.value = String(activeFrame);
+    updateForecastStatus();
+    if (manual) publishControlState();
+    scheduleForecastLoad();
+  }
+}
+
+function commitForecastFrame(index) {
+  pendingFrame = null;
+  if (index === activeFrame) {
+    updateForecastStatus();
+    updateForecastReadout(index);
+    return;
+  }
+  const surface = displayedForecast.surfaces[index];
+  for (const [field, mesh] of pipelineLayers) {
+    const previous = mesh.material.map;
+    mesh.material.map = surface.fields[field] ? makePipelineScalarTexture(surface, field) : null;
+    if (Boolean(previous) !== Boolean(mesh.material.map)) mesh.material.needsUpdate = true;
+    previous?.dispose();
+  }
   activeFrame = index;
-  updateForecastReadout(index);
+  frameTimer = 0;
   setLayerVisibility();
-  loadPipelineSurfaceFrame(index, manifest).then((surface) => {
-    if (manifest !== pipelineManifest || activeFrame !== index) return;
-    ["temperature", "rain", "pressure", "moisture"].forEach((field) => {
-      const mesh = pipelineLayers.get(field);
-      if (mesh && surface.fields[field]) {
-        const previous = mesh.material.map;
-        mesh.material.map = makePipelineScalarTexture(surface, field);
-        mesh.material.needsUpdate = true;
-        previous?.dispose();
-      }
-    });
-    refreshWindTrailsForFrame(index);
-    if (selectedCity) updateLocationForecast(selectedCity, forecastFrames[index]);
-  }).catch(() => {
-    if (manifest !== pipelineManifest || activeFrame !== index) return;
-    textureStatus.textContent = activeWeatherSource === "graphcast-era5t"
-      ? `Google GraphCast Small — ERA5T frame t+${forecastFrames[index].leadHours}.bin could not be loaded.`
-      : "Selected pipeline frame could not load.";
-  });
+  if (windStreamlines.lines.visible) refreshWindTrailsForFrame(index);
+  updateForecastStatus();
+  updateForecastReadout(index);
+}
+
+function isForecastScrubbing() {
+  return localScrubPointer !== null || remoteScrubbing || performance.now() - lastScrubAt < 750;
+}
+
+function startForecastScrub() {
+  lastScrubAt = performance.now();
+  if (pendingFrame && !pendingFrame.manual) pendingFrame = null;
+  frameTimer = 0;
+  updateForecastStatus();
+}
+
+function endLocalForecastScrub(event) {
+  if (localScrubPointer !== event.pointerId) return;
+  localScrubPointer = null;
+  startForecastScrub();
+}
+
+function scrubForecastTo(index) {
+  startForecastScrub();
+  requestForecastFrame(index, true);
+}
+
+function advanceForecast(delta) {
+  if (!isPlaying || isForecastScrubbing() || !displayedForecast) return;
+  const replacement = readyForecastReplacement();
+  const buffering = pendingFrame || (activeFrame === 0 && !hasPlaybackBuffer());
+  if (buffering || forecastFrames.length < 2) {
+    // A superseded partial run may be missing the frames needed to reach its loop boundary.
+    if (replacement) activateForecast(replacement);
+    return;
+  }
+  frameTimer += delta;
+  if (frameTimer < 0.35) return;
+  const next = (activeFrame + 1) % forecastFrames.length;
+  if (next === 0 && replacement) activateForecast(replacement);
+  else requestForecastFrame(next);
 }
 
 
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const delta = clock.getDelta();
-  frameTimer += delta;
   const remoteCameraActive = performance.now() - remoteCameraInputAt < 220
     && Boolean(remoteCameraIntent.pan || remoteCameraIntent.tilt || remoteCameraIntent.zoom);
 
@@ -1165,10 +1388,8 @@ renderer.setAnimationLoop(() => {
     zoomCamera(remoteCameraIntent.zoom, delta);
   }
 
-  if (isPlaying && forecastFrames.length > 1 && frameTimer > 0.35) {
-    updateFrame((activeFrame + 1) % forecastFrames.length);
-    frameTimer = 0;
-  }
+  advanceForecast(delta);
+  if (!forecastReadyButton.hidden && isPlaying && !isForecastScrubbing() && forecastFrames.length > 1) updateForecastStatus();
 
   if (targetRotation) {
     root.rotation.x = dampAngle(root.rotation.x, targetRotation.x, delta, 4.6);
@@ -1203,7 +1424,7 @@ function updateForecastReadout(index) {
   const isActual = frame.leadHours === 0;
   dataStatus.textContent = isActual ? "Actual data" : "Inferred data";
   dataStatus.classList.toggle("is-inferred", !isActual);
-  const initialization = new Date(pipelineManifest.initializationTime);
+  const initialization = new Date(displayedForecast.manifest.initializationTime);
   sampleDateLabel.textContent = `Input sample: ${formatUtcDateTime(initialization)}`;
   timeLabel.textContent = formatUtcDateTime(frame.validTime);
   updateLighting();
@@ -1218,10 +1439,13 @@ function formatUtcDateTime(date) {
 function setLayerVisibility() {
   windStreamlines.lines.visible = false;
   pipelineLayers.forEach((mesh) => { mesh.visible = false; });
-  if (pipelineManifest && weatherVisible) {
+  if (displayedForecast && weatherVisible) {
+    const fields = displayedForecast.surfaces[activeFrame].fields;
     layerInputs.forEach((input) => {
-      const layer = input.dataset.layer === "wind" ? windStreamlines.lines : pipelineLayers.get(input.dataset.layer);
-      if (layer) layer.visible = input.checked;
+      const field = input.dataset.layer;
+      if (!input.checked) return;
+      if (field === "wind") windStreamlines.lines.visible = Boolean(fields.windU && fields.windV);
+      else if (pipelineLayers.has(field)) pipelineLayers.get(field).visible = Boolean(fields[field]);
     });
   }
   updateActiveLayerLegend();
@@ -2339,7 +2563,7 @@ function resetWindTrailsForCurrentSource(frameIndex) {
     );
     seed.age = ((index * 0.071) % seed.maxAge);
   }
-  refreshWindTrailsForFrame(frameIndex);
+  if (windStreamlines.lines.visible) refreshWindTrailsForFrame(frameIndex);
 }
 
 function refreshWindTrailsForFrame(frameIndex) {

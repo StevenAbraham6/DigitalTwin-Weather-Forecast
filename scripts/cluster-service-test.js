@@ -847,7 +847,12 @@ async function main() {
       fs.mkdirSync(path.join(incoming, "data", "ui-surface"), { recursive: true });
       fs.writeFileSync(path.join(incoming, "manifest.json"), JSON.stringify({ schemaVersion: "2.0", runId: "forecast-1", uiSurface: { files: [{ path: "data/ui-surface/t+0.bin" }] } }));
       fs.writeFileSync(path.join(incoming, "data", "ui-surface", "t+0.bin"), Buffer.alloc(16));
+      const forecastNode = async () => (await call(master, "GET", "/api/nodes")).body.nodes.find((node) => node.id === "slave-1");
+      assert.equal((await forecastNode()).forecastRunId, undefined, "staging is invisible to the globe");
       master.completeUploadedForecast("slave-1", "run-1", "forecast-1", "2026-11-28T20:00:00Z");
+      const published = await forecastNode();
+      assert.equal(published.forecastRunId, "forecast-1");
+      assert.equal(published.forecastManifestPath, "models/google-graphcast-small/runs/forecast-1/manifest.json");
       assert.ok(fs.existsSync(path.join(master.forecastRoot, "slave-1", "catalog.json")));
       assert.match(master.resolveForecastPath("/node-forecasts/slave-1/catalog.json"), /catalog\.json$/);
       const delayed = path.join(master.forecastRoot, "slave-1", ".incoming", "run-2");
@@ -858,6 +863,7 @@ async function main() {
       master.completeUploadedForecast("slave-1", "run-2", "forecast-2", "2026-11-28T19:00:00Z");
       const latest = master.resolveForecastPath("/node-forecasts/slave-1/models/google-graphcast-small/latest/manifest.json");
       assert.equal(JSON.parse(fs.readFileSync(latest, "utf8")).runId, "forecast-1");
+      assert.equal((await forecastNode()).forecastRunId, "forecast-1", "an older worker upload cannot replace the published run");
     } finally {
       master.close();
     }

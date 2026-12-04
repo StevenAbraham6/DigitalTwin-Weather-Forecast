@@ -1,0 +1,286 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const THREE = require("../vendor/three/three.min.js");
+const protocol = require("../shared/protocol.js");
+const binary = require("../shared/forecast-binary.js");
+
+const globeScript = new vm.Script(fs.readFileSync(path.join(__dirname, "../main.js"), "utf8"), { filename: "main.js" });
+const noOp = () => {};
+const grid = { width: 2, height: 2, longitudeRange: [-180, 180], latitudeRange: [90, -90] };
+const leads = [0, 6, 12, 18, 24];
+
+class Element {
+  constructor() {
+    this.options = [];
+    this.listeners = new Map();
+    this.value = "";
+    this.textContent = "";
+    this.dataset = {};
+    this.style = { setProperty: noOp };
+    this.classList = { add: noOp, remove: noOp, toggle: noOp };
+  }
+  addEventListener(event, listener) { this.listeners.set(event, listener); }
+  replaceChildren(...children) { this.options = children; }
+  append(...children) {
+    children.filter((child) => typeof child === "object").forEach((child) => { child.parentElement = this; });
+  }
+  setAttribute() {}
+  removeAttribute(attribute) { delete this[attribute]; }
+  getContext() {
+    const gradient = () => ({ addColorStop: noOp });
+    return {
+      canvas: this, createLinearGradient: gradient, createRadialGradient: gradient,
+      beginPath: noOp, moveTo: noOp, lineTo: noOp, closePath: noOp, stroke: noOp, fill: noOp,
+      arc: noOp, fillRect: noOp, save: noOp, restore: noOp,
+      putImageData: (image) => { this.pixels = image.data; },
+    };
+  }
+}
+
+function createGlobe(session = new Map()) {
+  const elements = new Map();
+  const knownNodes = new Map();
+  const routes = new Map();
+  const requests = [];
+  const held = new Map();
+  let currentTime = 1000;
+  const element = (selector) => {
+    if (!elements.has(selector)) elements.set(selector, new Element());
+    return elements.get(selector);
+  };
+  const window = {
+    location: new URL("http://weather.test/"), innerWidth: 1024, innerHeight: 768, devicePixelRatio: 1,
+    DigitalTwinProtocol: protocol, DigitalTwinForecastBinary: binary,
+    addEventListener: noOp, setInterval: noOp, setTimeout: noOp, clearTimeout: noOp,
+  };
+  class Renderer {
+    setPixelRatio() {}
+    setSize() {}
+    setAnimationLoop() {}
+  }
+  class TextureLoader { load() {} }
+  class WebSocket {
+    static OPEN = 1;
+    addEventListener() {}
+  }
+  const storage = (data) => ({ getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) });
+  const document = { querySelector: element, createElement: () => new Element(), addEventListener: noOp, hidden: false };
+  const context = vm.createContext({
+    THREE: { ...THREE, WebGLRenderer: Renderer, TextureLoader },
+    window, document,
+    WebSocket, sessionStorage: storage(session), localStorage: storage(new Map()), URL, AbortController, AbortSignal,
+    console: { warn: noOp }, performance: { now: () => currentTime },
+    Option: function (label, value) { this.textContent = label; this.value = value; },
+    ImageData: function (data) { this.data = data; },
+    fetch: async (url, { signal }) => {
+      requests.push(url.pathname);
+      if (url.pathname === "/api/nodes") return Response.json({ nodes: [...knownNodes.values()] });
+      if (held.has(url.pathname)) {
+        await new Promise((resolve, reject) => {
+          held.get(url.pathname).push(resolve);
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      }
+      const value = routes.get(url.pathname);
+      if (value instanceof ArrayBuffer) return new Response(value);
+      return value ? Response.json(value) : new Response(null, { status: 404 });
+    },
+  });
+  const run = (source) => vm.runInContext(source, context);
+  function publish(id, runId, initialTemperature = 0) {
+    const self = id === "main";
+    const root = self ? "/forecasts/" : "/node-forecasts/" + id + "/";
+    const dir = "models/google-graphcast-small/runs/" + runId + "/";
+    knownNodes.set(id, {
+      id, name: id, self, role: self ? "master" : "slave", connected: true, forecastAvailable: true,
+      forecastRunId: runId, forecastManifestPath: dir + "manifest.json",
+    });
+    const files = leads.map((leadHours) => {
+      const framePath = "data/ui-surface/t+" + leadHours + ".bin";
+      routes.set(root + dir + framePath, new Float32Array(4).fill(initialTemperature + leadHours).buffer);
+      return { leadHours, path: framePath, byteLength: 16, sha256: "a".repeat(64) };
+    });
+    routes.set(root + dir + "manifest.json", {
+      runId, schemaVersion: "2.0", grid, initializationTime: "2026-11-20T00:00:00Z", leadTimesHours: leads,
+      layers: [{ dataField: "temperature", dataTemplate: binary.PATH_TEMPLATE, encoding: "ui-grid-float32-le", units: "C" }],
+      uiSurface: {
+        id: "ui-surface", encoding: binary.ENCODING, layout: binary.LAYOUT, gridOrder: binary.GRID_ORDER,
+        pathTemplate: binary.PATH_TEMPLATE, bytesPerValue: 4, noData: "IEEE-754 NaN",
+        fields: ["temperature"], units: { temperature: "C" }, files,
+      },
+    });
+    return files.map((file) => root + dir + file.path);
+  }
+  return {
+    run, publish, requests, routes, element, knownNodes, document,
+    start: () => globeScript.runInContext(context),
+    hold: (frame) => held.set(frame, []),
+    release(frame) {
+      const waiting = held.get(frame);
+      held.delete(frame);
+      waiting.forEach((resolve) => resolve());
+    },
+    advanceTime: () => { currentTime += 1000; },
+  };
+}
+
+async function until(predicate) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (predicate()) return;
+    await new Promise(setImmediate);
+  }
+  assert.ok(predicate(), "the expected globe state was not reached");
+}
+
+async function startupAndReplacement() {
+  const session = new Map();
+  const globe = createGlobe(session);
+  const mainFrames = globe.publish("main", "main-1");
+  const workerFrames = globe.publish("xe150", "worker-1", 10);
+  globe.hold(mainFrames.at(-1));
+  globe.start();
+  assert.equal(globe.element("#forecast-startup").hidden, false);
+  assert.equal(globe.element(".stage").inert, true);
+  await until(() => globe.element("#forecast-startup-progress").value === 4);
+  assert.equal(globe.element("#forecast-startup-progress").max, 5);
+  assert.equal(globe.requests.includes(workerFrames[0]), false, "Main has exclusive startup priority");
+  globe.release(mainFrames.at(-1));
+  await until(() => globe.run("readyForecasts.has('xe150')"));
+  assert.equal(globe.element("#forecast-startup").hidden, true);
+  assert.equal(globe.element(".stage").inert, false);
+  assert.equal(globe.run("displayedForecast.node.id"), "main");
+  assert.equal(globe.run("selectWeatherSource('xe150'); displayedForecast.manifest.runId"), "worker-1");
+  assert.equal(globe.requests.filter((request) => workerFrames.includes(request)).length, leads.length);
+  assert.equal(globe.run("samplePipelineForecast(0, 0, activeFrame).temperature"), 10);
+
+  const replacement = globe.publish("xe150", "worker-2", 30);
+  globe.hold(replacement.at(-1));
+  globe.run("setPlaying(false); setWeatherVisibility(false)");
+  globe.document.hidden = true;
+  await globe.run("refreshForecastNodes()");
+  await until(() => globe.requests.includes(replacement.at(-1)));
+  assert.equal(globe.element("#texture-status").textContent, "Updating forecast…");
+  assert.equal(globe.run("displayedForecast.manifest.runId"), "worker-1");
+  globe.release(replacement.at(-1));
+  await until(() => globe.element("#forecast-ready").hidden === false);
+  globe.document.hidden = false;
+  globe.element("#forecast-ready").listeners.get("click")();
+  assert.equal(globe.run("displayedForecast.manifest.runId"), "worker-2");
+  assert.equal(globe.run("isPlaying"), false);
+  assert.equal(globe.run("weatherVisible"), false);
+  assert.equal(globe.run("activeFrame"), 0);
+
+  globe.run("setPlaying(true)");
+  globe.publish("xe150", "worker-3", -20);
+  await globe.run("refreshForecastNodes()");
+  await until(() => globe.run("readyForecasts.get('xe150').manifest.runId") === "worker-3");
+  globe.run("for (let frame = 1; frame < 5; frame++) advanceForecast(0.36)");
+  assert.equal(globe.run("activeFrame"), 4);
+  assert.equal(globe.run("displayedForecast.manifest.runId"), "worker-2");
+  globe.run("executeRemoteCommand({ type: controllerProtocol.COMMANDS.TIMELINE_SCRUB_SET, scrubbing: true }, 1); advanceForecast(0.36)");
+  assert.equal(globe.run("activeFrame"), 4);
+  assert.equal(globe.element("#forecast-ready").hidden, false);
+  globe.run("executeRemoteCommand({ type: controllerProtocol.COMMANDS.TIMELINE_SCRUB_SET, scrubbing: false }, 2)");
+  globe.advanceTime();
+  globe.run("advanceForecast(0.36)");
+  assert.equal(globe.run("displayedForecast.manifest.runId"), "worker-3");
+  assert.equal(globe.run("activeFrame"), 0);
+
+  const reloaded = createGlobe(session);
+  const mainAfterReload = reloaded.publish("main", "main-1");
+  const workerAfterReload = reloaded.publish("xe150", "worker-3");
+  reloaded.start();
+  await until(() => reloaded.run("readyForecasts.has('main')"));
+  assert.notEqual(reloaded.element("#forecast-startup").hidden, false);
+  assert.equal(reloaded.run("displayedForecast.node.id"), "xe150");
+  assert.ok(reloaded.requests.indexOf(workerAfterReload[0]) < reloaded.requests.indexOf(mainAfterReload[0]));
+}
+
+async function fallbackAndLateFrames() {
+  const globe = createGlobe();
+  const missing = globe.publish("main", "missing");
+  globe.routes.delete(missing[0]);
+  globe.publish("xe150", "worker-1");
+  globe.start();
+  await until(() => globe.element("#forecast-startup").hidden === true);
+  assert.equal(globe.run("displayedForecast.node.id"), "xe150");
+  globe.publish("main", "main-2");
+  await globe.run("refreshForecastNodes()");
+  await until(() => globe.run("readyForecasts.has('main')"));
+  assert.equal(globe.run("displayedForecast.node.id"), "xe150", "a recovered Main does not change the selected node");
+
+  const cold = globe.publish("xe130", "cold", 10);
+  globe.hold(cold[1]);
+  globe.hold(cold.at(-1));
+  await globe.run("refreshForecastNodes()");
+  globe.run("selectWeatherSource('xe130')");
+  await until(() => globe.run("displayedForecast?.node.id") === "xe130");
+  globe.run("advanceForecast(2)");
+  assert.equal(globe.element("#forecast-label").textContent, "T+00h");
+  assert.equal(globe.element("#texture-status").textContent, "Buffering forecast…");
+  globe.release(cold[1]);
+  await until(() => globe.run("hasPlaybackBuffer()"));
+  globe.run("for (let frame = 1; frame < 5; frame++) advanceForecast(0.36)");
+  assert.equal(globe.element("#forecast-label").textContent, "T+18h");
+  assert.equal(globe.element("#frame-slider").value, "3");
+  assert.equal(globe.run("controllerState().timeline.activeFrame"), 3);
+  assert.equal(globe.run("samplePipelineForecast(0, 0, activeFrame).temperature"), 28);
+  globe.release(cold.at(-1));
+  await until(() => globe.element("#forecast-label").textContent === "T+24h");
+  assert.equal(globe.element("#frame-slider").value, "4");
+}
+
+async function emptyStartup() {
+  const globe = createGlobe();
+  globe.knownNodes.set("main", { id: "main", self: true, name: "Main", forecastAvailable: false });
+  globe.start();
+  await until(() => globe.element("#forecast-startup").hidden === true);
+  assert.equal(globe.element("#forecast-time").textContent, "No forecasts available yet");
+  assert.equal(globe.element(".stage").inert, false);
+  globe.publish("main", "main-1");
+  await globe.run("refreshForecastNodes()");
+  await until(() => globe.run("readyForecasts.has('main')"));
+  assert.equal(globe.run("displayedForecast.node.id"), "main");
+
+  const unavailable = createGlobe();
+  unavailable.knownNodes.set("main", { id: "main", self: true, name: "Main", forecastAvailable: false });
+  const worker = unavailable.publish("xe150", "missing");
+  unavailable.routes.delete(worker[0]);
+  unavailable.start();
+  await until(() => unavailable.element("#forecast-startup").hidden === true);
+  assert.equal(unavailable.element("#forecast-time").textContent, "Forecasts are unavailable right now");
+  assert.equal(unavailable.element(".stage").inert, false);
+}
+
+async function selectedNodePreemptsStandby() {
+  const globe = createGlobe();
+  globe.publish("main", "main-1");
+  const xe150 = globe.publish("xe150", "xe150-1");
+  const xe130 = globe.publish("xe130", "xe130-1");
+  const fourth = globe.publish("fourth", "fourth-1");
+  globe.hold(xe150[0]);
+  globe.hold(xe130[0]);
+  globe.start();
+  await until(() => globe.requests.includes(xe150[0]));
+  assert.equal(globe.requests.includes(xe130[0]), false);
+  assert.equal(globe.requests.includes(fourth[0]), false);
+  globe.run("selectWeatherSource('xe150'); selectWeatherSource('xe130')");
+  assert.equal(globe.run("displayedForecast"), null, "a cold selection does not keep the previous node's layers");
+  await until(() => globe.requests.includes(xe130[0]));
+  globe.run("selectWeatherSource('main')");
+  assert.equal(globe.run("displayedForecast.node.id"), "main");
+  globe.release(xe130[0]);
+  globe.release(xe150[0]);
+  await until(() => globe.run("readyForecasts.has('fourth')"));
+  assert.equal(globe.run("displayedForecast.node.id"), "main", "a late response cannot replace the latest selection");
+}
+
+(async () => {
+  await startupAndReplacement();
+  await fallbackAndLateFrames();
+  await emptyStartup();
+  await selectedNodePreemptsStandby();
+  console.log("Forecast startup, fallback, standby loading, replacement, scrub, and frame synchronization passed.");
+})().catch((error) => { console.error(error); process.exitCode = 1; });

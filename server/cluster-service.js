@@ -132,6 +132,16 @@ function safeRelativeFile(value) {
   return normalized;
 }
 
+function publishedForecast(root) {
+  const latestPath = "models/google-graphcast-small/latest/manifest.json";
+  const latest = readJson(path.join(root, latestPath), null);
+  if (typeof latest?.runId !== "string") return {};
+  const manifestPath = latest.manifestPath
+    ? safeRelativeFile(path.posix.join(path.posix.dirname(latestPath), latest.manifestPath))
+    : latestPath;
+  return { forecastRunId: latest.runId, forecastManifestPath: manifestPath };
+}
+
 async function requestJson(url, options = {}) {
   const response = await fetch(url, { signal: AbortSignal.timeout(10_000), ...options });
   const text = await response.text();
@@ -1191,7 +1201,11 @@ class ClusterService {
     }
     if (pathname === "/api/nodes" && request.method === "GET") {
       const status = await this.adminService.status();
-      sendJson(response, 200, { configured: this.isConfigured(), nodes: this.isConfigured() ? this.nodes(status) : [] });
+      const nodes = this.nodes(status).map((node) => ({
+        ...node,
+        ...(node.forecastAvailable && publishedForecast(node.self ? this.publishRoot : path.join(this.forecastRoot, node.id))),
+      }));
+      sendJson(response, 200, { configured: this.isConfigured(), nodes });
       return true;
     }
     const historyEntry = /^\/api\/admin\/runs\/([^/]+)$/.exec(pathname);

@@ -12,6 +12,7 @@
     CITY_SELECT: "city.select",
     CITY_CLEAR: "city.clear",
     TIMELINE_FRAME_SET: "timeline.frame.set",
+    TIMELINE_SCRUB_SET: "timeline.scrub.set",
     PLAYBACK_SET: "playback.set",
     EARTH_ROTATION_SET: "earth.rotation.set",
     WEATHER_VISIBLE_SET: "weather.visible.set",
