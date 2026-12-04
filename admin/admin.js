@@ -125,7 +125,7 @@ const inferenceSteps = [
   { name: "inputLoad", label: "Load input weather snapshot" },
   { name: "targetPreparation", label: (run) => Number.isFinite(run.steps)
     ? `Set forecast duration (in ${run.steps} six hour steps)` : "Set forecast duration (in six hour steps)" },
-  { name: "checkpointLoad", label: "Load model weights and statistics:" },
+  { name: "checkpointLoad", label: "Load model weights and statistics" },
   { name: "inputExtraction", label: "Prepare model inputs and forecast-time data" },
   { name: "jaxCompilation", label: "Compile model for selected CPU/GPU" },
   { name: "modelRollout", label: "Run the forecast model" },
@@ -1246,7 +1246,7 @@ const runInferenceGroups = [
     ["inputLoad", "Load input weather snapshot"],
     ["targetPreparation", (run) => Number.isFinite(run.steps)
       ? `Set forecast duration (in ${run.steps} six hour steps)` : "Set forecast duration (in six hour steps)"],
-    ["checkpointLoad", "Load model weights and statistics:"],
+    ["checkpointLoad", "Load model weights and statistics"],
     ["inputExtraction", "Prepare model inputs and forecast-time data"],
   ] },
   { label: "Compile for this hardware", steps: [["jaxCompilation"]] },
