@@ -172,10 +172,34 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .snapshot-count-total { color: var(--muted); }
 .snapshot-table .snapshot-status { font-weight: 700; overflow-wrap: normal; }
 .snapshot-status[data-tone="success"] { color: var(--success); }
-.snapshot-status[data-tone="syncing"] { color: var(--accent); }
+.snapshot-status[data-tone="syncing"] { color: var(--warning); }
 .snapshot-status[data-tone="warning"] { color: var(--warning); }
 .snapshot-status[data-tone="danger"] { color: var(--danger); }
 .snapshot-status[data-tone="muted"] { color: var(--muted); }
+.settings-page-heading { display: grid; gap: 5px; }
+#settings-home { display: grid; gap: 14px; }
+.settings-page-heading h2 { margin: 0; }
+.settings-page-heading p { margin: 0; color: var(--muted); font-size: .88rem; line-height: 1.55; }
+.settings-menu { padding: 0 24px; }
+.settings-menu-link { display: flex; width: 100%; min-height: 64px; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 0; border: 0; background: transparent; color: var(--text); text-align: start; }
+.settings-menu-link + .settings-menu-link { border-top: 1px solid var(--line); }
+.settings-menu-link > span:first-child { display: grid; gap: 3px; }
+.settings-menu-link strong { font-size: .875rem; font-weight: 400; }
+.settings-menu-link small { color: var(--muted); font-size: .8125rem; }
+.settings-menu-link:hover strong { color: var(--accent); }
+.settings-menu-chevron { flex: none; color: var(--accent); font-size: 1.2rem; }
+.settings-subview { gap: 14px; }
+.settings-breadcrumb { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: .875rem; }
+.settings-back-link { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; }
+.settings-back-link:hover { text-decoration: underline; }
+.snapshot-sync-metric { position: relative; display: inline-grid; width: 48px; height: 48px; place-items: center; }
+.snapshot-sync-circle { display: grid; width: 48px; height: 48px; place-items: center; border: 3px solid var(--muted); border-radius: 50%; color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; font-weight: 700; line-height: 1; white-space: nowrap; }
+.snapshot-sync-circle[data-tone="success"] { border-color: var(--success); color: var(--success); }
+.snapshot-sync-circle[data-tone="syncing"] { border-color: var(--warning); color: var(--warning); }
+.snapshot-sync-circle[data-tone="danger"] { border-color: var(--danger); color: var(--danger); }
+.snapshot-sync-info { position: absolute; top: -4px; right: -6px; }
+.snapshot-sync-metric .chassis-sync-icon { width: 18px; height: 18px; border-color: var(--danger-border); background: var(--danger-tint); color: var(--danger); font-size: 11px; }
+.snapshot-sync-metric .snapshot-sync-info .chassis-sync-tooltip { top: calc(100% + 4px); right: 0; left: auto; max-width: min(17rem, 67vw); z-index: 4; }
 .snapshot-list-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; }
 .snapshot-node-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .snapshot-download-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-inline-start: auto; }
@@ -443,6 +467,7 @@ dialog::backdrop { background: rgba(7, 9, 18, .7); backdrop-filter: blur(4px); }
   .calendar-day { min-height: 39px; }
   .calendar-cell.has-storm .calendar-day { padding: 4px 0 0 4px; }
   .snapshot-panel { padding: 16px 16px 10px; }
+  .settings-menu { padding-inline: 16px; }
   .snapshot-panel .table-wrap { margin-inline: -6px; }
   #snapshot-list th:first-child { width: 47%; }
   #snapshot-list th:nth-child(2) { width: 21%; }

@@ -66,6 +66,10 @@ const elements = {
   dataView: document.querySelector("#data-view"),
   settingsTab: document.querySelector("#settings-tab"),
   settingsView: document.querySelector("#settings-view"),
+  settingsHome: document.querySelector("#settings-home"),
+  settingsSoftwareView: document.querySelector("#settings-software-view"),
+  settingsClusterSyncView: document.querySelector("#settings-cluster-sync-view"),
+  refreshClusterSync: document.querySelector("#refresh-cluster-sync"),
   dataNode: document.querySelector("#data-node"),
   dataMessage: document.querySelector("#data-message"),
   snapshotDownloadControls: document.querySelector("#snapshot-download-controls"),
@@ -354,7 +358,20 @@ async function api(path, options = {}) {
 }
 
 const softwarePanel = new window.SoftwarePanel(api);
+let activeSettingsPage = "home";
 let requestedSettings = new URLSearchParams(location.search).get("view") === "settings";
+
+function selectSettingsPage(page) {
+  const pages = {
+    home: elements.settingsHome,
+    software: elements.settingsSoftwareView,
+    "cluster-sync": elements.settingsClusterSyncView,
+  };
+  if (!pages[page]) return;
+  activeSettingsPage = page;
+  for (const [key, element] of Object.entries(pages)) element.hidden = key !== page;
+  softwarePanel.setVisible(!elements.settingsView.hidden && page === "software");
+}
 
 async function refresh() {
   const sequence = ++refreshSequence;
@@ -711,18 +728,48 @@ function setSnapshotStatus(cell, label, tone) {
   cell.textContent = label;
 }
 
-function fillSnapshotCount(cell, count, total) {
-  if (total == null) {
-    cell.textContent = "—";
-    return;
+let syncIssueSequence = 0;
+function syncIssueInfo(label, details) {
+  const wrapper = document.createElement("span");
+  wrapper.className = "software-info snapshot-sync-info";
+  const id = `snapshot-sync-info-${++syncIssueSequence}`;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "chassis-sync-icon";
+  button.textContent = "i";
+  button.setAttribute("aria-label", `${label} sync details`);
+  button.setAttribute("aria-describedby", id);
+  button.title = details;
+  const tooltip = document.createElement("span");
+  tooltip.className = "chassis-sync-tooltip";
+  tooltip.id = id;
+  tooltip.setAttribute("role", "tooltip");
+  tooltip.textContent = details;
+  wrapper.append(button, tooltip);
+  return wrapper;
+}
+
+function fillSnapshotCount(cell, count, total, tone, label, details) {
+  const metric = document.createElement("span");
+  metric.className = "snapshot-sync-metric";
+  const circle = document.createElement("span");
+  circle.className = "snapshot-sync-circle";
+  circle.setAttribute("role", "img");
+  circle.dataset.tone = tone;
+  const complete = Number.isFinite(count) ? count : 0;
+  if (!Number.isFinite(total)) {
+    circle.textContent = "—";
+    circle.setAttribute("aria-label", `${label}: status unavailable`);
+  } else if (tone === "success") {
+    circle.textContent = total.toLocaleString();
+    circle.setAttribute("aria-label", `${label}: ${total} synced`);
+  } else {
+    circle.textContent = `${complete.toLocaleString()}/${total.toLocaleString()}`;
+    circle.setAttribute("aria-label", `${label}: ${complete} of ${total}`);
   }
-  const available = document.createElement("span");
-  available.className = "snapshot-count";
-  available.textContent = count;
-  const expected = document.createElement("span");
-  expected.className = "snapshot-count-total";
-  expected.textContent = ` / ${total}`;
-  cell.append(available, expected);
+  metric.append(circle);
+  if (tone === "danger" && details) metric.append(syncIssueInfo(label, details));
+  cell.replaceChildren(metric);
 }
 
 function markSelectedSnapshotNode() {
@@ -751,30 +798,41 @@ function renderDataNodeOptions(nodes) {
     select.className = "snapshot-node";
     select.dataset.nodeId = node.id;
     select.setAttribute("aria-controls", "snapshot-list");
+    select.setAttribute("aria-label", `View ${node.name} snapshots in Data`);
     select.textContent = node.name;
-    select.addEventListener("click", () => { elements.dataNode.value = node.id; loadData(); });
+    select.addEventListener("click", () => {
+      elements.dataNode.value = node.id;
+      selectDashboardTab(elements.dataTab);
+    });
     row.insertCell().append(select);
     const history = node.historySync;
     const historyCell = row.insertCell();
-    fillSnapshotCount(historyCell, history?.applied, history?.total);
-    historyCell.title = history?.error || (!node.connected || history?.offline ? "Last reported history count."
-      : history?.synced ? "Run details, telemetry, and pins are current." : "Waiting for current history.");
+    const historyTone = !node.connected || history?.offline ? "muted"
+      : history?.error ? "danger" : history?.synced ? "success" : history ? "syncing" : "muted";
+    const historyDetails = history?.error || (history?.offline ? "The history source is offline."
+      : "Run details, telemetry, and pins have not finished syncing.");
+    fillSnapshotCount(historyCell, history?.applied, history?.total, historyTone, `${node.name} history`, historyDetails);
     const sync = node.snapshotSync;
     const total = sync?.checked ? sync.total : null;
-    fillSnapshotCount(row.insertCell(), sync?.prepared, total);
-    fillSnapshotCount(row.insertCell(), sync?.complete, total);
+    const snapshotIssue = sync?.error || (sync?.conflicts ? "One or more snapshots have a sync conflict." : "");
+    const liteTone = !node.connected ? "muted" : snapshotIssue ? "danger"
+      : sync?.checked && sync.prepared >= sync.total ? "success" : sync?.checked ? "syncing" : "muted";
+    const fullIssue = snapshotIssue || (sync?.unavailable ? "One or more full snapshot files are unavailable on this node." : "");
+    const fullTone = !node.connected ? "muted" : fullIssue ? "danger"
+      : sync?.rawPending ? "syncing" : sync?.checked && sync.complete >= sync.total ? "success" : sync?.checked ? "syncing" : "muted";
+    fillSnapshotCount(row.insertCell(), sync?.prepared, total, liteTone, `${node.name} lite snapshots`, snapshotIssue);
+    fillSnapshotCount(row.insertCell(), sync?.complete, total, fullTone, `${node.name} full snapshots`, fullIssue);
     const status = row.insertCell();
     if (!node.connected) setSnapshotStatus(status, "Offline", "muted");
     else if (history?.offline) setSnapshotStatus(status, "History source offline", "muted");
     else if (sync?.conflicts) setSnapshotStatus(status, "Needs review", "danger");
-    else if (sync?.error) setSnapshotStatus(status, "Sync retry pending", "warning");
-    else if (history?.error) setSnapshotStatus(status, "History retry pending", "warning");
+    else if (sync?.error) setSnapshotStatus(status, "Sync retry pending", "danger");
+    else if (history?.error) setSnapshotStatus(status, "History retry pending", "danger");
     else if (!sync?.checked || sync.prepared < sync.total) setSnapshotStatus(status, "Syncing lite snapshots", "syncing");
+    else if (sync.unavailable) setSnapshotStatus(status, "Raw files unavailable", "danger");
     else if (sync.rawPending) setSnapshotStatus(status, "Syncing full snapshots", "syncing");
-    else if (sync.unavailable) setSnapshotStatus(status, "Raw files unavailable", "warning");
     else if (history && !history.synced) setSnapshotStatus(status, "Syncing history", "syncing");
     else setSnapshotStatus(status, "Fully synced", "success");
-    if (sync?.error || history?.error) status.title = sync?.error || history?.error;
     return row;
   }));
   markSelectedSnapshotNode();
@@ -1835,6 +1893,7 @@ const dashboardTabs = [
 ];
 
 function selectDashboardTab(tab, focus = false) {
+  const wasSettings = !elements.settingsView.hidden;
   for (const [button, view] of dashboardTabs) {
     const selected = button === tab;
     button.setAttribute("aria-selected", String(selected));
@@ -1844,7 +1903,8 @@ function selectDashboardTab(tab, focus = false) {
   const showData = tab === elements.dataTab;
   const showSettings = tab === elements.settingsTab;
   elements.snapshotDownloadControls.hidden = !showData;
-  softwarePanel.setVisible(showSettings);
+  if (showSettings && !wasSettings) selectSettingsPage("home");
+  softwarePanel.setVisible(showSettings && activeSettingsPage === "software");
   const url = new URL(location.href);
   if (showSettings) url.searchParams.set("view", "settings");
   else if (url.searchParams.get("view") === "settings") url.searchParams.delete("view");
@@ -1865,6 +1925,10 @@ for (const [tab] of dashboardTabs) {
     selectDashboardTab(visible[next][0], true);
   });
 }
+document.querySelectorAll("[data-settings-page]").forEach((button) => {
+  button.addEventListener("click", () => selectSettingsPage(button.dataset.settingsPage));
+});
+elements.refreshClusterSync.addEventListener("click", refresh);
 elements.dataNode.addEventListener("change", loadData);
 elements.dataRefresh.addEventListener("click", loadData);
 elements.deleteHistoryEntry.addEventListener("click", deleteHistoryEntry);

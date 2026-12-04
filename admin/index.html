@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=55" />
+  <link rel="stylesheet" href="/admin/admin.css?v=56" />
   <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
@@ -175,15 +175,6 @@
     <section id="data-view" class="dashboard-panels" role="tabpanel" aria-labelledby="data-tab" hidden>
       <div id="snapshot-upload-cards" class="snapshot-upload-cards" aria-label="Snapshot uploads" hidden></div>
       <div id="snapshot-download-cards" class="snapshot-upload-cards" aria-label="Snapshot downloads" hidden></div>
-      <section class="panel snapshot-panel" aria-labelledby="cluster-sync-heading">
-        <h2 id="cluster-sync-heading">Cluster Sync Status</h2>
-        <div class="table-wrap">
-          <table class="snapshot-table snapshot-node-table" aria-label="Cluster sync by node">
-            <thead><tr><th scope="col">Node</th><th scope="col">History</th><th scope="col">Lite snapshots</th><th scope="col">Full snapshots</th><th scope="col">Status</th></tr></thead>
-            <tbody id="snapshot-sync-nodes"></tbody>
-          </table>
-        </div>
-      </section>
       <section id="snapshot-list" class="panel snapshot-panel" aria-labelledby="snapshot-list-heading">
         <div class="snapshot-list-heading">
           <h2 id="snapshot-list-heading">Snapshot List</h2>
@@ -204,36 +195,72 @@
       </section>
     </section>
     <section id="settings-view" class="dashboard-panels" role="tabpanel" aria-labelledby="settings-tab" hidden>
-      <section class="panel software-panel" aria-labelledby="software-updates-heading">
-        <header class="software-heading">
-          <h2 id="software-updates-heading">Software updates</h2>
-          <p>Deployed branch <strong id="software-deployed-branch">—</strong></p>
+      <section id="settings-home" aria-labelledby="settings-heading">
+        <header class="settings-page-heading">
+          <h2 id="settings-heading">Settings</h2>
+          <p>Choose a settings area.</p>
         </header>
-        <div class="software-controls">
-          <div id="software-rollout" class="software-rollout" hidden>
-            <div class="software-progress-caption" role="status">
-              <strong id="software-rollout-stage"></strong>
-              <span id="software-rollout-count"></span>
-            </div>
-            <progress id="software-progress" aria-label="Reachable nodes updated" value="0" max="1"></progress>
-            <p id="software-rollout-target" hidden></p>
-          </div>
-          <div id="software-check-result" class="software-check-result" role="status" hidden>
-            <strong id="software-check-summary"></strong>
-            <span>Last checked <time id="software-check-time"></time></span>
-          </div>
-          <div id="software-fields" class="software-fields">
-            <label for="software-branch">GitHub branch<select id="software-branch" disabled></select></label>
-            <button id="software-check" class="secondary-button" type="button">Check for updates</button>
-            <button id="software-start" class="primary-button" type="button" hidden>Update cluster</button>
-          </div>
-          <p id="software-blocker" class="software-notice" role="status" hidden></p>
-          <p id="software-error" class="form-message error" role="status" hidden></p>
+        <div class="panel settings-menu">
+          <button class="settings-menu-link" type="button" data-settings-page="software">
+            <span><strong>Software Updates</strong><small>Check for updates and view cluster software versions.</small></span>
+            <span class="settings-menu-chevron" aria-hidden="true">›</span>
+          </button>
+          <button class="settings-menu-link" type="button" data-settings-page="cluster-sync">
+            <span><strong>Cluster Sync Status</strong><small>View sync progress and status across cluster nodes.</small></span>
+            <span class="settings-menu-chevron" aria-hidden="true">›</span>
+          </button>
         </div>
       </section>
-      <section class="panel software-panel" aria-labelledby="software-nodes-heading">
-        <h2 id="software-nodes-heading">Cluster software versions</h2>
-        <ul id="software-nodes" class="software-nodes" aria-labelledby="software-nodes-heading"></ul>
+
+      <section id="settings-software-view" class="settings-subview dashboard-panels" aria-labelledby="software-updates-heading" hidden>
+        <p class="settings-breadcrumb"><button class="settings-back-link" type="button" data-settings-page="home">‹ Settings</button><span aria-hidden="true">/</span><span>Software Updates</span></p>
+        <section class="panel software-panel" aria-labelledby="software-updates-heading">
+          <header class="software-heading">
+            <h2 id="software-updates-heading">Software updates</h2>
+            <p>Deployed branch <strong id="software-deployed-branch">—</strong></p>
+          </header>
+          <div class="software-controls">
+            <div id="software-rollout" class="software-rollout" hidden>
+              <div class="software-progress-caption" role="status">
+                <strong id="software-rollout-stage"></strong>
+                <span id="software-rollout-count"></span>
+              </div>
+              <progress id="software-progress" aria-label="Reachable nodes updated" value="0" max="1"></progress>
+              <p id="software-rollout-target" hidden></p>
+            </div>
+            <div id="software-check-result" class="software-check-result" role="status" hidden>
+              <strong id="software-check-summary"></strong>
+              <span>Last checked <time id="software-check-time"></time></span>
+            </div>
+            <div id="software-fields" class="software-fields">
+              <label for="software-branch">GitHub branch<select id="software-branch" disabled></select></label>
+              <button id="software-check" class="secondary-button" type="button">Check for updates</button>
+              <button id="software-start" class="primary-button" type="button" hidden>Update cluster</button>
+            </div>
+            <p id="software-blocker" class="software-notice" role="status" hidden></p>
+            <p id="software-error" class="form-message error" role="status" hidden></p>
+          </div>
+        </section>
+        <section class="panel software-panel" aria-labelledby="software-nodes-heading">
+          <h2 id="software-nodes-heading">Cluster software versions</h2>
+          <ul id="software-nodes" class="software-nodes" aria-labelledby="software-nodes-heading"></ul>
+        </section>
+      </section>
+
+      <section id="settings-cluster-sync-view" class="settings-subview dashboard-panels" aria-labelledby="cluster-sync-heading" hidden>
+        <p class="settings-breadcrumb"><button class="settings-back-link" type="button" data-settings-page="home">‹ Settings</button><span aria-hidden="true">/</span><span>Cluster Sync Status</span></p>
+        <section class="panel snapshot-panel" aria-labelledby="cluster-sync-heading">
+          <div class="snapshot-list-heading">
+            <h2 id="cluster-sync-heading">Cluster Sync Status</h2>
+            <button id="refresh-cluster-sync" class="quiet-button" type="button">Refresh</button>
+          </div>
+          <div class="table-wrap">
+            <table class="snapshot-table snapshot-node-table" aria-label="Cluster sync by node">
+              <thead><tr><th scope="col">Node</th><th scope="col">History</th><th scope="col">Lite snapshots</th><th scope="col">Full snapshots</th><th scope="col">Status</th></tr></thead>
+              <tbody id="snapshot-sync-nodes"></tbody>
+            </table>
+          </div>
+        </section>
       </section>
     </section>
     </div>
@@ -447,6 +474,6 @@
   <script src="/admin/software-updates.js?v=2"></script>
   <script src="/admin/snapshot-transfer-cards.js?v=1"></script>
   <script src="/admin/snapshot-upload.js?v=4"></script>
-  <script src="/admin/admin.js?v=53"></script>
+  <script src="/admin/admin.js?v=54"></script>
 </body>
 </html>
