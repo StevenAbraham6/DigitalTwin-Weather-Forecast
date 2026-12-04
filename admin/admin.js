@@ -121,15 +121,16 @@ const calendarStorms = new CalendarStorms({
 });
 const stageLabels = { download: "Download data", preparation: "Prepare inputs", inference: "Run inference", publish: "Validate & publish" };
 const inferenceSteps = [
-  { name: "processSetup", label: "Process and device setup" },
-  { name: "inputLoad", label: "Load prepared input" },
-  { name: "targetPreparation", label: "Prepare forecast tensors" },
-  { name: "checkpointLoad", label: "Load checkpoint and statistics" },
-  { name: "inputExtraction", label: "Extract model inputs and forcings" },
-  { name: "jaxCompilation", label: "JAX lower and compile" },
-  { name: "modelRollout", label: (run) => `GraphCast rollout (${run.steps || "—"} steps)` },
-  { name: "deviceToHost", label: "Transfer forecast to host" },
-  { name: "netcdfWrite", label: "Write native NetCDF" },
+  { name: "processSetup", label: "Set up process and CPU/GPU" },
+  { name: "inputLoad", label: "Load input weather snapshot" },
+  { name: "targetPreparation", label: (run) => Number.isFinite(run.steps)
+    ? `Set forecast duration (in ${run.steps} six hour steps)` : "Set forecast duration (in six hour steps)" },
+  { name: "checkpointLoad", label: "Load model weights and statistics:" },
+  { name: "inputExtraction", label: "Prepare model inputs and forecast-time data" },
+  { name: "jaxCompilation", label: "Compile model for selected CPU/GPU" },
+  { name: "modelRollout", label: "Run the forecast model" },
+  { name: "deviceToHost", label: "Transfer inferred forecast from GPU to Host" },
+  { name: "netcdfWrite", label: "Save inferred forecast" },
   { name: "runnerTotal", label: "Inference runner total", total: true },
 ];
 let latestState = null;
@@ -328,7 +329,7 @@ function renderInferenceSteps(container, list, run, { live = false } = {}) {
 
     const label = document.createElement("span");
     label.className = "inference-step-label";
-    label.textContent = timing?.label || (typeof step.label === "function" ? step.label(run) : step.label);
+    label.textContent = typeof step.label === "function" ? step.label(run) : step.label;
 
     const duration = document.createElement("strong");
     duration.className = "inference-step-duration";
@@ -1241,17 +1242,18 @@ async function saveRunName(run, input) {
 
 const runInferenceGroups = [
   { label: "Set up and load inputs", steps: [
-    ["processSetup", "Set up process and hardware"],
-    ["inputLoad", "Load prepared weather data"],
-    ["targetPreparation", "Set forecast time steps"],
-    ["checkpointLoad", "Load model weights and statistics"],
-    ["inputExtraction", "Extract model inputs and forcings"],
+    ["processSetup", "Set up process and CPU/GPU"],
+    ["inputLoad", "Load input weather snapshot"],
+    ["targetPreparation", (run) => Number.isFinite(run.steps)
+      ? `Set forecast duration (in ${run.steps} six hour steps)` : "Set forecast duration (in six hour steps)"],
+    ["checkpointLoad", "Load model weights and statistics:"],
+    ["inputExtraction", "Prepare model inputs and forecast-time data"],
   ] },
   { label: "Compile for this hardware", steps: [["jaxCompilation"]] },
   { label: "Run the forecast model", steps: [["modelRollout"]] },
-  { label: "Save forecast output", steps: [
-    ["deviceToHost", "Transfer forecast to host"],
-    ["netcdfWrite", "Write NetCDF forecast"],
+  { label: "Save and end job", steps: [
+    ["deviceToHost", "Transfer inferred forecast from GPU to Host"],
+    ["netcdfWrite", "Save inferred forecast"],
   ] },
 ];
 
@@ -1296,7 +1298,7 @@ function renderRunInference(run) {
     for (const [stepId, stepLabel] of steps) {
       const entry = document.createElement("div");
       const term = document.createElement("dt");
-      term.textContent = stepLabel;
+      term.textContent = typeof stepLabel === "function" ? stepLabel(run) : stepLabel;
       const reading = document.createElement("dd");
       reading.textContent = durationText(timings.get(stepId));
       entry.append(term, reading);
