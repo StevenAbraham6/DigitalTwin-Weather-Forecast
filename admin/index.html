@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=54" />
+  <link rel="stylesheet" href="/admin/admin.css?v=55" />
   <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
@@ -174,6 +174,7 @@
     </section>
     <section id="data-view" class="dashboard-panels" role="tabpanel" aria-labelledby="data-tab" hidden>
       <div id="snapshot-upload-cards" class="snapshot-upload-cards" aria-label="Snapshot uploads" hidden></div>
+      <div id="snapshot-download-cards" class="snapshot-upload-cards" aria-label="Snapshot downloads" hidden></div>
       <section class="panel snapshot-panel" aria-labelledby="cluster-sync-heading">
         <h2 id="cluster-sync-heading">Cluster Sync Status</h2>
         <div class="table-wrap">
@@ -193,7 +194,6 @@
           </div>
         </div>
         <p id="data-message" class="form-message" role="status"></p>
-        <p id="snapshot-download-error" class="form-message error" role="status" hidden></p>
         <div class="table-wrap">
           <table class="snapshot-table" aria-label="Saved input snapshots">
             <thead><tr><th scope="col">Snapshot (UTC)</th><th scope="col">Disk usage</th><th scope="col">Actions</th></tr></thead>
@@ -442,10 +442,11 @@
 
   <script src="/admin/chassis-layout.js"></script>
   <script src="/admin/chassis.js?v=10"></script>
-  <script src="/admin/snapshot-dates.js?v=8"></script>
+  <script src="/admin/snapshot-dates.js?v=9"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
   <script src="/admin/software-updates.js?v=2"></script>
-  <script src="/admin/snapshot-upload.js?v=3"></script>
-  <script src="/admin/admin.js?v=52"></script>
+  <script src="/admin/snapshot-transfer-cards.js?v=1"></script>
+  <script src="/admin/snapshot-upload.js?v=4"></script>
+  <script src="/admin/admin.js?v=53"></script>
 </body>
 </html>

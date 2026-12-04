@@ -8,6 +8,10 @@
     return parsed.getUTCFullYear() > 0 && parsed.toISOString().slice(0, 10) === value;
   }
 
+  function isSnapshotTransferDate(date) {
+    return isDate(date) && date.slice(5) !== "01-01";
+  }
+
   function snapshotForDate(snapshots, date, maxAge = REUSE_DAYS) {
     let match = null;
     let age = Infinity;
@@ -51,19 +55,19 @@
     return [...months].sort();
   }
 
-  function uploadDateAction(inventory, date) {
-    if (date.slice(5) === "01-01") return { kind: "outside" };
+  function transferDateAction(inventory, date, requireArchiveCoverage = false) {
+    if (!isSnapshotTransferDate(date)) return { kind: "outside" };
     if (!inventory) return { kind: "unknown" };
     if (inventory.coverage && Date.parse(date) > Date.parse(inventory.coverage.end)) return { kind: "pending" };
     if (inventory.pendingDates?.has(date)) return { kind: "downloading" };
     const saved = (inventory.snapshots || []).find(item => item.initializationTime.slice(0, 10) === date);
     if (saved) return { kind: "saved", snapshot: saved };
     const availability = dateAction([], date, inventory.coverage, 0);
-    if (availability.kind === "pending" || availability.kind === "unknown") return { kind: availability.kind };
+    if (availability.kind !== "outside" || requireArchiveCoverage) return availability;
     return { kind: "download" };
   }
 
-  const dates = { DAY_MS, REUSE_DAYS, isDate, snapshotForDate, dateAction, executionDateAction, executionMonths, uploadDateAction };
+  const dates = { DAY_MS, REUSE_DAYS, isDate, isSnapshotTransferDate, snapshotForDate, dateAction, executionDateAction, executionMonths, transferDateAction };
   if (typeof module !== "undefined") module.exports = dates;
   else root.snapshotDates = dates;
 })(globalThis);

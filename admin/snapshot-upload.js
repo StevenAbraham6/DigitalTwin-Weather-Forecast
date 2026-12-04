@@ -86,24 +86,15 @@
     request.send(file);
   }); }
   function createCard(id) {
-    const shell = document.createElement('div'); shell.className = 'upload-card-shell';
-    const inner = document.createElement('div'); inner.className = 'upload-card-inner';
-    const card = document.createElement('section'); card.className = 'panel upload-card';
-    const header = document.createElement('div'); header.className = 'upload-card-heading';
-    const title = document.createElement('h2'); title.textContent = 'Snapshot Upload';
-    const date = document.createElement('span'); header.append(title, date);
-    const bar = document.createElement('progress'); bar.className = 'upload-card-progress'; bar.max = 100; bar.setAttribute('aria-label', 'File upload progress');
-    const indeterminate = document.createElement('div'); indeterminate.className = 'upload-card-indeterminate'; indeterminate.setAttribute('role', 'progressbar'); indeterminate.setAttribute('aria-label', 'Processing snapshot');
-    const message = document.createElement('p'); message.className = 'upload-card-message'; message.setAttribute('role', 'status');
-    const actions = document.createElement('div'); actions.className = 'upload-card-actions';
-    card.append(header, message, bar, indeterminate, actions); inner.append(card); shell.append(inner);
-    q('#snapshot-upload-cards').append(shell); requestAnimationFrame(() => shell.classList.add('expanded'));
-    const value = { shell, date, bar, indeterminate, message, actions }; cards.set(id, value); return value;
+    const card = window.snapshotTransferCards.create(q('#snapshot-upload-cards'), 'Snapshot Upload', 'File upload progress');
+    card.indeterminate.setAttribute('aria-label', 'Processing snapshot');
+    cards.set(id, card);
+    return card;
   }
   function removeCard(id) {
     const card = cards.get(id); if (!card) return;
-    cards.delete(id); card.shell.classList.remove('expanded');
-    setTimeout(() => { card.shell.remove(); if (!cards.size && !q('#snapshot-upload-cards').children.length) q('#snapshot-upload-cards').hidden = true; }, 330);
+    cards.delete(id);
+    window.snapshotTransferCards.collapse(q('#snapshot-upload-cards'), card);
   }
   function button(label, handler, disabled = false) {
     const el = document.createElement('button'); el.type = 'button'; el.className = 'quiet-button'; el.textContent = label; el.disabled = disabled; el.addEventListener('click', handler); return el;

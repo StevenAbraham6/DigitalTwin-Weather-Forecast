@@ -484,12 +484,14 @@ async function testSnapshotSync() {
     await syncUntil(master, () => !fs.existsSync(path.join(c.admin.workDir, first, prepared)));
     assert.deepEqual(master.cluster.snapshots.rows(c.id, true).map((row) => row.id), [fresh, second]);
 
-    const downloads = master.cluster.snapshots.downloads;
+    let downloads = master.cluster.snapshots.downloads;
     const downloadPath = "/api/admin/snapshot-downloads";
     master.cluster.calendarCoverage = async () => ({ start: "2026-01-01T00:00:00Z", end: "2026-11-26T00:00:00Z" });
     const children = new Map();
-    master.admin.spawnSnapshotDownload = (key, initializationTime, workDir) => {
+    master.admin.spawnSnapshotDownload = (initializationTime, workDir) => {
+      const key = path.basename(workDir);
       const child = new EventEmitter();
+      child.stdout = new PassThrough();
       child.stderr = new PassThrough();
       child.kill = (signal) => child.emit("close", null, signal);
       children.set(key, { child, initializationTime, workDir });
@@ -502,6 +504,7 @@ async function testSnapshotSync() {
     assert.equal((await call(a.cluster, "POST", downloadPath, { date: "2026-11-24" })).status, 400);
     assert.equal((await call(master.cluster, "POST", downloadPath, { date: "2026-11-24" }, { origin: "https://other.example" })).status, 400);
     assert.equal((await start("2026-11-27")).status, 400);
+    assert.match((await start("2026-01-01")).body.error, /January 1/);
     const firstDownload = await start("2026-11-24");
     const secondDownload = await start("2026-11-25");
     assert.equal(firstDownload.status, 202);
@@ -511,7 +514,7 @@ async function testSnapshotSync() {
     assert.notEqual(complete.key, canceled.key);
     assert.ok(Number.isFinite(Date.parse(complete.startedAt)));
     assert.deepEqual((await start("2026-11-24")).body.download, complete);
-    assert.equal(children.size, 2);
+    assert.equal(children.size, 1, "only one date starts a CDS worker");
     assert.equal(children.get(complete.key).initializationTime, "2026-11-24T00:00:00Z");
     const pending = (await snapshots()).body;
     assert.equal(pending.downloads.length, 2);
@@ -521,29 +524,56 @@ async function testSnapshotSync() {
     assert.equal(master.admin.activeProcess, null);
     assert.equal(master.cluster.snapshotReady(a.id, "2026-11-23"), true);
     assert.equal(await reserve(a, "wait-download", complete.id), "wait");
+    const uploadPath = "/api/admin/snapshot-uploads";
+    assert.equal((await call(master.cluster, "POST", uploadPath, { date: "2026-11-24" })).status, 409);
+    const parallelUpload = await call(master.cluster, "POST", uploadPath, { date: "2026-11-26" });
+    assert.equal(parallelUpload.status, 201);
+    assert.equal((await start("2026-11-26")).status, 409);
+    assert.equal((await stop(parallelUpload.body.upload.key)).status, 404);
+    assert.equal((await call(master.cluster, "DELETE", `${uploadPath}/${parallelUpload.body.upload.key}`, {})).status, 200);
 
     const early = (await start("2026-11-26")).body.download;
-    const earlyChild = children.get(early.key);
-    fs.mkdirSync(earlyChild.workDir, { recursive: true });
-    fs.writeFileSync(path.join(earlyChild.workDir, "partial"), "partial data");
+    assert.equal(children.has(early.key), false);
     assert.equal((await stop(early.key)).status, 200);
-    assert.equal(fs.existsSync(earlyChild.workDir), false);
     assert.equal((await stop(early.key)).status, 404);
+
+    const firstWorker = children.get(complete.key);
+    firstWorker.child.stdout.write("pressure-waiting\n");
+    fs.mkdirSync(firstWorker.workDir, { recursive: true });
+    const checkpoint = path.join(firstWorker.workDir, "pressure.json");
+    fs.writeFileSync(checkpoint, '{"job_id":"cds-pressure-1"}');
+    const stopped = downloads.processes.get(complete.key).done;
+    downloads.close();
+    await stopped;
+    downloads = new downloads.constructor(master.cluster.snapshots);
+    master.cluster.snapshots.downloads = downloads;
+    downloads.recover();
+    assert.notEqual(children.get(complete.key).child, firstWorker.child);
+    assert.equal(children.get(complete.key).workDir, firstWorker.workDir);
+    assert.equal(JSON.parse(fs.readFileSync(checkpoint, "utf8")).job_id, "cds-pressure-1");
+    assert.equal(downloads.downloadCards().find(({ key }) => key === complete.key).stage, "pressure-waiting");
+    assert.equal(children.has(canceled.key), false, "queued dates wait while the active one resumes");
 
     const preexisting = path.join(a.admin.workDir, canceled.id, "surface.nc");
     fs.mkdirSync(path.dirname(preexisting), { recursive: true });
     fs.writeFileSync(preexisting, "pre-existing raw file");
+    master.cluster.registry.get(c.id).lastSeen = null;
     for (const download of [complete, canceled]) {
       const { child, workDir } = children.get(download.key);
       writeSnapshot({ admin: { workDir } }, download.id);
+      const processing = downloads.processes.get(download.key).done;
       child.emit("close", 0);
+      await processing;
     }
-    master.cluster.registry.get(c.id).lastSeen = null;
     const canceledStage = path.join(a.admin.workDir, ".snapshot-transfers", canceled.key);
     await syncUntil(master, () => [master, a, b].every(({ admin }) => fs.existsSync(path.join(admin.workDir, complete.id, prepared)))
       && fs.existsSync(path.join(canceledStage, canceled.id, prepared)));
     assert.equal(fs.existsSync(path.join(c.admin.workDir, complete.id, prepared)), false);
     assert.equal((await snapshots()).body.downloads.some(({ id }) => id === complete.id), false);
+    assert.equal((await call(master.cluster, "GET", "/api/admin/status")).body.snapshotDownloads
+      .find(({ key }) => key === complete.key).stage, "complete");
+    master.cluster.snapshots.catalog.state.downloadResults[complete.key].completedAt = Date.now() - 20_000;
+    assert.equal(downloads.downloadCards().some(({ key }) => key === complete.key), false);
     assert.equal(await reserve(a, "wait-download", complete.id), "reuse");
     assert.equal((await stop(complete.key)).status, 404);
     assert.equal((await start("2026-11-24")).status, 409);

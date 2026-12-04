@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { Readable } = require('node:stream');
-const { uploadDateAction, executionDateAction, executionMonths } = require('../admin/snapshot-dates.js');
+const { transferDateAction, executionDateAction, executionMonths } = require('../admin/snapshot-dates.js');
 const { ClusterUpdates } = require('../server/cluster-updates.js');
 const { SnapshotDownloads } = require('../server/snapshot-downloads.js');
 const { SnapshotFiles } = require('../server/snapshot-sync.js');
@@ -13,7 +13,7 @@ async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snapshot-upload-test-'));
   try {
     const catalog = { state: { snapshots: {}, downloads: {}, reservations: {}, deleted: {} }, save(state) { this.state = state; } };
-    const sync = { catalog, workerState: {}, files: new SnapshotFiles(root), cluster: {}, refresh() {} };
+    const sync = { catalog, workerState: {}, files: new SnapshotFiles(root), cluster: { isMaster: () => true }, refresh() {} };
     const downloads = new SnapshotDownloads(sync);
     assert.throws(() => downloads.beginUpload('2027-01-01'), /January 1/);
     const job = downloads.beginUpload('2026-10-30');
@@ -72,7 +72,7 @@ async function main() {
     for (const name of ['pressure.nc', 'surface.nc', 'precipitation-hourly.nc', 'prepared-graphcast-small-1deg.nc']) fs.writeFileSync(staging.filePath(staged.id, name), name);
     const manifest = await staging.inspectSnapshot(staged.id);
     const profile = { id: 'master' };
-    sync.cluster = { profile, registry: new Map(), nodeConnected() { return true; } };
+    sync.cluster = { profile, registry: new Map(), isMaster: () => true, nodeConnected() { return true; } };
     sync.inventories = new Map([['master', {}]]);
     downloads.save(staged.id, { ...downloads.jobs()[staged.id], stage: 'syncing', files: manifest });
     assert.equal(await downloads.reconcile(profile, []), true);
@@ -84,16 +84,24 @@ async function main() {
     catalog.state.snapshots['20261030T0000Z'] = {};
     assert.throws(() => downloads.beginUpload('2026-10-30'), /already saved or in use/);
 
-    assert.equal(uploadDateAction(null, '2026-09-15').kind, 'unknown');
-    assert.equal(uploadDateAction(null, '2027-01-01').kind, 'outside');
+    assert.equal(transferDateAction(null, '2026-09-15').kind, 'unknown');
+    assert.equal(transferDateAction(null, '2027-01-01').kind, 'outside');
     const inventory = { snapshots: [{ initializationTime: '2026-09-15T00:00:00Z' }], pendingDates: new Set(['2026-09-16']), coverage: { start: '1940-01-01T00:00:00Z', end: '2026-09-17T00:00:00Z' } };
-    assert.equal(uploadDateAction(inventory, '2026-09-15').kind, 'saved');
-    assert.equal(uploadDateAction(inventory, '2026-09-16').kind, 'downloading');
-    assert.equal(uploadDateAction(inventory, '2026-09-17').kind, 'download');
-    assert.equal(uploadDateAction(inventory, '2026-09-18').kind, 'pending', 'an inference window does not make unreleased upload data available');
-    assert.equal(uploadDateAction(inventory, '2026-09-26').kind, 'pending', 'unreleased dates are marked unavailable');
-    assert.equal(uploadDateAction({ ...inventory, coverage: { ...inventory.coverage, end: '2026-09-26T00:00:00Z' } }, '2026-09-26').kind, 'download', 'the mark clears when coverage advances');
-    assert.equal(uploadDateAction({ ...inventory, coverage: null }, '2026-09-26').kind, 'unknown');
+    assert.equal(transferDateAction(inventory, '2026-09-15').kind, 'saved');
+    assert.equal(transferDateAction(inventory, '2026-09-16').kind, 'downloading');
+    assert.equal(transferDateAction(inventory, '2026-09-17').kind, 'download');
+    assert.equal(transferDateAction(inventory, '2026-09-18').kind, 'pending', 'an inference window does not make unreleased upload data available');
+    assert.equal(transferDateAction(inventory, '2026-09-26').kind, 'pending', 'unreleased dates are marked unavailable');
+    assert.equal(transferDateAction({ ...inventory, coverage: { ...inventory.coverage, end: '2026-09-26T00:00:00Z' } }, '2026-09-26').kind, 'download', 'the mark clears when coverage advances');
+    assert.equal(transferDateAction({ ...inventory, coverage: null }, '2026-09-26').kind, 'unknown');
+    for (const requireArchiveCoverage of [false, true]) {
+      const current = { ...inventory, coverage: { ...inventory.coverage, end: '2026-11-02T00:00:00Z' },
+        snapshots: [{ initializationTime: '2026-10-30T18:00:00Z' }] };
+      assert.equal(transferDateAction(current, '2026-01-01', requireArchiveCoverage).kind, 'outside');
+      assert.equal(transferDateAction(current, '2026-10-30', requireArchiveCoverage).kind, 'saved');
+      assert.equal(transferDateAction(current, '2026-10-31', requireArchiveCoverage).kind, 'download');
+      assert.equal(transferDateAction(current, '2026-11-01', requireArchiveCoverage).kind, 'download');
+    }
     assert.equal(executionDateAction(inventory.snapshots, '2026-09-15').kind, 'saved');
     assert.equal(executionDateAction(inventory.snapshots, '2026-09-25').kind, 'reuse');
     assert.equal(executionDateAction(inventory.snapshots, '2026-09-26').kind, 'unavailable');

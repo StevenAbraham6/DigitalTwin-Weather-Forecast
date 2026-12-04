@@ -1,10 +1,11 @@
-"""Validate and prepare two manually downloaded CDS inputs for one snapshot."""
+"""Validate and prepare two CDS inputs for one snapshot."""
 from __future__ import annotations
 import argparse
 import shutil
 import sys
 import tempfile
 import zipfile
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import numpy as np
@@ -14,9 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from forecast_engine.ingest.era5t import PRESSURE_LEVELS, prepare_graphcast_small
 
 
-def open_input(path: Path, temp: Path) -> xr.Dataset:
+def open_input(path: Path, temp: Path, stack: ExitStack) -> xr.Dataset:
     if not zipfile.is_zipfile(path):
-        return xr.open_dataset(path)
+        return stack.enter_context(xr.open_dataset(path))
     datasets = []
     with zipfile.ZipFile(path) as archive:
         members = [m for m in archive.infolist() if m.filename.lower().endswith('.nc') and not m.is_dir()]
@@ -26,7 +27,14 @@ def open_input(path: Path, temp: Path) -> xr.Dataset:
             dest = temp / f'{path.name}-{i}.nc'
             with archive.open(member) as source, dest.open('wb') as target:
                 shutil.copyfileobj(source, target, length=1024 * 1024)
-            datasets.append(xr.open_dataset(dest))
+            datasets.append(stack.enter_context(xr.open_dataset(dest)))
+    if len(datasets) == 1:
+        return datasets[0]
+    if all('valid_time' in ds.coords for ds in datasets):
+        times = np.unique(np.concatenate([ds.valid_time.values for ds in datasets]))
+        if any(not ds.indexes['valid_time'].is_unique for ds in datasets):
+            raise ValueError('ZIP contains a NetCDF file with duplicate timestamps.')
+        datasets = [ds.reindex(valid_time=times, copy=False) for ds in datasets]
     return xr.merge(datasets, compat='no_conflicts', join='exact')
 
 
@@ -60,36 +68,44 @@ def validate(ds, label, variables, times, pressure=False):
             raise ValueError(f'Pressure file: missing pressure levels: {missing_levels}.')
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('date')
-    parser.add_argument('pressure')
-    parser.add_argument('surface')
-    parser.add_argument('work_dir')
-    args = parser.parse_args()
-    init = datetime.fromisoformat(args.date).replace(tzinfo=timezone.utc)
+def prepare_snapshot(day, pressure_path, surface_path, work_dir, on_preparing):
+    init = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
     states = [init - timedelta(hours=6), init]
     hours = [init - timedelta(hours=12-i) for i in range(13)]
-    root = Path(args.work_dir) / init.strftime('%Y%m%dT%H%MZ')
+    root = work_dir / init.strftime('%Y%m%dT%H%MZ')
     root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=args.work_dir) as temp:
-        pressure = open_input(Path(args.pressure), Path(temp))
-        surface = open_input(Path(args.surface), Path(temp))
+    with tempfile.TemporaryDirectory(dir=work_dir) as temp, ExitStack() as stack:
+        pressure = open_input(pressure_path, Path(temp), stack)
+        surface = open_input(surface_path, Path(temp), stack)
         validate(pressure, 'Pressure file', ['t','z','u','v','w','q'], states, True)
         validate(surface, 'Single-level file', ['t2m','msl','u10','v10','z','lsm','tp'], hours)
         if not np.array_equal(pressure.latitude.values, surface.latitude.values) or not np.array_equal(pressure.longitude.values, surface.longitude.values):
             raise ValueError('The pressure and single-level files use different grids.')
-        print('preparing', flush=True)
         date_index = [np.datetime64(t.replace(tzinfo=None)) for t in states]
         rain_index = [np.datetime64(t.replace(tzinfo=None)) for t in hours]
+        rain = surface[['tp']].sel(valid_time=rain_index).load()
+        if not np.isfinite(rain['tp']).all().item():
+            raise ValueError('Single-level file: missing or invalid hourly precipitation values.')
+        on_preparing()
         pressure[['t','z','u','v','w','q']].sel(valid_time=date_index, pressure_level=list(PRESSURE_LEVELS)).to_netcdf(root / 'pressure.nc')
         surface[['t2m','msl','u10','v10','z','lsm']].sel(valid_time=date_index).to_netcdf(root / 'surface.nc')
-        surface[['tp']].sel(valid_time=rain_index).to_netcdf(root / 'precipitation-hourly.nc')
-        prepared = prepare_graphcast_small(init, Path(args.work_dir))
+        rain.to_netcdf(root / 'precipitation-hourly.nc')
+        prepared = prepare_graphcast_small(init, work_dir)
         with xr.open_dataset(prepared) as result:
             for name in result.data_vars:
                 if not np.isfinite(result[name].values).all():
                     raise ValueError(f'Prepared snapshot: {name} contains missing or invalid values.')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('date', type=datetime.fromisoformat)
+    parser.add_argument('pressure', type=Path)
+    parser.add_argument('surface', type=Path)
+    parser.add_argument('work_dir', type=Path)
+    args = parser.parse_args()
+    prepare_snapshot(args.date, args.pressure, args.surface, args.work_dir,
+                     lambda: print('preparing', flush=True))
     print('done', flush=True)
 
 if __name__ == '__main__':

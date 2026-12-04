@@ -181,9 +181,6 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .snapshot-download-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-inline-start: auto; }
 .snapshot-node-controls label { font-size: .8125rem; }
 .snapshot-node-controls select { width: clamp(7rem, 13vw, 12rem); min-width: 0; font-size: .875rem; }
-.snapshot-download-icon { margin-inline-start: .5em; color: var(--accent); font-weight: 700; }
-.snapshot-download-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; }
-.snapshot-download-timer { color: var(--muted); font-size: .8rem; white-space: nowrap; }
 .history-panel > .panel-heading .quiet-button, .snapshot-node-controls .quiet-button, .snapshot-download-controls .quiet-button { min-height: var(--control-height); }
 .snapshot-delete { margin-inline-start: calc(-1px - var(--quiet-button-inline-padding)); border-color: transparent; color: var(--danger); text-align: start; }
 .snapshot-delete:disabled { color: var(--muted); }

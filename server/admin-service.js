@@ -563,16 +563,15 @@ class AdminService {
     return process.env.PIPELINE_PYTHON || path.join(this.pipelineRoot, ".venv", "bin", "python");
   }
 
-  spawnSnapshotDownload(executionId, initializationTime, workDir) {
+  spawnSnapshotDownload(initializationTime, workDir) {
     const python = this._pythonCommand();
     if (!fs.existsSync(python)) throw new Error("Pipeline environment is not installed. Run npm run pipeline:setup first.");
     return spawn(python, [
-      path.join(this.pipelineRoot, "scripts", "run_admin_pipeline.py"),
-      "--mode", "snapshot", "--execution-id", executionId,
-      "--initialization-time", initializationTime, "--work-dir", workDir,
+      path.join(this.pipelineRoot, "scripts", "download_snapshot.py"),
+      initializationTime.slice(0, 10), workDir, "--parent-pid", String(process.pid),
     ], {
       cwd: this.pipelineRoot,
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
     });
   }
 

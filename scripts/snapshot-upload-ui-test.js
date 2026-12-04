@@ -34,7 +34,9 @@ async function main() {
   } });
   const storage = new Map();
   const context = { document: { querySelector: node, querySelectorAll: () => [], createElement: () => new Element(), createTextNode: text => ({ textContent: text }) }, window: {}, sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) }, fetch, XMLHttpRequest: Request, Date, Math, console, setTimeout() {}, requestAnimationFrame: fn => fn() };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../admin/snapshot-upload.js'), 'utf8'), context);
+  for (const script of ['snapshot-transfer-cards.js', 'snapshot-upload.js']) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../admin', script), 'utf8'), context);
+  }
   await flush();
   node('#upload-pressure').files = [{ name: 'pressure.nc' }];
   node('#upload-single').files = [{ name: 'single.zip' }];
@@ -68,6 +70,22 @@ async function main() {
   assert.equal(uploads.length, 4);
   uploads[2].finish(); uploads[3].finish();
   await Promise.all([first, second]);
+  const stopped = [];
+  const downloadRoot = node('#snapshot-download-cards');
+  const renderDownload = context.window.snapshotTransferCards.downloadRenderer(downloadRoot, item => stopped.push(item.key));
+  const job = { key: 'download-1', initializationTime: '2026-11-01T00:00:00Z', stage: 'pressure-queued' };
+  renderDownload([job]);
+  const downloadCard = downloadRoot.children[0].children[0].children[0];
+  assert.match(downloadCard.children[1].textContent, /CDS account to clear/);
+  downloadCard.children[4].children[0].listeners.click();
+  assert.deepEqual(stopped, ['download-1']);
+  renderDownload([{ ...job, stage: 'single-downloading' }]);
+  assert.match(downloadCard.children[1].textContent, /Downloading the single-level file/);
+  renderDownload([{ ...job, stage: 'complete' }]);
+  assert.equal(downloadRoot.children.length, 1);
+  assert.equal(downloadCard.children[1].textContent, 'Snapshot complete.');
+  assert.equal(downloadCard.children[2].value, 100);
+  assert.equal(downloadCard.children[4].children.length, 0);
   console.log('Snapshot submission closes the dialog and preserves concurrent background transfers.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

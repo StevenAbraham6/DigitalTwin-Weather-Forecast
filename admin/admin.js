@@ -71,7 +71,6 @@ const elements = {
   snapshotDownloadControls: document.querySelector("#snapshot-download-controls"),
   startDownload: document.querySelector("#download-snapshot"),
   startUpload: document.querySelector("#upload-snapshot"),
-  downloadError: document.querySelector("#snapshot-download-error"),
   dataRefresh: document.querySelector("#refresh-data"),
   dataRows: document.querySelector("#saved-snapshots"),
   snapshotSyncNodes: document.querySelector("#snapshot-sync-nodes"),
@@ -108,7 +107,7 @@ const elements = {
 };
 
 const stages = ["download", "preparation", "inference", "publish"];
-const { DAY_MS, REUSE_DAYS, dateAction, snapshotForDate, executionDateAction, executionMonths, uploadDateAction } = window.snapshotDates || {};
+const { DAY_MS, REUSE_DAYS, snapshotForDate, executionDateAction, executionMonths, transferDateAction } = window.snapshotDates || {};
 const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
 const UTC_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const UTC_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
@@ -150,8 +149,8 @@ let dataNodeSignature = "";
 let dataRowsSignature = "";
 let loadingData = false;
 const stoppingDownloads = new Set();
-let downloadTimer = null;
-let downloadClockOffset = null;
+let snapshotDownloads = [];
+const renderDownloadCards = window.snapshotTransferCards.downloadRenderer(document.querySelector("#snapshot-download-cards"), stopSnapshotDownload);
 const historyPageSize = 10;
 let historyPage = 0;
 let openHistoryOptions = null;
@@ -505,6 +504,8 @@ function render(state) {
   elements.startDownload.disabled = !state.canDownloadSnapshots || !state.pipeline.ready || submittingDownload;
   elements.startDownload.title = !state.canDownloadSnapshots ? "Download snapshots from Main’s admin page."
     : !state.pipeline.ready ? "Install the ERA5T pipeline on Main to download snapshots." : "";
+  snapshotDownloads = state.snapshotDownloads || [];
+  displayDownloadCards();
   const dataNodeChanged = renderDataNodeOptions(state.nodes);
   if (!elements.dataView.hidden) loadData({ background: !dataNodeChanged });
   updateRunAvailability();
@@ -530,7 +531,7 @@ function isDownloadCalendar() { return ["download", "upload"].includes(elements.
 function isUploadCalendar() { return elements.executionDialog.dataset.mode === "upload"; }
 
 async function refreshCalendar(force = false) {
-  if (!dateAction) {
+  if (!transferDateAction) {
     elements.datePrevious.disabled = true;
     elements.dateNext.disabled = true;
     renderDatePreview();
@@ -557,7 +558,6 @@ async function refreshCalendar(force = false) {
     if (request !== calendarRequest) return;
     calendarInventory = download ? {
       ...inventory,
-      midnightSnapshots: inventory.snapshots.filter(({ initializationTime }) => initializationTime.endsWith("T00:00:00Z")),
       pendingDates: new Set((inventory.downloads || []).map(({ initializationTime }) => initializationTime.slice(0, 10))),
     } : inventory;
     calendarError = "";
@@ -575,18 +575,16 @@ function selectedDateAction() {
 }
 
 function downloadDateAction(date) {
-  const { midnightSnapshots = [], pendingDates, coverage = null } = calendarInventory || {};
-  if (isUploadCalendar()) return uploadDateAction(calendarInventory, date);
-  return pendingDates?.has(date) ? { kind: "downloading" } : dateAction(midnightSnapshots, date, coverage, 0);
+  return transferDateAction(calendarInventory, date, !isUploadCalendar());
 }
 
 function renderDatePreview() {
   const action = selectedDateAction();
   const download = isDownloadCalendar();
-  const downloadAction = dateAction && download && selectedDate && calendarInventory ? downloadDateAction(selectedDate) : null;
+  const downloadAction = transferDateAction && download && selectedDate && calendarInventory ? downloadDateAction(selectedDate) : null;
   elements.confirmDownload.disabled = submittingDownload || downloadAction?.kind !== "download";
   const parts = [];
-  if (!dateAction) parts.push("Could not load the calendar. Reload this page to try again.");
+  if (!transferDateAction) parts.push("Could not load the calendar. Reload this page to try again.");
   else if (!calendarInventory) parts.push(calendarError || "Checking saved snapshots…");
   else if (download) {
     if (downloadCalendarError) parts.push(downloadCalendarError);
@@ -614,7 +612,7 @@ function renderDatePreview() {
 
 function renderCalendar() {
   if (!calendarMonth) return;
-  const { snapshots = [], coverage = null } = calendarInventory || {};
+  const { snapshots = [] } = calendarInventory || {};
   const download = isDownloadCalendar();
   const months = download ? [] : executionMonths(snapshots);
   let monthKey = calendarMonth.toISOString().slice(0, 7);
@@ -641,12 +639,12 @@ function renderCalendar() {
       reuse: `reuses ${formatUtc(action.snapshot?.initializationTime)}`,
       pending: "ERA5T not released",
       outside: "outside the source archive",
-      downloading: "download in progress",
-      download: download ? "available to download" : "downloads on run",
+      downloading: "snapshot transfer in progress",
+      download: isUploadCalendar() ? "available to upload" : "available to download",
       unknown: "source availability unconfirmed",
       unavailable: "no saved snapshot available",
     }[action.kind];
-    if (isUploadCalendar() && date.slice(5) === "01-01") description = "January 1 uploads unavailable";
+    if (download && date.slice(5) === "01-01") description = "Snapshot transfers are unavailable on January 1";
     const cell = document.createElement("button");
     cell.type = "button";
     cell.className = "calendar-day";
@@ -666,7 +664,7 @@ function renderCalendar() {
     if (previewDay >= 0 && previewDay <= REUSE_DAYS) {
       cell.dataset.downloadPreview = previewDay === 0 ? "start" : "range";
       cell.style.setProperty("--preview-fade", `${100 - previewDay * 7.5}%`);
-      description += previewDay === 0 ? ", selected download date" : ", in the selected snapshot’s inference window";
+      description += previewDay === 0 ? ", selected snapshot date" : ", in the selected snapshot’s inference window";
     }
     cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);
     cell.addEventListener("click", () => {
@@ -800,27 +798,18 @@ async function loadData({ background = false } = {}) {
   }
   try {
     if (!node) throw new Error("Choose a node to see its snapshots.");
-    const { snapshots, downloads = [], downloadError, serverTime } = await api(`${snapshotEndpoint(node.id)}?detail=1`);
+    const { snapshots } = await api(`${snapshotEndpoint(node.id)}?detail=1`);
     if (request !== dataRequest) return;
     if (!background) elements.dataMessage.textContent = "";
-    if (elements.downloadError.textContent !== (downloadError || "")) elements.downloadError.textContent = downloadError || "";
-    elements.downloadError.hidden = !downloadError;
-    const timestamp = Date.parse(serverTime);
-    if (!downloads.length) downloadClockOffset = null;
-    else if (Number.isFinite(timestamp)) {
-      downloadClockOffset = Math.max(downloadClockOffset ?? -Infinity, timestamp - performance.now());
-    }
-    const signature = JSON.stringify([node.id, snapshots, downloads]);
+    const signature = JSON.stringify([node.id, snapshots]);
     if (signature !== dataRowsSignature) {
       dataRowsSignature = signature;
-      const rows = [...snapshots, ...downloads.filter(item => item.kind !== "upload")].sort((left, right) => right.id.localeCompare(left.id));
       const focused = elements.dataRows.contains(document.activeElement) && document.activeElement.dataset.snapshotAction;
-      elements.emptySnapshots.hidden = rows.length > 0;
-      elements.dataRows.replaceChildren(...rows.map((snapshot) => snapshotRow(node, snapshot)));
+      elements.emptySnapshots.hidden = snapshots.length > 0;
+      elements.dataRows.replaceChildren(...snapshots.map((snapshot) => snapshotRow(node, snapshot)));
       if (focused) [...elements.dataRows.querySelectorAll("[data-snapshot-action]")]
         .find((button) => button.dataset.snapshotAction === focused)?.focus();
     }
-    updateDownloadTimers();
   } catch (error) {
     if (request !== dataRequest || background) return;
     setMessage(elements.dataMessage, error.message, true);
@@ -840,51 +829,19 @@ function snapshotRow(node, snapshot) {
   const button = document.createElement("button");
   button.className = "quiet-button snapshot-delete";
   button.type = "button";
-  button.dataset.snapshotAction = snapshot.key || snapshot.id;
+  button.dataset.snapshotAction = snapshot.id;
   row.insertCell().textContent = formatBytes(snapshot.bytes);
   const action = row.insertCell();
-  if (snapshot.key) {
-    const icon = document.createElement("span");
-    icon.className = "snapshot-download-icon";
-    icon.textContent = "⤓";
-    icon.title = "Download in progress";
-    icon.setAttribute("role", "img");
-    icon.setAttribute("aria-label", icon.title);
-    date.append(icon);
-    button.disabled = snapshot.stopping || stoppingDownloads.has(snapshot.key);
-    button.textContent = "Stop Download";
-    button.addEventListener("click", () => stopSnapshotDownload(snapshot, button));
-    const timer = document.createElement("span");
-    timer.className = "snapshot-download-timer";
-    timer.dataset.downloadStartedAt = Date.parse(snapshot.startedAt);
-    timer.setAttribute("role", "timer");
-    timer.setAttribute("aria-label", "Elapsed download time");
-    const controls = document.createElement("div");
-    controls.className = "snapshot-download-actions";
-    controls.append(button, timer);
-    action.append(controls);
-  } else {
-    button.disabled = snapshot.inUse;
-    button.textContent = snapshot.inUse ? "In use" : "Delete";
-    button.addEventListener("click", () => deleteSavedSnapshot(node, snapshot, button));
-    action.append(button);
-  }
+  button.disabled = snapshot.inUse;
+  button.textContent = snapshot.inUse ? "In use" : "Delete";
+  button.addEventListener("click", () => deleteSavedSnapshot(node, snapshot, button));
+  action.append(button);
   button.setAttribute("aria-label", `${button.textContent} for ${label}`);
   return row;
 }
 
-function updateDownloadTimers() {
-  const timers = elements.dataView.hidden ? [] : elements.dataRows.querySelectorAll("[data-download-started-at]");
-  const now = downloadClockOffset === null ? Date.now() : performance.now() + downloadClockOffset;
-  for (const timer of timers) {
-    const text = formatRunElapsed(now - Number(timer.dataset.downloadStartedAt));
-    if (timer.textContent !== text) timer.textContent = text;
-  }
-  if (timers.length && downloadTimer === null) downloadTimer = setInterval(updateDownloadTimers, 1000);
-  else if (!timers.length && downloadTimer !== null) {
-    clearInterval(downloadTimer);
-    downloadTimer = null;
-  }
+function displayDownloadCards() {
+  renderDownloadCards(snapshotDownloads.map(item => stoppingDownloads.has(item.key) ? { ...item, stopping: true } : item));
 }
 
 async function startSnapshotDownload(date) {
@@ -894,9 +851,11 @@ async function startSnapshotDownload(date) {
   elements.startDownload.disabled = true;
   renderDatePreview();
   try {
-    await api("/api/admin/snapshot-downloads", { method: "POST", body: JSON.stringify({ date }) });
+    const { download } = await api("/api/admin/snapshot-downloads", { method: "POST", body: JSON.stringify({ date }) });
+    if (!snapshotDownloads.some(item => item.key === download.key)) snapshotDownloads.push(download);
+    displayDownloadCards();
     if (isDownloadCalendar() && elements.executionDialog.open) elements.executionDialog.close();
-    if (!elements.dataView.hidden) await loadData();
+    refresh();
   } catch (error) {
     if (isDownloadCalendar() && elements.executionDialog.open) downloadCalendarError = error.message;
     else setMessage(elements.dataMessage, error.message, true);
@@ -910,20 +869,22 @@ async function startSnapshotDownload(date) {
   }
 }
 
-async function stopSnapshotDownload(snapshot, button) {
+async function stopSnapshotDownload(snapshot) {
   if (stoppingDownloads.has(snapshot.key)) return;
   const label = formatUtc(snapshot.initializationTime);
-  if (!window.confirm(`Stop downloading the ${label} snapshot and remove the files from this download?`)) return;
+  if (snapshot.stage !== "error" && !window.confirm(`Stop tracking the ${label} snapshot download? Any request already submitted to CDS may continue.`)) return;
   stoppingDownloads.add(snapshot.key);
-  button.disabled = true;
+  displayDownloadCards();
   let message;
   try {
     await api(`/api/admin/snapshot-downloads/${encodeURIComponent(snapshot.key)}`, { method: "DELETE", body: "{}" });
+    snapshotDownloads = snapshotDownloads.filter(item => item.key !== snapshot.key);
   } catch (error) {
     message = error.message;
   } finally {
     stoppingDownloads.delete(snapshot.key);
-    await loadData();
+    displayDownloadCards();
+    refresh();
   }
   if (message) setMessage(elements.dataMessage, message, true);
 }
@@ -1889,7 +1850,6 @@ function selectDashboardTab(tab, focus = false) {
   else if (url.searchParams.get("view") === "settings") url.searchParams.delete("view");
   if (url.href !== location.href) history.replaceState(history.state, "", url);
   if (showData) loadData();
-  updateDownloadTimers();
   if (focus) tab.focus();
 }
 for (const [tab] of dashboardTabs) {

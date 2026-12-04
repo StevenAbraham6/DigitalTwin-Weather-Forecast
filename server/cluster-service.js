@@ -364,6 +364,7 @@ class ClusterService {
       savedProfile: this.savedProfile,
       node: publicNode(this.profile),
       canDownloadSnapshots: this.isMaster() && Boolean(this.snapshots),
+      snapshotDownloads: this.isMaster() ? this.snapshots?.downloads.downloadCards() || [] : [],
       nodes,
       currentRun,
       activeRuns,
@@ -593,7 +594,7 @@ class ClusterService {
       if (snapshotId === null) return {
         snapshots: this.snapshots.rows(nodeId, detailed),
         ...(this.isMaster() ? {
-          downloads: this.snapshots.downloads.list(), downloadError: this.snapshots.downloads.error,
+          downloads: this.snapshots.downloads.list(),
           serverTime: new Date().toISOString(),
         } : {}),
       };
@@ -1119,7 +1120,7 @@ class ClusterService {
         if (!this.isMaster() || !this.snapshots) throw new Error("Manage snapshot downloads from Main’s admin page.");
         const downloads = this.snapshots.downloads;
         if (downloadPath[1]) {
-          sendJson(response, 200, { download: await downloads.stop(downloadPath[1]) });
+          sendJson(response, 200, { download: await downloads.stopDownload(downloadPath[1]) });
         } else {
           const { date } = await collectJson(request);
           sendJson(response, 202, { download: downloads.start(date, await this.calendarCoverage()) });

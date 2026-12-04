@@ -2,21 +2,28 @@ const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const { createInterface } = require("node:readline");
 const { pipeline } = require("node:stream/promises");
 const { Transform } = require("node:stream");
-const { dateAction, isDate } = require("../admin/snapshot-dates.js");
+const { dateAction, isSnapshotTransferDate } = require("../admin/snapshot-dates.js");
 const { PREPARED, snapshotTime } = require("./snapshot-service.js");
 const { RAW_FILES, SnapshotFiles, sameFile, snapshotError, validateInventory } = require("./snapshot-sync.js");
 
 const JOB_KEY = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const REQUIRED_FILES = [PREPARED, ...RAW_FILES];
+const DOWNLOAD_STAGES = new Set([
+  "pressure-queued", "pressure-waiting", "pressure-downloading",
+  "single-queued", "single-waiting", "single-downloading", "checking", "preparing",
+]);
+const COMPLETE_MS = 20_000;
 
 function matchesFiles(actual, expected) {
   return Object.entries(expected).every(([name, file]) => sameFile(actual?.[name], file));
 }
 
 function publicDownload(id, job) {
-  return { id, key: job.key, initializationTime: snapshotTime(id), startedAt: job.startedAt, stopping: Boolean(job.stopping), ...(job.kind === "upload" ? { kind: "upload" } : {}) };
+  return { id, key: job.key, initializationTime: snapshotTime(id), startedAt: job.startedAt,
+    stage: job.stage, stopping: Boolean(job.stopping), ...(job.kind === "upload" ? { kind: "upload" } : {}) };
 }
 
 class DownloadStaging {
@@ -58,7 +65,7 @@ class SnapshotDownloads {
     this.uploading = new Set();
     this.uploadRequests = new Map();
     this.liveUploads = new Set();
-    this.error = null;
+    this.activeDownload = null;
     this.closed = false;
   }
 
@@ -66,12 +73,24 @@ class SnapshotDownloads {
 
   list() { return Object.entries(this.jobs()).map(([id, job]) => publicDownload(id, job)); }
 
-  save(id, job, snapshot) {
+  downloadCards() {
+    const recent = Object.values(this.catalog.state.downloadResults || {})
+      .filter(({ completedAt }) => !completedAt || Date.now() - completedAt < COMPLETE_MS);
+    return [...this.list().filter(job => job.kind !== "upload"), ...recent];
+  }
+
+  save(id, job, snapshot, result) {
     const state = this.catalog.state;
     const downloads = { ...state.downloads };
     if (job) downloads[id] = job;
     else delete downloads[id];
     const next = { ...state, downloads };
+    if (result || job?.stage === "queued") {
+      const results = Object.values(state.downloadResults || {}).filter(entry => entry.id !== id
+        && (!entry.completedAt || Date.now() - entry.completedAt < COMPLETE_MS));
+      if (result) results.push(result);
+      next.downloadResults = Object.fromEntries(results.map(entry => [entry.key, entry]));
+    }
     if (snapshot) {
       next.snapshots = { ...state.snapshots, [id]: snapshot };
       next.deleted = { ...state.deleted };
@@ -82,7 +101,7 @@ class SnapshotDownloads {
 
   beginUpload(date) {
     if (this.sync.cluster.software?.maintenance() || this.sync.cluster.software?.localTask) throw snapshotError("Wait for the software update to finish before uploading.");
-    if (!isDate(date) || date.slice(5) === "01-01") throw snapshotError("Choose a valid date other than January 1.");
+    if (!isSnapshotTransferDate(date)) throw snapshotError("Choose a valid date other than January 1.");
     const id = `${date.replaceAll("-", "")}T0000Z`;
     const state = this.catalog.state;
     const datePrefix = `${date.replaceAll("-", "")}T`;
@@ -205,30 +224,51 @@ class SnapshotDownloads {
   }
 
   start(date, coverage) {
-    if (!isDate(date)) throw snapshotError("Choose a valid UTC date.");
+    if (!isSnapshotTransferDate(date)) throw snapshotError("Choose a valid date other than January 1.");
     const id = `${date.replaceAll("-", "")}T0000Z`;
     const state = this.catalog.state;
-    if (state.downloads[id]) return publicDownload(id, state.downloads[id]);
-    if (state.snapshots[id]) throw snapshotError("This snapshot is already saved.", "SNAPSHOT_IN_USE");
-    if (state.reservations[id]) throw snapshotError("An execution is already fetching this snapshot.", "SNAPSHOT_IN_USE");
+    const sameDate = other => other.startsWith(id.slice(0, 9));
+    if (state.downloads[id] && state.downloads[id].kind !== "upload") return publicDownload(id, state.downloads[id]);
+    if ([state.downloads, state.snapshots, state.reservations].some(entries => Object.keys(entries).some(sameDate))) {
+      throw snapshotError("This date is already saved or in use.", "SNAPSHOT_IN_USE");
+    }
     const { kind } = dateAction([], date, coverage);
     if (kind === "unknown") throw snapshotError("Could not check ERA5T availability. Try again in a moment.");
     if (kind !== "download") throw snapshotError("ERA5T data is unavailable for this date.");
 
-    const job = { key: randomUUID(), startedAt: new Date().toISOString() };
-    const staging = this.masterStaging.files(job.key);
+    const job = { key: randomUUID(), startedAt: new Date().toISOString(), stage: "queued" };
     this.save(id, job);
-    let child;
+    this.startNext();
+    return publicDownload(id, this.jobs()[id] || job);
+  }
+
+  startNext() {
+    if (this.closed || this.activeDownload || !this.sync.cluster.isMaster()) return;
+    const pending = Object.entries(this.jobs()).filter(([, job]) => job.kind !== "upload" && job.stage && !job.files && !job.stopping);
+    const next = pending.find(([, job]) => job.stage !== "queued") || pending[0];
+    if (!next) return;
+    const [id, job] = next;
+    const staging = this.masterStaging.files(job.key);
     try {
-      child = this.sync.cluster.adminService.spawnSnapshotDownload(job.key, snapshotTime(id), staging.workDir);
+      const child = this.sync.cluster.adminService.spawnSnapshotDownload(snapshotTime(id), staging.workDir);
+      this.trackDownload(id, job, child, staging);
     } catch (error) {
-      this.discard(id, job);
-      throw error;
+      this.fail(id, job, error);
     }
-    this.error = null;
+  }
+
+  trackDownload(id, job, child, staging) {
+    this.activeDownload = job.key;
     const process = { child };
     this.processes.set(job.key, process);
+    const lines = createInterface({ input: child.stdout });
     let details = "";
+    lines.on("line", stage => {
+      const current = this.jobs()[id];
+      if (!this.closed && current?.key === job.key && !current.stopping && DOWNLOAD_STAGES.has(stage) && stage !== current.stage) {
+        this.save(id, { ...current, stage });
+      }
+    });
     child.stderr.on("data", (chunk) => { details = (details + chunk).slice(-4000); });
     child.on("error", (error) => { details = error.message; });
     process.done = new Promise((resolve) => child.once("close", resolve))
@@ -237,34 +277,52 @@ class SnapshotDownloads {
         if (this.closed || current?.key !== job.key || current.stopping) return;
         if (code !== 0) {
           if (details.trim()) console.error(`ERA5T download for ${id}: ${details.trim()}`);
-          throw snapshotError("ERA5T retrieval or preparation failed. Check Main’s server log for details.");
+          throw snapshotError(details.trim() || "ERA5T retrieval or preparation failed. Check Main’s server log for details.");
         }
         const files = await staging.inspectSnapshot(id);
         if (this.closed || this.jobs()[id] !== current) return;
         if (!REQUIRED_FILES.every((name) => files[name])) throw snapshotError("ERA5T returned an incomplete snapshot.");
-        this.save(id, { ...job, files });
+        this.save(id, { ...current, stage: "syncing", files });
       }).catch((error) => {
-        if (this.jobs()[id]?.key === job.key && !this.jobs()[id].stopping) this.fail(id, job, error);
+        if (!this.closed && this.jobs()[id]?.key === job.key && !this.jobs()[id].stopping) this.fail(id, this.jobs()[id], error);
       }).catch((error) => {
         console.error(`Could not clean up the ERA5T download for ${id}: ${error.message}`);
       }).finally(() => {
+        lines.close();
         this.processes.delete(job.key);
-        if (!this.closed) this.sync.refresh();
+        this.activeDownload = null;
+        if (!this.closed) {
+          this.startNext();
+          this.sync.refresh();
+        }
       });
-    return publicDownload(id, job);
   }
 
   fail(id, job, error) {
     if (job.kind === "upload") this.recordUploadResult({ id, key: job.key, stage: "error", error: error.message });
-    else this.error = `${snapshotTime(id)} · ${error.message}`;
-    this.discard(id, job);
+    const result = job.kind === "upload" ? undefined : { ...publicDownload(id, job), stage: "error", error: error.message };
+    this.discard(id, job, result);
   }
 
-  discard(id, job) {
+  discard(id, job, result) {
     if (job.files) this.files.removeStagedLinks(id, this.masterStaging.files(job.key), Object.keys(job.files));
     this.masterStaging.discard(job.key);
     this.liveUploads.delete(job.key);
-    this.save(id, null);
+    this.save(id, null, undefined, result);
+  }
+
+  async stopDownload(key) {
+    const result = this.catalog.state.downloadResults?.[key];
+    if (result?.stage === "error") {
+      const downloadResults = { ...this.catalog.state.downloadResults };
+      delete downloadResults[key];
+      this.catalog.save({ ...this.catalog.state, downloadResults });
+      return result;
+    }
+    if (!Object.values(this.jobs()).some(job => job.key === key && job.kind !== "upload")) {
+      throw snapshotError("This download has already ended.", "SNAPSHOT_NOT_FOUND");
+    }
+    return this.stop(key);
   }
 
   async stop(key) {
@@ -306,12 +364,13 @@ class SnapshotDownloads {
       else if (job.kind === "upload") {
         this.recordUploadResult({ id, key: job.key, stage: "error", error: job.stage === "error" && job.error ? job.error : "The server restarted before the upload finished. Select both files again to retry." });
         this.discard(id, job);
-      } else if (!job.files) this.fail(id, job, snapshotError("The server stopped before the snapshot was downloaded."));
+      } else if (!job.files && !job.stage) this.fail(id, job, snapshotError("This download started before restart recovery was available. Start it again to download the snapshot."));
     }
     const active = new Set(Object.values(this.jobs()).map((job) => job.key));
     for (const key of this.masterStaging.keys()) {
       if (!active.has(key)) this.masterStaging.discard(key);
     }
+    this.startNext();
   }
 
   manifests() {
@@ -346,7 +405,9 @@ class SnapshotDownloads {
         }
         if (job.kind === "upload") this.recordUploadResult({ id, key: job.key, stage: "complete", completedAt: Date.now() });
         this.liveUploads.delete(job.key);
-        this.save(id, null, job.files);
+        const result = job.kind === "upload" ? undefined
+          : { ...publicDownload(id, job), stage: "complete", completedAt: Date.now() };
+        this.save(id, null, job.files, result);
         this.sync.inventories.get(profile.id)[id] = job.files;
         this.masterStaging.discard(job.key);
         published = true;
