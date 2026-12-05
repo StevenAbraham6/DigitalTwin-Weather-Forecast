@@ -1,10 +1,10 @@
 const canvas = document.querySelector("#earth-canvas");
 const stage = document.querySelector(".stage");
-const label = document.querySelector("#forecast-label");
-const frameDetails = document.querySelector("#forecast-frame-details");
 const dataStatus = document.querySelector("#forecast-data-status");
+const inputData = document.querySelector("#forecast-input-data");
 const sampleDateLabel = document.querySelector("#forecast-sample-date");
 const timeLabel = document.querySelector("#forecast-time");
+const timeZoneLabel = document.querySelector("#forecast-time-zone");
 const textureStatus = document.querySelector("#texture-status");
 const forecastReadyButton = document.querySelector("#forecast-ready");
 const forecastStartup = document.querySelector("#forecast-startup");
@@ -14,9 +14,13 @@ const earthRotationToggle = document.querySelector("#earth-rotation-toggle");
 const weatherToggle = document.querySelector("#weather-toggle");
 const resetViewButton = document.querySelector("#reset-view");
 const slider = document.querySelector("#frame-slider");
-const timelineStart = document.querySelector("#timeline-start");
-const timelineEnd = document.querySelector("#timeline-end");
+const forecastTimeline = document.querySelector("#forecast-timeline");
 const timelineTicks = document.querySelector("#timeline-ticks");
+const forecastFrameDuration = 0.35;
+const timelineMotionDuration = 0.2;
+const timelineThumbRadius = 6;
+const reducedTimelineMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+const timelineDayFormat = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
 const citySearch = document.querySelector("#city-search");
 const fullscreenToggle = document.querySelector("#fullscreen-toggle");
 const citySearchToggle = document.querySelector("#city-search-toggle");
@@ -110,7 +114,7 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: "high-performance",
 });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
+resizeGlobeRenderer();
 renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
@@ -226,7 +230,11 @@ let earthRotationEnabled = true;
 let activeFrame = 0;
 let frameTimer = 0;
 let pendingFrame = null;
-let localScrubPointer = null;
+let localScrub = null;
+let timelineWindowSize = 0;
+let timelineWindowStart = 0;
+let timelinePosition = 0;
+let timelineMarks = [];
 let remoteScrubbing = false;
 let lastScrubAt = -Infinity;
 let pointerDown = false;
@@ -275,15 +283,15 @@ earthRotationToggle.addEventListener("click", () => {
 resetViewButton.addEventListener("click", resetCameraView);
 
 slider.addEventListener("input", () => {
-  scrubForecastTo(Number(slider.value));
+  scrubForecastTo(Math.round(timelineWindowStart + Number(slider.value)));
 });
-slider.addEventListener("pointerdown", (event) => {
-  localScrubPointer = event.pointerId;
-  startForecastScrub();
-});
+slider.addEventListener("keydown", handleTimelineKey);
+slider.addEventListener("pointerdown", beginLocalForecastScrub);
+slider.addEventListener("pointermove", moveLocalForecastScrub);
+slider.addEventListener("lostpointercapture", endLocalForecastScrub);
 window.addEventListener("pointerup", endLocalForecastScrub);
 window.addEventListener("pointercancel", endLocalForecastScrub);
-window.addEventListener("blur", () => { localScrubPointer = null; });
+window.addEventListener("blur", () => endLocalForecastScrub());
 forecastReadyButton.addEventListener("click", () => {
   const replacement = readyForecastReplacement();
   if (replacement) activateForecast(replacement);
@@ -470,10 +478,16 @@ canvas.addEventListener("pointerup", (event) => {
   if (moved < 7) selectGlobeLocation(event);
 });
 
-window.addEventListener("resize", () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+function resizeGlobeRenderer() {
+  const width = canvas.clientWidth || window.innerWidth;
+  const height = canvas.clientHeight || window.innerHeight;
+  camera.aspect = width / height;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(width, height, false);
+}
+
+window.addEventListener("resize", () => {
+  resizeGlobeRenderer();
   updateLocationPanelPosition();
 });
 
@@ -483,7 +497,8 @@ function setPlaying(value) {
   isPlaying = Boolean(value);
   if (!isPlaying && pendingFrame && !pendingFrame.manual) pendingFrame = null;
   frameTimer = 0;
-  setControlState(playToggle, isPlaying, isPlaying ? "Weather timeline playing" : "Weather timeline paused");
+  setControlState(playToggle, isPlaying, isPlaying ? "Pause forecast" : "Play forecast");
+  if (!localScrub) renderTimeline(activeFrame);
   updateForecastStatus();
   publishControlState();
 }
@@ -1178,6 +1193,10 @@ function activateForecast(run) {
     leadHours,
     validTime: new Date(initialization + leadHours * 3_600_000),
   }));
+  const inputTime = new Date(initialization);
+  sampleDateLabel.dateTime = inputTime.toISOString();
+  sampleDateLabel.textContent = `${formatForecastTime(inputTime).replace(/ (?=\d{2}:)/, ", ")} UTC`;
+  inputData.hidden = false;
   frameTimer = 0;
   updateTimelineBounds();
   const surface = run.surfaces[0];
@@ -1189,24 +1208,49 @@ function activateForecast(run) {
 }
 
 function updateTimelineBounds() {
-  const firstFrame = forecastFrames[0];
-  const lastFrame = forecastFrames.at(-1);
-  slider.min = "0";
-  slider.max = String(Math.max(0, forecastFrames.length - 1));
-  if (!firstFrame) slider.value = "0";
-  slider.disabled = forecastFrames.length <= 1;
-  timelineStart.textContent = firstFrame ? `${firstFrame.leadHours}h` : "--";
-  timelineEnd.textContent = lastFrame ? `${lastFrame.leadHours}h` : "--";
-  const intermediateFrames = forecastFrames.slice(1, -1);
-  const tickCount = Math.min(3, intermediateFrames.length);
-  const tickFrames = Array.from({ length: tickCount }, (_, index) => (
-    intermediateFrames[Math.floor(((index + 1) * (intermediateFrames.length + 1)) / (tickCount + 1)) - 1]
-  ));
-  timelineTicks.replaceChildren(...tickFrames.map((frame) => {
+  const lastFrame = Math.max(0, forecastFrames.length - 1);
+  timelineWindowSize = Math.min(12, lastFrame);
+  slider.max = String(timelineWindowSize);
+  slider.disabled = lastFrame === 0;
+  playToggle.disabled = slider.disabled;
+  forecastTimeline.hidden = slider.disabled;
+  localScrub = null;
+  slider.classList.remove("is-scrubbing");
+  let previousDay;
+  timelineMarks = forecastFrames.map((frame) => {
+    const day = frame.validTime.toISOString().slice(0, 10);
+    const isNewDay = day !== previousDay;
     const tick = document.createElement("span");
-    tick.textContent = `${frame.leadHours}h`;
-    return tick;
-  }));
+    tick.className = isNewDay ? "timeline-tick is-day" : "timeline-tick";
+    let dateLabel;
+    if (isNewDay) {
+      dateLabel = document.createElement("span");
+      dateLabel.className = frame.index === 0 ? "timeline-day is-first" : "timeline-day";
+      dateLabel.textContent = timelineDayFormat.format(frame.validTime);
+    }
+    previousDay = day;
+    return { index: frame.index, tick, dateLabel };
+  });
+  timelineTicks.replaceChildren(...timelineMarks.flatMap(({ tick, dateLabel }) => dateLabel ? [tick, dateLabel] : [tick]));
+  renderTimeline(activeFrame);
+}
+
+function renderTimeline(position) {
+  timelinePosition = position;
+  const lastWindowStart = Math.max(0, forecastFrames.length - 1 - timelineWindowSize);
+  timelineWindowStart = clamp(position - timelineWindowSize / 2, 0, lastWindowStart);
+  slider.value = String(position - timelineWindowStart);
+  const frameSpan = timelineWindowSize || 1;
+  slider.style.setProperty("--timeline-progress", `${(position - timelineWindowStart) * 100 / frameSpan}%`);
+  for (const { index, tick, dateLabel } of timelineMarks) {
+    const offset = (index - timelineWindowStart) * 100 / frameSpan;
+    const visible = offset >= 0 && offset <= 100;
+    tick.hidden = !visible;
+    if (visible) tick.style.setProperty("--tick-position", `${offset}%`);
+    if (!dateLabel) continue;
+    dateLabel.hidden = !visible;
+    if (visible) dateLabel.style.setProperty("--tick-position", `${offset}%`);
+  }
 }
 
 function setControlState(control, isActive, description) {
@@ -1229,8 +1273,10 @@ function showForecastUnavailable(message, status = "") {
   setLayerVisibility();
   setControlState(weatherToggle, false, "Forecast layers off");
   updateTimelineBounds();
-  frameDetails.hidden = true;
-  sampleDateLabel.textContent = "";
+  dataStatus.hidden = true;
+  inputData.hidden = true;
+  timeZoneLabel.hidden = true;
+  slider.removeAttribute("aria-valuetext");
   timeLabel.textContent = message;
   textureStatus.textContent = status;
   forecastReadyButton.hidden = true;
@@ -1307,7 +1353,7 @@ function requestForecastFrame(index, manual = false) {
     commitForecastFrame(index);
   } else {
     pendingFrame = { index, manual };
-    slider.value = String(activeFrame);
+    renderTimeline(activeFrame);
     updateForecastStatus();
     if (manual) publishControlState();
     scheduleForecastLoad();
@@ -1337,7 +1383,7 @@ function commitForecastFrame(index) {
 }
 
 function isForecastScrubbing() {
-  return localScrubPointer !== null || remoteScrubbing || performance.now() - lastScrubAt < 750;
+  return localScrub !== null || remoteScrubbing || performance.now() - lastScrubAt < 750;
 }
 
 function startForecastScrub() {
@@ -1347,10 +1393,76 @@ function startForecastScrub() {
   updateForecastStatus();
 }
 
-function endLocalForecastScrub(event) {
-  if (localScrubPointer !== event.pointerId) return;
-  localScrubPointer = null;
+function beginLocalForecastScrub(event) {
+  if (slider.disabled || localScrub || event.button !== 0) return;
+  event.preventDefault();
+  slider.focus({ preventScroll: true });
+  slider.setPointerCapture(event.pointerId);
+  slider.classList.add("is-scrubbing");
+  const bounds = slider.getBoundingClientRect();
+  const travel = Math.max(1, bounds.width - timelineThumbRadius * 2);
+  const thumbX = bounds.left + timelineThumbRadius + (timelinePosition - timelineWindowStart) * travel / timelineWindowSize;
+  const onThumb = Math.abs(event.clientX - thumbX) <= timelineThumbRadius + 2;
+  localScrub = {
+    pointerId: event.pointerId,
+    clientX: event.clientX,
+    position: timelinePosition,
+    requestedFrame: activeFrame,
+  };
   startForecastScrub();
+  if (!onThumb) {
+    const offset = (event.clientX - bounds.left - timelineThumbRadius) / travel;
+    scrubTimelinePosition(timelineWindowStart + clamp(offset, 0, 1) * timelineWindowSize);
+  }
+}
+
+function moveLocalForecastScrub(event) {
+  if (!localScrub || localScrub.pointerId !== event.pointerId) return;
+  const travel = Math.max(1, slider.getBoundingClientRect().width - timelineThumbRadius * 2);
+  const distance = event.clientX - localScrub.clientX;
+  localScrub.clientX = event.clientX;
+  // Use pointer movement so scrolling the date window never moves the drag target.
+  scrubTimelinePosition(localScrub.position + distance * timelineWindowSize / travel);
+}
+
+function scrubTimelinePosition(position) {
+  localScrub.position = clamp(position, 0, forecastFrames.length - 1);
+  // Advance only after reaching a tick in the direction of travel.
+  const passedForward = Math.floor(localScrub.position + 1e-8);
+  const passedBackward = Math.ceil(localScrub.position - 1e-8);
+  const selected = clamp(localScrub.requestedFrame, passedForward, passedBackward);
+  if (selected !== localScrub.requestedFrame) {
+    localScrub.requestedFrame = selected;
+    scrubForecastTo(selected);
+  } else if (!pendingFrame) {
+    renderTimeline(localScrub.position);
+  }
+}
+
+function endLocalForecastScrub(event) {
+  if (!localScrub || (event && localScrub.pointerId !== event.pointerId)) return;
+  const { pointerId } = localScrub;
+  localScrub = null;
+  if (slider.hasPointerCapture(pointerId)) slider.releasePointerCapture(pointerId);
+  slider.classList.remove("is-scrubbing");
+  renderTimeline(activeFrame);
+  startForecastScrub();
+}
+
+function handleTimelineKey(event) {
+  if (slider.disabled) return;
+  const frameByKey = {
+    ArrowLeft: activeFrame - 1,
+    ArrowDown: activeFrame - 1,
+    ArrowRight: activeFrame + 1,
+    ArrowUp: activeFrame + 1,
+    Home: 0,
+    End: forecastFrames.length - 1,
+  };
+  const target = frameByKey[event.key];
+  if (typeof target !== "number") return;
+  event.preventDefault();
+  scrubForecastTo(clamp(target, 0, forecastFrames.length - 1));
 }
 
 function scrubForecastTo(index) {
@@ -1368,8 +1480,15 @@ function advanceForecast(delta) {
     return;
   }
   frameTimer += delta;
-  if (frameTimer < 0.35) return;
   const next = (activeFrame + 1) % forecastFrames.length;
+  if (frameTimer < forecastFrameDuration) {
+    const timeUntilNext = forecastFrameDuration - frameTimer;
+    if (next > activeFrame && displayedForecast.surfaces[next] && timeUntilNext < timelineMotionDuration && !reducedTimelineMotion?.matches) {
+      const progress = 1 - (timeUntilNext / timelineMotionDuration) ** 3;
+      renderTimeline(activeFrame + progress);
+    }
+    return;
+  }
   if (next === 0 && replacement) activateForecast(replacement);
   else requestForecastFrame(next);
 }
@@ -1418,22 +1537,21 @@ renderer.setAnimationLoop(() => {
 
 function updateForecastReadout(index) {
   const frame = forecastFrames[index];
-  slider.value = String(index);
-  label.textContent = `T+${String(frame.leadHours).padStart(2, "0")}h`;
-  frameDetails.hidden = false;
-  const isActual = frame.leadHours === 0;
-  dataStatus.textContent = isActual ? "Actual data" : "Inferred data";
-  dataStatus.classList.toggle("is-inferred", !isActual);
-  const initialization = new Date(displayedForecast.manifest.initializationTime);
-  sampleDateLabel.textContent = `Input sample: ${formatUtcDateTime(initialization)}`;
-  timeLabel.textContent = formatUtcDateTime(frame.validTime);
+  renderTimeline(localScrub?.position ?? index);
+  const isInput = frame.leadHours === 0;
+  dataStatus.hidden = false;
+  dataStatus.textContent = isInput ? "Input data" : "Inferred data";
+  dataStatus.classList.toggle("is-input", isInput);
+  timeLabel.textContent = formatForecastTime(frame.validTime);
+  timeZoneLabel.hidden = false;
+  slider.setAttribute("aria-valuetext", `${timeLabel.textContent} UTC`);
   updateLighting();
   if (selectedCity) updateLocationForecast(selectedCity, frame);
   publishControlState();
 }
 
-function formatUtcDateTime(date) {
-  return date.toUTCString().replace(/^[A-Z][a-z]{2},\s/, "").replace(":00 GMT", " UTC");
+function formatForecastTime(date) {
+  return date.toUTCString().slice(5, 22);
 }
 
 function setLayerVisibility() {
@@ -1658,7 +1776,7 @@ function closeCity() {
   cityInput.value = "";
   citySearchMessage.textContent = "";
   isPlaying = true;
-  setControlState(playToggle, true, "Weather timeline playing");
+  setControlState(playToggle, true, "Pause forecast");
   publishControlState();
 }
 

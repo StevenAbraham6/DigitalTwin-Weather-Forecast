@@ -18,7 +18,7 @@ class Element {
     this.value = "";
     this.textContent = "";
     this.dataset = {};
-    this.style = { setProperty: noOp };
+    this.style = { setProperty(name, value) { this[name] = value; } };
     this.classList = { add: noOp, remove: noOp, toggle: noOp };
   }
   addEventListener(event, listener) { this.listeners.set(event, listener); }
@@ -28,6 +28,11 @@ class Element {
   }
   setAttribute() {}
   removeAttribute(attribute) { delete this[attribute]; }
+  focus() {}
+  getBoundingClientRect() { return { left: 20, width: 132 }; }
+  setPointerCapture(id) { this.capturedPointer = id; }
+  hasPointerCapture(id) { return this.capturedPointer === id; }
+  releasePointerCapture() { this.capturedPointer = null; }
   getContext() {
     const gradient = () => ({ addColorStop: noOp });
     return {
@@ -89,7 +94,9 @@ function createGlobe(session = new Map()) {
     },
   });
   const run = (source) => vm.runInContext(source, context);
-  function publish(id, runId, initialTemperature = 0) {
+  function publish(id, runId, initialTemperature = 0, {
+    initializationTime = "2026-11-20T00:00:00Z", runLeads = leads,
+  } = {}) {
     const self = id === "main";
     const root = self ? "/forecasts/" : "/node-forecasts/" + id + "/";
     const dir = "models/google-graphcast-small/runs/" + runId + "/";
@@ -97,13 +104,13 @@ function createGlobe(session = new Map()) {
       id, name: id, self, role: self ? "master" : "slave", connected: true, forecastAvailable: true,
       forecastRunId: runId, forecastManifestPath: dir + "manifest.json",
     });
-    const files = leads.map((leadHours) => {
+    const files = runLeads.map((leadHours) => {
       const framePath = "data/ui-surface/t+" + leadHours + ".bin";
       routes.set(root + dir + framePath, new Float32Array(4).fill(initialTemperature + leadHours).buffer);
       return { leadHours, path: framePath, byteLength: 16, sha256: "a".repeat(64) };
     });
     routes.set(root + dir + "manifest.json", {
-      runId, schemaVersion: "2.0", grid, initializationTime: "2026-11-20T00:00:00Z", leadTimesHours: leads,
+      runId, schemaVersion: "2.0", grid, initializationTime, leadTimesHours: runLeads,
       layers: [{ dataField: "temperature", dataTemplate: binary.PATH_TEMPLATE, encoding: "ui-grid-float32-le", units: "C" }],
       uiSurface: {
         id: "ui-surface", encoding: binary.ENCODING, layout: binary.LAYOUT, gridOrder: binary.GRID_ORDER,
@@ -226,18 +233,59 @@ async function fallbackAndLateFrames() {
   globe.run("selectWeatherSource('xe130')");
   await until(() => globe.run("displayedForecast?.node.id") === "xe130");
   globe.run("advanceForecast(2)");
-  assert.equal(globe.element("#forecast-label").textContent, "T+00h");
+  assert.equal(globe.element("#forecast-time").textContent, "20 Nov 2026 00:00");
   assert.equal(globe.element("#texture-status").textContent, "Buffering forecast…");
   globe.release(cold[1]);
   await until(() => globe.run("hasPlaybackBuffer()"));
   globe.run("for (let frame = 1; frame < 5; frame++) advanceForecast(0.36)");
-  assert.equal(globe.element("#forecast-label").textContent, "T+18h");
+  assert.equal(globe.element("#forecast-time").textContent, "20 Nov 2026 18:00");
   assert.equal(globe.element("#frame-slider").value, "3");
   assert.equal(globe.run("controllerState().timeline.activeFrame"), 3);
   assert.equal(globe.run("samplePipelineForecast(0, 0, activeFrame).temperature"), 28);
   globe.release(cold.at(-1));
-  await until(() => globe.element("#forecast-label").textContent === "T+24h");
+  await until(() => globe.element("#forecast-time").textContent === "21 Nov 2026 00:00");
   assert.equal(globe.element("#frame-slider").value, "4");
+}
+
+async function dateScrubbingAndPlayback() {
+  const globe = createGlobe();
+  globe.publish("main", "afternoon-run", 0, {
+    initializationTime: "2026-12-04T12:00:00Z",
+    runLeads: Array.from({ length: 21 }, (_, index) => index * 6),
+  });
+  globe.start();
+  await until(() => globe.run("displayedForecast?.complete"));
+
+  const slider = globe.element("#frame-slider");
+  const time = globe.element("#forecast-time");
+  assert.equal(globe.element("#forecast-data-status").textContent, "Input data");
+  assert.equal(globe.element("#forecast-sample-date").textContent, "04 Dec 2026, 12:00 UTC");
+  const dayMarks = globe.element("#timeline-ticks").options
+    .filter((mark) => mark.className.startsWith("timeline-day"));
+  const dec5 = dayMarks.find((day) => day.textContent === "Dec 5");
+  assert.equal(dec5.style["--tick-position"], `${200 / 12}%`);
+
+  slider.listeners.get("pointerdown")({ pointerId: 1, button: 0, clientX: 26, preventDefault: noOp });
+  slider.listeners.get("pointermove")({ pointerId: 1, clientX: 45.9 });
+  assert.equal(time.textContent, "04 Dec 2026 18:00", "the readout stays on the prior frame before midnight");
+  slider.listeners.get("pointermove")({ pointerId: 1, clientX: 46 });
+  assert.equal(time.textContent, "05 Dec 2026 00:00");
+  assert.equal(slider.style["--timeline-progress"], dec5.style["--tick-position"]);
+  slider.listeners.get("lostpointercapture")({ pointerId: 1 });
+
+  globe.advanceTime();
+  globe.run("advanceForecast(0.2)");
+  assert.ok(Number(slider.value) > 2 && Number(slider.value) < 3);
+  assert.equal(time.textContent, "05 Dec 2026 00:00", "playback keeps the previous readout until the thumb reaches the next frame");
+  globe.run("advanceForecast(0.16)");
+  assert.equal(time.textContent, "05 Dec 2026 06:00");
+  assert.equal(globe.element("#forecast-data-status").textContent, "Inferred data");
+  slider.listeners.get("keydown")({ key: "End", preventDefault: noOp });
+  assert.equal(time.textContent, "09 Dec 2026 12:00");
+  assert.equal(slider.value, "12");
+  slider.listeners.get("keydown")({ key: "Home", preventDefault: noOp });
+  assert.equal(time.textContent, "04 Dec 2026 12:00");
+  assert.equal(slider.value, "0");
 }
 
 async function emptyStartup() {
@@ -288,6 +336,7 @@ async function selectedNodePreemptsStandby() {
 (async () => {
   await startupAndReplacement();
   await fallbackAndLateFrames();
+  await dateScrubbingAndPlayback();
   await emptyStartup();
   await selectedNodePreemptsStandby();
   console.log("Forecast startup, fallback, standby loading, replacement, scrub, and frame synchronization passed.");
