@@ -137,6 +137,7 @@ scene.add(ambientLight);
 
 const earthGeometry = new THREE.SphereGeometry(1.55, 192, 128);
 const earthRadius = 1.55;
+const earthSpecular = new THREE.Color(0x253044);
 
 function makeEarthLayer(radius, material) {
   const mesh = new THREE.Mesh(earthGeometry, material);
@@ -147,7 +148,7 @@ function makeEarthLayer(radius, material) {
 const earthMaterial = new THREE.MeshPhongMaterial({
   map: makeSimplifiedEarthTexture(),
   bumpScale: 0.018,
-  specular: new THREE.Color(0x253044),
+  specular: earthSpecular.clone(),
   shininess: 9,
 });
 const earth = new THREE.Mesh(earthGeometry, earthMaterial);
@@ -193,6 +194,20 @@ const windParticleCount = clamp(Math.round((window.innerWidth * window.innerHeig
 const windStreamlines = makeWindStreamlines(windParticleCount, 6);
 root.add(windStreamlines.lines);
 
+const cloudBands = [
+  { field: "cloudLow", height: 0.003, opticalDepth: 3.2, detail: 185, stretch: 0.18 },
+  { field: "cloudMiddle", height: 0.006, opticalDepth: 2.35, detail: 150, stretch: 0.46 },
+  { field: "cloudHigh", height: 0.010, opticalDepth: 1.45, detail: 133, stretch: 0.85 },
+];
+const cloudFrames = new Map();
+const cloudLayers = cloudBands.map((band, index) => {
+  const mesh = makeEarthLayer(earthRadius + band.height, makeCloudMaterial(band));
+  mesh.renderOrder = 7 + index;
+  mesh.visible = false;
+  root.add(mesh);
+  return mesh;
+});
+
 const pipelineLayers = new Map();
 const readyForecasts = new Map();
 const failedForecasts = new Map();
@@ -225,6 +240,8 @@ let isPlaying = true;
 let earthRotationEnabled = true;
 let activeFrame = 0;
 let frameTimer = 0;
+const forecastFrameSeconds = 0.35;
+const cloudForecastFrameSeconds = 0.8;
 let pendingFrame = null;
 let localScrubPointer = null;
 let remoteScrubbing = false;
@@ -482,7 +499,7 @@ connectControllerService();
 function setPlaying(value) {
   isPlaying = Boolean(value);
   if (!isPlaying && pendingFrame && !pendingFrame.manual) pendingFrame = null;
-  frameTimer = 0;
+  if (!cloudLayers[0].visible) frameTimer = 0;
   setControlState(playToggle, isPlaying, isPlaying ? "Weather timeline playing" : "Weather timeline paused");
   updateForecastStatus();
   publishControlState();
@@ -1105,6 +1122,92 @@ function makePipelineScalarTexture(surface, fieldName) {
   return texture;
 }
 
+function hasEstimatedClouds(surface) {
+  return Boolean(surface && cloudBands.every(({ field }) => (
+    surface.fields[field] && surface.fields[field + "U"] && surface.fields[field + "V"]
+  )));
+}
+
+function makeCloudTexture(surface, field) {
+  const { width, height } = surface.grid;
+  const [cover, east, north] = [field, field + "U", field + "V"].map((name) => surface.fields[name]);
+  // Duplicate the first column so linear filtering joins the date line on any GPU.
+  const pixels = new Uint8Array((width + 1) * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x <= width; x++) {
+      const source = y * width + (x % width);
+      const offset = (y * (width + 1) + x) * 4;
+      pixels[offset] = Math.round(255 * clamp(cover[source] || 0, 0, 1));
+      pixels[offset + 1] = 128 + Math.round(clamp(east[source] || 0, -127, 127));
+      pixels[offset + 2] = 128 + Math.round(clamp(north[source] || 0, -127, 127));
+      pixels[offset + 3] = 255;
+    }
+  }
+  const texture = new THREE.DataTexture(pixels, width + 1, height);
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function currentFrameDuration() {
+  return cloudLayers[0].visible ? cloudForecastFrameSeconds : forecastFrameSeconds;
+}
+
+function cloudFrameBlend() {
+  return clamp(frameTimer / cloudForecastFrameSeconds, 0, 1);
+}
+
+function clearCloudFrames() {
+  for (const textures of cloudFrames.values()) textures.forEach((texture) => texture.dispose());
+  cloudFrames.clear();
+  for (const { material } of cloudLayers) {
+    material.uniforms.currentCloud.value = null;
+    material.uniforms.nextCloud.value = null;
+  }
+}
+
+function updateCloudLayers() {
+  const surfaces = displayedForecast?.surfaces;
+  const current = surfaces?.[activeFrame];
+  const visible = weatherVisible && hasEstimatedClouds(current)
+    && layerInputs.some((input) => input.dataset.layer === "clouds" && input.checked);
+  if (cloudLayers[0].visible !== visible) {
+    cloudLayers.forEach((mesh) => { mesh.visible = visible; });
+    // Reduce the broad ocean glint so it does not wash out thin cloud bands.
+    earthMaterial.specular.copy(earthSpecular).multiplyScalar(visible ? 0.36 : 1);
+  }
+  if (!visible) {
+    if (cloudFrames.size) clearCloudFrames();
+    return;
+  }
+
+  // Hold the final forecast frame at the loop boundary. There is no wind
+  // trajectory from the last forecast frame back to the initialization.
+  const nextIndex = hasEstimatedClouds(surfaces[activeFrame + 1]) ? activeFrame + 1 : activeFrame;
+  for (const [index, textures] of cloudFrames) {
+    if (index === activeFrame || index === nextIndex) continue;
+    textures.forEach((texture) => texture.dispose());
+    cloudFrames.delete(index);
+  }
+  for (const index of new Set([activeFrame, nextIndex])) {
+    if (!cloudFrames.has(index)) {
+      cloudFrames.set(index, cloudBands.map(({ field }) => makeCloudTexture(surfaces[index], field)));
+    }
+  }
+  const blend = nextIndex === activeFrame ? 0 : cloudFrameBlend();
+  const seconds = (forecastFrames[nextIndex].leadHours - forecastFrames[activeFrame].leadHours) * 3600;
+  cloudLayers.forEach(({ material: { uniforms } }, index) => {
+    uniforms.currentCloud.value = cloudFrames.get(activeFrame)[index];
+    uniforms.nextCloud.value = cloudFrames.get(nextIndex)[index];
+    uniforms.gridSize.value.set(current.grid.width, current.grid.height);
+    uniforms.frameBlend.value = blend;
+    uniforms.frameSeconds.value = seconds;
+    uniforms.sunDirection.value.copy(sun.position).normalize();
+    uniforms.nightLight.value = dayNightEnabled ? 0.07 : 0.35;
+  });
+}
+
 function reconcileForecastDisplay() {
   const node = forecastNodes.find((candidate) => candidate.id === requestedWeatherSource);
   if (displayedForecast?.node.id !== requestedWeatherSource) {
@@ -1245,7 +1348,9 @@ function buildLayerControls(layers) {
     const input = document.createElement("input");
     input.type = "checkbox";
     input.dataset.layer = layer.id;
-    input.checked = typeof layerPreferences[layer.id] === "boolean" ? layerPreferences[layer.id] : index < 2;
+    input.checked = typeof layerPreferences[layer.id] === "boolean"
+      ? layerPreferences[layer.id]
+      : layer.id !== "clouds" && index < 2;
     input.addEventListener("change", applyLayerSelection);
     labelElement.append(input, ` ${layer.label}`);
     layerControls.append(labelElement);
@@ -1271,6 +1376,7 @@ function pipelineLayerControls(surface) {
     fields.rain && { id: "rain", label: "Rain" },
     fields.windU && fields.windV && { id: "wind", label: "Wind" },
     fields.moisture && { id: "moisture", label: "Moisture" },
+    hasEstimatedClouds(surface) && { id: "clouds", label: "Estimated Clouds" },
   ].filter(Boolean);
 }
 
@@ -1281,6 +1387,7 @@ function disposePipelineLayers() {
     mesh.material.dispose();
   });
   pipelineLayers.clear();
+  clearCloudFrames();
 }
 
 function buildPipelineLayers(surface) {
@@ -1368,7 +1475,7 @@ function advanceForecast(delta) {
     return;
   }
   frameTimer += delta;
-  if (frameTimer < 0.35) return;
+  if (frameTimer < currentFrameDuration()) return;
   const next = (activeFrame + 1) % forecastFrames.length;
   if (next === 0 && replacement) activateForecast(replacement);
   else requestForecastFrame(next);
@@ -1412,6 +1519,7 @@ renderer.setAnimationLoop(() => {
   camera.lookAt(0, 0, 0);
   if (isPlaying) advectWindStreamlines(delta);
   updateLighting();
+  updateCloudLayers();
   updateLocationPanelPosition();
   renderer.render(scene, camera);
 });
@@ -1448,6 +1556,7 @@ function setLayerVisibility() {
       else if (pipelineLayers.has(field)) pipelineLayers.get(field).visible = Boolean(fields[field]);
     });
   }
+  updateCloudLayers();
   updateActiveLayerLegend();
 }
 
@@ -1469,6 +1578,7 @@ const layerLegendDefinitions = {
     title: "10 m wind (km/h / mph)", entries: [["#bcecff", "Particle trails follow wind"], ["#fff8da", "Longer, faster trails = stronger wind"]],
   },
   moisture: { title: "Moisture", entries: [["#bee2ff", "Higher moisture"]] },
+  clouds: { title: "Estimated Clouds", entries: [["#e4edf8", "GraphCast-derived cloud cover"]] },
 };
 
 function setLegendOpen(open) {
@@ -1546,7 +1656,14 @@ function updateLighting() {
     return;
   }
 
-  const sunPosition = solarPosition(forecastFrames[activeFrame]?.validTime ?? new Date());
+  const current = forecastFrames[activeFrame]?.validTime ?? new Date();
+  const next = forecastFrames[activeFrame + 1]?.validTime;
+  const interpolate = cloudLayers[0].visible && next
+    && hasEstimatedClouds(displayedForecast?.surfaces[activeFrame + 1]);
+  const time = interpolate
+    ? new Date(current.getTime() + (next - current) * cloudFrameBlend())
+    : current;
+  const sunPosition = solarPosition(time);
   const localSun = lonLatToVector3(sunPosition.lon, sunPosition.lat, 12);
   root.updateMatrixWorld();
   root.localToWorld(localSun);
@@ -1560,7 +1677,7 @@ function updateLighting() {
 function solarPosition(time) {
   const yearStart = Date.UTC(time.getUTCFullYear(), 0, 0);
   const dayOfYear = (time.getTime() - yearStart) / 86_400_000;
-  const utcHours = time.getUTCHours() + time.getUTCMinutes() / 60;
+  const utcHours = (time.getTime() % 86_400_000 + 86_400_000) % 86_400_000 / 3_600_000;
   const latitude = -23.44 * Math.cos((Math.PI * 2 * (dayOfYear + 10)) / 365.25);
   const longitude = wrapLon((12 - utcHours) * 15);
   return { lat: latitude, lon: longitude };
@@ -2189,6 +2306,157 @@ function makeCityLightMaterial(cityLightTexture) {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+  });
+}
+
+function makeCloudMaterial({ opticalDepth, detail, stretch }) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      currentCloud: { value: null },
+      nextCloud: { value: null },
+      gridSize: { value: new THREE.Vector2(1, 1) },
+      frameBlend: { value: 0 },
+      frameSeconds: { value: 0 },
+      sunDirection: { value: new THREE.Vector3(0, 0, 1) },
+      nightLight: { value: 0.07 },
+      opticalDepth: { value: opticalDepth },
+      detail: { value: detail },
+      stretch: { value: stretch },
+    },
+    vertexShader: `
+      varying vec2 globeUv;
+      varying vec3 worldNormal;
+      varying vec3 worldPosition;
+      varying vec3 localSun;
+      uniform vec3 sunDirection;
+      void main() {
+        globeUv = vec2(uv.x, 1.0 - uv.y);
+        mat3 earthToWorld = mat3(modelMatrix);
+        worldNormal = normalize(earthToWorld * normal);
+        worldPosition = (modelMatrix * vec4(position, 1.0)).xyz;
+        localSun = vec3(dot(normalize(earthToWorld[0]), sunDirection),
+                        dot(normalize(earthToWorld[1]), sunDirection),
+                        dot(normalize(earthToWorld[2]), sunDirection));
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D currentCloud;
+      uniform sampler2D nextCloud;
+      uniform vec2 gridSize;
+      uniform float frameBlend;
+      uniform float frameSeconds;
+      uniform vec3 sunDirection;
+      uniform float nightLight;
+      uniform float opticalDepth;
+      uniform float detail;
+      uniform float stretch;
+      varying vec2 globeUv;
+      varying vec3 worldNormal;
+      varying vec3 worldPosition;
+      varying vec3 localSun;
+
+      const float PI = 3.14159265359;
+      const float EARTH_RADIUS = 6371000.0;
+
+      vec3 cloudAt(sampler2D clouds, vec2 point) {
+        vec2 pixel = vec2(fract(point.x) * gridSize.x,
+                         clamp(point.y, 0.0, 1.0) * (gridSize.y - 1.0));
+        return texture2D(clouds, (pixel + 0.5) / (gridSize + vec2(1.0, 0.0))).rgb;
+      }
+
+      vec2 moveWithWind(vec2 wind, vec2 point, float seconds) {
+        float latitude = (0.5 - point.y) * PI;
+        float angularDistance = seconds / EARTH_RADIUS;
+        // Fade east/west motion near the poles, where longitude is singular.
+        float latitudeScale = cos(latitude);
+        float zonalScale = smoothstep(0.0, 0.10, latitudeScale) / max(0.10, latitudeScale);
+        return point + angularDistance * vec2(wind.x * zonalScale / (2.0 * PI), -wind.y / PI);
+      }
+
+      float hash(vec3 point) {
+        point = fract(point * 0.1031);
+        point += dot(point, point.yzx + 33.33);
+        return fract((point.x + point.y) * point.z);
+      }
+
+      float noise(vec3 position) {
+        vec3 cell = floor(position);
+        vec3 f = fract(position);
+        f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        return mix(
+          mix(mix(hash(cell), hash(cell + vec3(1, 0, 0)), f.x),
+              mix(hash(cell + vec3(0, 1, 0)), hash(cell + vec3(1, 1, 0)), f.x), f.y),
+          mix(mix(hash(cell + vec3(0, 0, 1)), hash(cell + vec3(1, 0, 1)), f.x),
+              mix(hash(cell + vec3(0, 1, 1)), hash(cell + vec3(1, 1, 1)), f.x), f.y), f.z);
+      }
+
+      vec3 spherePosition(vec2 point) {
+        float lon = 2.0 * PI * fract(point.x);
+        float lat = PI * (0.5 - clamp(point.y, 0.0, 1.0));
+        return vec3(-cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+      }
+
+      float cloudDetail(vec3 point, vec3 stream) {
+        float base = mix(noise(point), 0.5 * (noise(point + stream) + noise(point - stream)), stretch);
+        return 0.57 * base + 0.28 * noise(point.zxy * 2.13 + 4.7)
+          + 0.15 * noise(point.yzx * 4.41 - 3.0);
+      }
+
+      void main() {
+        vec2 windA = cloudAt(currentCloud, globeUv).gb * 255.0 - 128.0;
+        vec2 windB = cloudAt(nextCloud, globeUv).gb * 255.0 - 128.0;
+        vec2 from = moveWithWind(windA, globeUv, -frameSeconds * frameBlend);
+        vec2 to = moveWithWind(windB, globeUv, frameSeconds * (1.0 - frameBlend));
+        float cover = mix(cloudAt(currentCloud, from).r, cloudAt(nextCloud, to).r, frameBlend);
+        // Let wisps trail toward the downwind edge of each band within a
+        // fraction of a forecast cell. Keep the main cloud mass in place.
+        vec2 trailA = moveWithWind(windA, from, -1800.0 * stretch);
+        vec2 trailB = moveWithWind(windB, to, -1800.0 * stretch);
+        float trailingCover = mix(cloudAt(currentCloud, trailA).r, cloudAt(nextCloud, trailB).r, frameBlend);
+        float fringe = max(0.0, trailingCover - cover);
+        if (cover + fringe * 0.24 < 0.006) discard;
+
+        // Use a shared position in the moving field so the detail travels
+        // with a cloud band. Stretch the upper clouds along their wind.
+        vec3 cloudNormal = normalize(mix(spherePosition(from), spherePosition(to), frameBlend));
+        float lon = globeUv.x * (2.0 * PI);
+        vec3 east = vec3(sin(lon), 0.0, cos(lon));
+        vec3 north = normalize(cross(cloudNormal, east));
+        vec2 wind = mix(windA, windB, frameBlend);
+        vec3 flow = wind.x * east + wind.y * north;
+        vec3 stream = 1.28 * flow / max(length(flow), 5.0);
+        vec3 point = cloudNormal * detail;
+        vec3 warp = vec3(noise(point * 0.31 + 10.0), noise(point * 0.31 + 27.0),
+                         noise(point * 0.31 + 43.0));
+        point += (warp - 0.5) * 2.8;
+        float textureDetail = cloudDetail(point, stream);
+        float filament = smoothstep(0.47, 0.67, textureDetail);
+
+        // The coverage guides the cloud's extent. Fine detail breaks up
+        // cell edges and light attenuates through denser cloud.
+        float body = smoothstep(0.05, 0.91, pow(cover, 0.84) + (textureDetail - 0.55) * 0.79);
+        float density = clamp(body + (0.22 * fringe + 0.13 * min(cover * 3.0, 1.0))
+          * filament * (1.0 - body), 0.0, 1.0);
+        vec3 normal = normalize(worldNormal);
+        vec3 view = normalize(cameraPosition - worldPosition);
+        float sunAngle = dot(normal, sunDirection);
+        float daylight = smoothstep(-0.09, 0.23, sunAngle);
+        float viewAngle = max(0.0, dot(normal, view));
+        float pathLength = mix(1.6, 1.0, sqrt(viewAngle));
+        float alpha = 1.0 - exp(-opticalDepth * density * pathLength);
+        vec3 sideLight = localSun - cloudNormal * dot(cloudNormal, localSun);
+        float illuminatedEdge = noise(point) - noise(point + 0.69 * sideLight);
+        float relief = clamp(0.76 + 0.88 * illuminatedEdge + 0.16 * textureDetail, 0.45, 1.0);
+        float silver = pow(max(dot(view, -sunDirection), 0.0), 6.0) * (1.0 - density);
+        vec3 shadow = vec3(0.55, 0.63, 0.75);
+        vec3 light = mix(shadow, vec3(1.0, 0.99, 0.97), clamp(relief + 0.3 * silver, 0.0, 1.0));
+        vec3 dark = vec3(0.25, 0.31, 0.43);
+        gl_FragColor = vec4(mix(dark, light, daylight), alpha * mix(nightLight, 1.0, daylight));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
   });
 }
 

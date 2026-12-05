@@ -90,6 +90,44 @@ def _write_predictions(path: Path, steps: int) -> None:
     ds.to_netcdf(path)
 
 
+def test_cloud_bands_publish_through_ten_days(tmp_path: Path) -> None:
+    native = tmp_path / "forecast.nc"
+    initialization_state = tmp_path / "prepared.nc"
+    _write_predictions(native, 40)
+    _write_initialization_state(initialization_state)
+    for path, time_dim in ((native, "prediction_timedelta"), (initialization_state, "time")):
+        with xr.open_dataset(path) as original:
+            dataset = original.load().assign_coords(level=[925, 600, 300])
+        dims = (time_dim, "level", "lat", "lon")
+        shape = tuple(dataset.sizes[dim] for dim in dims)
+        for name, by_level in {
+            "temperature": [280.0, 280.0, 280.0],
+            "specific_humidity": [0.05, 0.05, 0.05],
+            "geopotential": [10_000.0, 40_000.0, 90_000.0],
+            "u_component_of_wind": [3.0, 12.0, 30.0],
+            "v_component_of_wind": [-4.0, -8.0, -20.0],
+        }.items():
+            dataset[name] = dims, np.broadcast_to(np.asarray(by_level)[None, :, None, None], shape)
+        if path == initialization_state:
+            terrain = np.zeros((3, 4))
+            terrain[:, 1] = 20_000.0
+            dataset["geopotential_at_surface"] = ("lat", "lon"), terrain
+        dataset.to_netcdf(path)
+
+    run = publish(
+        native, tmp_path / "forecasts", INITIALIZATION, initialization_state=initialization_state,
+    )
+    manifest = validate_run(run)
+    assert manifest.leadTimesHours == list(range(0, 241, 6))
+    for file in (manifest.uiSurface.files[0], manifest.uiSurface.files[-1]):
+        values = np.fromfile(run / file.path, dtype="<f4").reshape(-1, 3, 3)
+        fields = dict(zip(manifest.uiSurface.fields, values))
+        np.testing.assert_array_equal(fields["cloudLow"][1], [1, 1, 0])
+        np.testing.assert_array_equal(fields["cloudLowU"][1], [3, 3, 0])
+        assert fields["cloudMiddle"][1, 2] == 1
+        assert fields["cloudHighV"][1, 2] == -20
+
+
 def _publish_fixture(tmp_path: Path, steps: int, run_id: str | None = None) -> Path:
     native = tmp_path / "forecast.nc"
     initialization_state = tmp_path / "prepared.nc"

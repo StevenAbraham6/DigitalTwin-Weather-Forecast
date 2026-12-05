@@ -95,9 +95,18 @@ starts at byte:
 ((i × grid.height + y) × grid.width + x) × 4
 ```
 
-Only fields genuinely available in the native forecast are declared. Once the
-run's ordered field list is established, every snapshot contains all those
-fields at identical offsets.
+Surface fields come from native forecast variables. When the forecast and
+initialization both supply temperature, specific humidity, geopotential, and
+winds on pressure levels, the publisher can also derive estimated clouds
+using the initialization's surface geopotential. Older publications retain
+their original field list. Every snapshot in a run uses that run's field order.
+
+The optional cloud fields are `cloudLow`, `cloudMiddle`, and `cloudHigh`
+(fraction from 0 to 1) and a pair of `U`/`V` fields per band (m/s). The
+fractions use a pressure-dependent relative-humidity threshold, omit levels
+below terrain, and take the maximum fraction within each band. The band winds
+are weighted toward the cloudiest levels and drive visual interpolation
+between forecast frames.
 
 ## Browser decoding
 
