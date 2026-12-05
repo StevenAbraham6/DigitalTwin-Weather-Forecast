@@ -2059,6 +2059,17 @@ const dashboardTabs = [
   [elements.dataTab, elements.dataView],
   [elements.settingsTab, elements.settingsView],
 ];
+const dashboardTabList = elements.liveTab.parentElement;
+
+function updateDashboardTabIndicator() {
+  const selected = dashboardTabList.querySelector('[aria-selected="true"]');
+  const bounds = selected?.getBoundingClientRect();
+  if (!bounds?.width) return;
+  const left = bounds.left - dashboardTabList.getBoundingClientRect().left - dashboardTabList.clientLeft;
+  dashboardTabList.style.setProperty("--tab-indicator-left", `${left}px`);
+  dashboardTabList.style.setProperty("--tab-indicator-width", `${bounds.width}px`);
+  dashboardTabList.toggleAttribute("data-tab-indicator", true);
+}
 
 function selectDashboardTab(tab, focus = false) {
   const wasSettings = !elements.settingsView.hidden;
@@ -2068,6 +2079,7 @@ function selectDashboardTab(tab, focus = false) {
     button.tabIndex = selected ? 0 : -1;
     view.hidden = !selected;
   }
+  updateDashboardTabIndicator();
   const showData = tab === elements.dataTab;
   const showSettings = tab === elements.settingsTab;
   elements.snapshotDownloadControls.hidden = !showData;
@@ -2080,7 +2092,10 @@ function selectDashboardTab(tab, focus = false) {
   if (showData) loadData();
   if (focus) tab.focus();
 }
+const dashboardTabObserver = new ResizeObserver(updateDashboardTabIndicator);
+dashboardTabObserver.observe(dashboardTabList, { box: "border-box" });
 for (const [tab] of dashboardTabs) {
+  dashboardTabObserver.observe(tab, { box: "border-box" });
   tab.addEventListener("click", () => selectDashboardTab(tab));
   tab.addEventListener("keydown", (event) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -2089,7 +2104,7 @@ for (const [tab] of dashboardTabs) {
     const index = visible.findIndex(([button]) => button === tab);
     const last = visible.length - 1;
     const next = event.key === "Home" ? 0 : event.key === "End" ? last
-      : (index + (event.key === "ArrowRight" ? 1 : last)) % dashboardTabs.length;
+      : (index + (event.key === "ArrowRight" ? 1 : last)) % visible.length;
     selectDashboardTab(visible[next][0], true);
   });
 }
