@@ -6,7 +6,7 @@
     <title>Weather Twin Earth</title>
     <link rel="icon" type="image/png" sizes="64x64" href="/assets/weather-twin-earth-favicon.png" />
     <link rel="stylesheet" href="./admin/theme/control.css?v=3" />
-    <link rel="stylesheet" href="./styles.css?v=timeline-edge-fades" />
+    <link rel="stylesheet" href="./styles.css?v=forecast-input-jump" />
   </head>
   <body>
     <main class="stage">
@@ -105,7 +105,7 @@
       <section class="hud" aria-label="Forecast controls">
         <div class="forecast-readout">
           <div class="forecast-frame-details">
-            <span id="forecast-data-status" class="forecast-data-status" hidden></span>
+            <button id="forecast-data-status" class="forecast-data-status" type="button" disabled hidden></button>
             <div class="forecast-date">
               <strong id="forecast-time">Loading…</strong>
               <span id="forecast-time-zone" hidden>UTC</span>
@@ -151,6 +151,6 @@
     <script src="./vendor/three/three.min.js"></script>
     <script src="./shared/protocol.js?v=forecast-playback"></script>
     <script src="./shared/forecast-binary.js?v=20260722-float32"></script>
-    <script src="./main.js?v=timeline-edge-fades"></script>
+    <script src="./main.js?v=forecast-input-jump"></script>
   </body>
 </html>

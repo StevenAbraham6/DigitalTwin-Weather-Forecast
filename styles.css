@@ -684,6 +684,7 @@ body {
 }
 
 .forecast-data-status {
+  min-height: 0;
   padding: 3px 6px;
   border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
   border-radius: 4px;
@@ -691,6 +692,17 @@ body {
   color: var(--success);
   font-size: 11px;
   font-weight: 700;
+}
+
+.forecast-data-status:enabled {
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.forecast-data-status:enabled:hover {
+  background: var(--success-tint);
+  border-color: var(--success);
 }
 
 .forecast-data-status.is-input {

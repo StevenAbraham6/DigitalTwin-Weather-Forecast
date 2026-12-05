@@ -293,6 +293,11 @@ slider.addEventListener("lostpointercapture", endLocalForecastScrub);
 window.addEventListener("pointerup", endLocalForecastScrub);
 window.addEventListener("pointercancel", endLocalForecastScrub);
 window.addEventListener("blur", () => endLocalForecastScrub());
+dataStatus.addEventListener("dblclick", jumpToForecastInput);
+dataStatus.addEventListener("click", (event) => {
+  // Keyboard and assistive technology activation produce a click with no click count.
+  if (event.detail === 0 && jumpToForecastInput()) slider.focus();
+});
 forecastReadyButton.addEventListener("click", () => {
   const replacement = readyForecastReplacement();
   if (replacement) activateForecast(replacement);
@@ -660,6 +665,7 @@ function publishControlState(extra) {
 
 function setControllerStatus(message, connected = false) {
   controllerConnected = connected;
+  updateForecastBadgeAction();
   if (!connected) remoteScrubbing = false;
   if (connected) closeCitySearch();
   stage.classList.toggle("ipad-controller-connected", connected);
@@ -1294,6 +1300,7 @@ function showForecastUnavailable(message, status = "") {
   setControlState(weatherToggle, false, "Forecast layers off");
   updateTimelineBounds();
   dataStatus.hidden = true;
+  updateForecastBadgeAction();
   inputData.hidden = true;
   timeZoneLabel.hidden = true;
   slider.removeAttribute("aria-valuetext");
@@ -1490,6 +1497,19 @@ function scrubForecastTo(index) {
   requestForecastFrame(index, true);
 }
 
+function jumpToForecastInput() {
+  if (dataStatus.disabled) return false;
+  scrubForecastTo(0);
+  return true;
+}
+
+function updateForecastBadgeAction() {
+  dataStatus.disabled = controllerConnected || !forecastFrames[activeFrame]?.leadHours;
+  dataStatus.title = dataStatus.disabled ? "" : "Double-click to jump to input data";
+  if (dataStatus.disabled) dataStatus.removeAttribute("aria-label");
+  else dataStatus.setAttribute("aria-label", "Inferred data. Jump to input data");
+}
+
 function advanceForecast(delta) {
   if (!isPlaying || isForecastScrubbing() || !displayedForecast) return;
   const replacement = readyForecastReplacement();
@@ -1562,6 +1582,7 @@ function updateForecastReadout(index) {
   dataStatus.hidden = false;
   dataStatus.textContent = isInput ? "Input data" : "Inferred data";
   dataStatus.classList.toggle("is-input", isInput);
+  updateForecastBadgeAction();
   timeLabel.textContent = formatForecastTime(frame.validTime);
   timeZoneLabel.hidden = false;
   slider.setAttribute("aria-valuetext", `${timeLabel.textContent} UTC`);

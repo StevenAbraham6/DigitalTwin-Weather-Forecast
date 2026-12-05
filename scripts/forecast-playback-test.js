@@ -307,6 +307,19 @@ async function dateScrubbingAndPlayback() {
   assert.ok(opacity(dec8) > 0 && opacity(dec8) < 1, "the date also fades between playback frames");
   globe.run("advanceForecast(0.16); advanceForecast(0.36); advanceForecast(0.36)");
   assert.equal(opacity(dec8), 1);
+
+  const badge = globe.element("#forecast-data-status");
+  assert.equal(badge.disabled, false);
+  badge.listeners.get("click")({ detail: 1 });
+  assert.equal(globe.run("activeFrame"), 10, "a single mouse click does not seek");
+  badge.listeners.get("dblclick")();
+  assert.equal(slider.value, "0");
+  assert.equal(badge.textContent, "Input data");
+  assert.equal(badge.disabled, true);
+
+  slider.listeners.get("keydown")({ key: "End", preventDefault: noOp });
+  badge.listeners.get("click")({ detail: 0 });
+  assert.equal(globe.run("activeFrame"), 0, "keyboard activation also seeks to input data");
 }
 
 async function emptyStartup() {
