@@ -40,7 +40,11 @@
     return { kind: "download" };
   }
 
-  function executionDateAction(snapshots, date) {
+  function executionDateAction(snapshots, date, snapshotId) {
+    if (snapshotId != null) {
+      const snapshot = snapshots.find((item) => item.id === snapshotId && item.initializationTime.slice(0, 10) === date);
+      return snapshot ? { snapshot, age: 0, kind: "saved" } : { kind: "unavailable" };
+    }
     const match = snapshotForDate(snapshots, date);
     return match ? { ...match, kind: match.age === 0 ? "saved" : "reuse" } : { kind: "unavailable" };
   }

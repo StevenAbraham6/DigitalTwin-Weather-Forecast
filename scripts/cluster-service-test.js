@@ -453,6 +453,22 @@ async function testSnapshotSync() {
       }
     }
 
+    const favorite = { name: "Beryl", type: "hurricane" };
+    const favoritePath = (node, id) => `/api/admin/nodes/${node.id}/snapshots/${id}/favorite`;
+    const nodeFavorite = (node, id) => node.cluster.snapshots.rows(node.id, true).find((row) => row.id === id)?.favorite;
+    assert.equal((await call(a.cluster, "PUT", favoritePath(a, first), { favorite: { name: "  ", type: "hurricane" } })).status, 400);
+    assert.equal((await call(a.cluster, "PUT", favoritePath(a, fresh), { favorite })).status, 404);
+    assert.deepEqual((await call(a.cluster, "PUT", favoritePath(a, first), { favorite })).body, { favorite });
+    await syncUntil(master, () => nodes.every((node) => nodeFavorite(node, first)?.name === favorite.name));
+    master.cluster.registry.get(c.id).lastSeen = null;
+    assert.equal((await call(b.cluster, "DELETE", favoritePath(b, first), {})).status, 200);
+    await syncUntil(master, () => [master, a, b].every((node) => !nodeFavorite(node, first)));
+    assert.deepEqual(nodeFavorite(c, first), favorite);
+    await c.cluster.registerWithMaster();
+    await syncUntil(master, () => !nodeFavorite(c, first));
+    assert.ok(fs.existsSync(path.join(c.admin.workDir, first, prepared)), "removing a favorite keeps its snapshot");
+    assert.equal((await call(master.cluster, "PUT", favoritePath(master, first), { favorite })).status, 200);
+
     async function reserve(worker, runId, id, inference = false) {
       const env = worker.cluster.snapshotEnvironment();
       const response = await fetch(env.FORECAST_SNAPSHOT_COORDINATOR, {
@@ -477,6 +493,7 @@ async function testSnapshotSync() {
     const cEntry = master.cluster.registry.get(c.id);
     cEntry.lastSeen = null;
     await master.cluster.nodeSnapshots(b.id, first, true);
+    assert.equal(master.cluster.snapshots.catalog.state.favorites[first], undefined);
     assert.ok(fs.existsSync(path.join(c.admin.workDir, first, prepared)));
     assert.equal(fs.existsSync(path.join(master.admin.workDir, first, prepared)), false);
     await syncUntil(master, () => [a, b].every((node) => !fs.existsSync(path.join(node.admin.workDir, first, prepared))));
@@ -497,7 +514,7 @@ async function testSnapshotSync() {
       children.set(key, { child, initializationTime, workDir });
       return child;
     };
-    const start = (date) => call(master.cluster, "POST", downloadPath, { date });
+    const start = (date, tag) => call(master.cluster, "POST", downloadPath, { date, favorite: tag });
     const stop = (key) => call(master.cluster, "DELETE", `${downloadPath}/${key}`, {});
     const snapshots = () => call(master.cluster, "GET", `/api/admin/nodes/${master.id}/snapshots?detail=1`);
 
@@ -505,8 +522,8 @@ async function testSnapshotSync() {
     assert.equal((await call(master.cluster, "POST", downloadPath, { date: "2026-11-24" }, { origin: "https://other.example" })).status, 400);
     assert.equal((await start("2026-11-27")).status, 400);
     assert.match((await start("2026-01-01")).body.error, /January 1/);
-    const firstDownload = await start("2026-11-24");
-    const secondDownload = await start("2026-11-25");
+    const firstDownload = await start("2026-11-24", favorite);
+    const secondDownload = await start("2026-11-25", { name: "Yagi", type: "typhoon" });
     assert.equal(firstDownload.status, 202);
     assert.equal(secondDownload.status, 202);
     const complete = firstDownload.body.download;
@@ -521,6 +538,7 @@ async function testSnapshotSync() {
     assert.equal(pending.downloads.find(({ key }) => key === complete.key).startedAt, complete.startedAt);
     assert.ok(Date.parse(pending.serverTime) >= Date.parse(complete.startedAt));
     assert.equal(pending.snapshots.some(({ id }) => id === complete.id), false);
+    assert.equal(master.cluster.snapshots.catalog.state.favorites[complete.id], undefined);
     assert.equal(master.admin.activeProcess, null);
     assert.equal(master.cluster.snapshotReady(a.id, "2026-11-23"), true);
     assert.equal(await reserve(a, "wait-download", complete.id), "wait");
@@ -570,6 +588,7 @@ async function testSnapshotSync() {
       && fs.existsSync(path.join(canceledStage, canceled.id, prepared)));
     assert.equal(fs.existsSync(path.join(c.admin.workDir, complete.id, prepared)), false);
     assert.equal((await snapshots()).body.downloads.some(({ id }) => id === complete.id), false);
+    await syncUntil(master, () => [master, a, b].every((node) => nodeFavorite(node, complete.id)?.name === favorite.name));
     assert.equal((await call(master.cluster, "GET", "/api/admin/status")).body.snapshotDownloads
       .find(({ key }) => key === complete.key).stage, "complete");
     master.cluster.snapshots.catalog.state.downloadResults[complete.key].completedAt = Date.now() - 20_000;
@@ -579,12 +598,14 @@ async function testSnapshotSync() {
     assert.equal((await start("2026-11-24")).status, 409);
     assert.equal((await stop(canceled.key)).status, 200);
     await syncUntil(master, () => !fs.existsSync(canceledStage));
+    assert.equal(master.cluster.snapshots.catalog.state.favorites[canceled.id], undefined);
     assert.equal(fs.readFileSync(preexisting, "utf8"), "pre-existing raw file");
     assert.equal(fs.existsSync(children.get(canceled.key).workDir), false);
     assert.equal(fs.existsSync(path.join(a.admin.workDir, canceled.id, prepared)), false);
     assert.equal((await snapshots()).body.downloads.length, 0);
     await c.cluster.registerWithMaster();
     await syncUntil(master, () => fs.existsSync(path.join(c.admin.workDir, complete.id, "precipitation-hourly.nc")));
+    assert.deepEqual(nodeFavorite(c, complete.id), favorite);
     assert.equal(downloads.list().length, 0);
   } finally {
     for (const { admin, cluster, server } of nodes) {

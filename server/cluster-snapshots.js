@@ -3,10 +3,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
-const { snapshotForDate } = require("../admin/snapshot-dates.js");
+const { executionDateAction } = require("../admin/snapshot-dates.js");
 const { PREPARED, snapshotTime } = require("./snapshot-service.js");
 const { SnapshotDownloads } = require("./snapshot-downloads.js");
-const { SnapshotCatalog, SnapshotFiles, sameFile, snapshotError, validateInventory } = require("./snapshot-sync.js");
+const { SnapshotCatalog, SnapshotFiles, sameFile, snapshotError, validateFavorite, validateFavorites, validateInventory } = require("./snapshot-sync.js");
 
 const ROUTE = "/api/cluster/snapshot-sync";
 const TRANSFER_TIMEOUT = 5 * 60_000;
@@ -41,11 +41,12 @@ class ClusterSnapshots {
     return { total: rows.length, prepared, complete, conflicts, rawPending, unavailable, checked: Boolean(inventory), error: this.errors.get(nodeId) || null };
   }
 
-  isReady(nodeId, requestedDate) {
+  isReady(nodeId, requestedDate, requestedSnapshotId) {
     if (requestedDate) {
-      const selected = snapshotForDate(this.rows(nodeId, false), requestedDate);
-      if (selected) return selected.snapshot.ready;
+      const selected = executionDateAction(this.rows(nodeId, false), requestedDate, requestedSnapshotId);
+      if (selected.snapshot) return selected.snapshot.ready;
     }
+    if (requestedSnapshotId != null) return false;
     const summary = this.summary(nodeId);
     return summary.checked && summary.prepared === summary.total;
   }
@@ -184,10 +185,10 @@ class ClusterSnapshots {
     await Promise.all(peers.map(async (peer) => {
       const { entry, inventory } = peer;
       try {
-        const { deleted, snapshots } = this.catalog.state;
+        const { deleted, snapshots, favorites } = this.catalog.state;
         const result = await this.peerJson(entry, "/state", {
           method: "PUT", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ deleted, snapshots, downloads: this.downloads.manifests() }),
+          body: JSON.stringify({ deleted, snapshots, favorites, downloads: this.downloads.manifests() }),
         });
         const refreshed = validateInventory(result.inventory);
         for (const id of Object.keys(inventory)) delete inventory[id];
@@ -251,8 +252,9 @@ class ClusterSnapshots {
     }
   }
 
-  async acceptState({ snapshots, deleted, downloads = {} }) {
+  async acceptState({ snapshots, deleted, favorites = {}, downloads = {} }) {
     const catalog = validateInventory(snapshots);
+    const savedFavorites = validateFavorites(favorites, catalog);
     const manifests = this.downloads.validateManifests(downloads);
     if (!deleted || typeof deleted !== "object" || Array.isArray(deleted)
       || Object.entries(deleted).some(([id, stamp]) => !snapshotTime(id) || !Number.isFinite(Date.parse(stamp)))) {
@@ -265,9 +267,9 @@ class ClusterSnapshots {
         this.files.remove(id);
       }
     }
-    if (JSON.stringify({ snapshots: previous.snapshots, deleted: previous.deleted, downloads: previous.downloads })
-      !== JSON.stringify({ snapshots: catalog, deleted, downloads: manifests })) {
-      this.workerState.save({ ...previous, snapshots: catalog, deleted, downloads: manifests });
+    if (JSON.stringify({ snapshots: previous.snapshots, deleted: previous.deleted, favorites: previous.favorites, downloads: previous.downloads })
+      !== JSON.stringify({ snapshots: catalog, deleted, favorites: savedFavorites, downloads: manifests })) {
+      this.workerState.save({ ...previous, snapshots: catalog, deleted, favorites: savedFavorites, downloads: manifests });
     }
     const downloadInventory = await this.downloads.reconcileWorker();
     const inventory = await this.refreshWorkerLocal();
@@ -280,6 +282,22 @@ class ClusterSnapshots {
     const inventory = await this.files.inventory();
     if (profile === this.cluster.profile) this.inventories.set(profile.id, inventory);
     return inventory;
+  }
+
+  setFavorite(id, value) {
+    if (typeof id !== "string" || !snapshotTime(id)) throw snapshotError("Invalid snapshot identifier.");
+    const state = this.catalog.state;
+    if (!state.snapshots[id]?.[PREPARED]) throw snapshotError("The saved snapshot was not found.", "SNAPSHOT_NOT_FOUND");
+    const favorite = value === null ? null : validateFavorite(value);
+    const previous = state.favorites[id];
+    if (favorite ? previous?.name !== favorite.name || previous?.type !== favorite.type : previous) {
+      const favorites = { ...state.favorites };
+      if (favorite) favorites[id] = favorite;
+      else delete favorites[id];
+      this.catalog.save({ ...state, favorites });
+      this.refresh();
+    }
+    return { favorite };
   }
 
   async remove(id) {

@@ -324,6 +324,20 @@ async function main() {
       await once(service.activeProcess, "close");
       assert.ok(reusedDate.logs.some(({ message }) => message.endsWith("20261121T0000Z/prepared-graphcast-small-1deg.nc")));
 
+      const exactId = "20261121T1200Z";
+      saveSnapshot(exactId);
+      assert.equal(action("2026-11-21").snapshot.id, "20261121T0000Z", "ordinary date selection still prefers midnight");
+      assert.throws(() => service.queueRun("manual", { requestedDate: "2026-11-22", requestedSnapshotId: exactId }), /No saved snapshot/);
+      const exact = service.queueRun("manual", { requestedDate: "2026-11-21", requestedSnapshotId: exactId });
+      assert.equal(exact.status, "queued");
+      service.removeSnapshot(exactId);
+      assert.throws(() => service.startQueuedRun(exact.id), /No saved snapshot/, "an exact selection must not fall back to midnight");
+      saveSnapshot(exactId);
+      assert.equal(service.startQueuedRun(exact.id).initializationTime, "2026-11-21T12:00:00Z");
+      await once(service.activeProcess, "close");
+      assert.ok(exact.logs.some(({ message }) => message.endsWith(`${exactId}/prepared-graphcast-small-1deg.nc`)));
+      service.removeSnapshot(exactId);
+
       service.removeSnapshot("20261121T0000Z");
       assert.equal(action("2026-11-21").kind, "download");
       assert.throws(() => service.startRun("manual", { requestedDate: "2026-11-21" }), /No saved snapshot/);

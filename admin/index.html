@@ -6,10 +6,28 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=56" />
+  <link rel="stylesheet" href="/admin/admin.css?v=58" />
   <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
+  <svg class="storm-icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="storm-icon-hurricane" viewBox="0 0 24 24">
+      <path id="storm-hurricane-arm" d="M21 5c-3 3.5-5.6 4.4-8.8 4a3.1 3.1 0 0 0-2.6 5.4C5 13 3.5 9.8 6.2 6.8 9.2 3.6 15.5 3.6 21 5Z" fill="currentColor" />
+      <use href="#storm-hurricane-arm" transform="rotate(180 12 12)" />
+    </symbol>
+    <symbol id="storm-icon-typhoon" viewBox="0 0 24 24">
+      <path id="storm-typhoon-arm" d="M12 10c-1.6-3.5.7-7.7 5.8-8.5-1.6 1.8-2.1 3.3-1.7 5.3.5 2.5-2 4.4-4.1 3.2Z" fill="currentColor" />
+      <use href="#storm-typhoon-arm" transform="rotate(120 12 12)" />
+      <use href="#storm-typhoon-arm" transform="rotate(240 12 12)" />
+    </symbol>
+    <symbol id="storm-icon-cyclone" viewBox="0 0 24 24">
+      <path d="M21 15.2a9.4 9.4 0 0 1-18-4.3 7.1 7.1 0 0 1 7.8-6.2 5.3 5.3 0 0 1 4.8 5.8 3.8 3.8 0 0 1-4.3 3.3 2.3 2.3 0 0 1-2-2.6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+    </symbol>
+    <symbol id="storm-icon-multiple" viewBox="0 0 24 24">
+      <path d="M6 3h12a3 3 0 0 1 3 3v12M6 7h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      <path d="M8 13.5h5m-2.5-2.5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+    </symbol>
+  </svg>
   <main class="shell">
     <header class="topbar">
       <a id="display-link" class="back-link" href="/" aria-label="Back to globe" title="Back to globe" hidden>←</a>
@@ -152,7 +170,7 @@
         </table>
         <div id="empty-history" class="empty-state">No executions in History.</div>
       </div>
-      <div id="history-options" class="history-options" hidden>
+      <div id="history-options" class="row-options" hidden>
         <button id="set-history-pin" type="button">Pin</button>
         <button id="delete-history-entry" type="button">Delete</button>
       </div>
@@ -191,6 +209,9 @@
             <tbody id="saved-snapshots"></tbody>
           </table>
           <div id="empty-snapshots" class="empty-state" hidden>No snapshots saved on this node.</div>
+        </div>
+        <div id="snapshot-options" class="row-options" hidden>
+          <button id="snapshot-favorite-action" type="button"></button>
         </div>
       </section>
     </section>
@@ -278,6 +299,34 @@
     </form>
   </dialog>
 
+  <template id="snapshot-favorite-template">
+    <label class="favorite-opt-in" hidden><input type="checkbox" /> <span>Mark as favorite <small>(optional)</small></span></label>
+    <fieldset class="favorite-details" aria-label="Favorite details">
+      <label class="favorite-name">Storm name <input type="text" maxlength="70" autocomplete="off" required /></label>
+      <fieldset class="favorite-types">
+        <legend>Storm type</legend>
+        <div class="favorite-type-options">
+          <label><input type="radio" value="hurricane" required /><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-hurricane" /></svg> Hurricane</label>
+          <label><input type="radio" value="typhoon" /><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-typhoon" /></svg> Typhoon</label>
+          <label><input type="radio" value="cyclone" /><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-cyclone" /></svg> Cyclone</label>
+        </div>
+      </fieldset>
+    </fieldset>
+  </template>
+
+  <dialog id="snapshot-favorite-dialog" class="panel snapshot-favorite-dialog" aria-labelledby="snapshot-favorite-title">
+    <form id="snapshot-favorite-form" novalidate>
+      <h2 id="snapshot-favorite-title">Mark as favorite</h2>
+      <p id="snapshot-favorite-time" class="hint"></p>
+      <div id="snapshot-favorite-fields"></div>
+      <p id="snapshot-favorite-message" class="form-message error" role="status"></p>
+      <div class="favorite-dialog-actions">
+        <button id="cancel-snapshot-favorite" class="quiet-button" type="button">Cancel</button>
+        <button id="save-snapshot-favorite" class="primary-button" type="submit">Save favorite</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="execution-dialog" class="panel execution-dialog" aria-labelledby="execution-dialog-title" data-mode="execution">
     <div class="execution-settings">
       <div class="dialog-heading">
@@ -305,24 +354,6 @@
         </label>
       </div>
       <section class="execution-calendar" aria-labelledby="execution-date-label">
-        <svg class="storm-icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <symbol id="storm-icon-hurricane" viewBox="0 0 24 24">
-            <path id="storm-hurricane-arm" d="M21 5c-3 3.5-5.6 4.4-8.8 4a3.1 3.1 0 0 0-2.6 5.4C5 13 3.5 9.8 6.2 6.8 9.2 3.6 15.5 3.6 21 5Z" fill="currentColor" />
-            <use href="#storm-hurricane-arm" transform="rotate(180 12 12)" />
-          </symbol>
-          <symbol id="storm-icon-typhoon" viewBox="0 0 24 24">
-            <path id="storm-typhoon-arm" d="M12 10c-1.6-3.5.7-7.7 5.8-8.5-1.6 1.8-2.1 3.3-1.7 5.3.5 2.5-2 4.4-4.1 3.2Z" fill="currentColor" />
-            <use href="#storm-typhoon-arm" transform="rotate(120 12 12)" />
-            <use href="#storm-typhoon-arm" transform="rotate(240 12 12)" />
-          </symbol>
-          <symbol id="storm-icon-cyclone" viewBox="0 0 24 24">
-            <path d="M21 15.2a9.4 9.4 0 0 1-18-4.3 7.1 7.1 0 0 1 7.8-6.2 5.3 5.3 0 0 1 4.8 5.8 3.8 3.8 0 0 1-4.3 3.3 2.3 2.3 0 0 1-2-2.6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
-          </symbol>
-          <symbol id="storm-icon-multiple" viewBox="0 0 24 24">
-            <path d="M6 3h12a3 3 0 0 1 3 3v12M6 7h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-            <path d="M8 13.5h5m-2.5-2.5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-          </symbol>
-        </svg>
         <div class="date-calendar">
           <h3 id="execution-date-label">Date</h3>
           <div class="calendar-month-bar">
@@ -346,8 +377,13 @@
             <span><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-cyclone" /></svg> Cyclone</span>
           </div>
           <p id="storm-status" class="hint storm-status" role="status"></p>
+          <section id="execution-favorites" class="execution-favorites" aria-labelledby="execution-favorites-heading" data-execution-only hidden>
+            <h3 id="execution-favorites-heading">Favorites</h3>
+            <div id="execution-favorite-pills" class="execution-favorite-pills"></div>
+          </section>
           <p id="date-source" class="hint" aria-live="polite"></p>
           <div id="date-preview" class="date-preview" role="status"></div>
+          <div id="download-favorite-fields" class="transfer-favorite" data-download-only></div>
           <button id="confirm-snapshot-download" class="primary-button" type="button" data-download-only disabled>Start Download</button>
         </div>
       </section>
@@ -359,6 +395,10 @@
           </section>
           <section class="upload-file"><h3>2. Single-level file</h3><input id="upload-single" type="file" accept=".nc,.zip" aria-label="Single-level file" /><p class="hint">NetCDF or ZIP · up to 8 GiB</p>
             <details><summary>How to request this file from CDS</summary><p id="single-instructions"></p><a href="https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels" target="_blank" rel="noopener">Open single-level dataset</a><label>Paste CDS API request<textarea id="single-request" rows="5"></textarea></label><button type="button" class="quiet-button" data-check-request="single">Check request</button><p id="single-result" role="status"></p></details>
+          </section>
+          <section class="upload-file">
+            <h3>3. Favorite</h3>
+            <div id="upload-favorite-fields"></div>
           </section>
           <button id="upload-submit" type="button" class="primary-button" disabled>Submit</button>
         </div>
@@ -469,11 +509,11 @@
 
   <script src="/admin/chassis-layout.js"></script>
   <script src="/admin/chassis.js?v=10"></script>
-  <script src="/admin/snapshot-dates.js?v=9"></script>
+  <script src="/admin/snapshot-dates.js?v=10"></script>
   <script src="/admin/calendar-storms.js?v=1"></script>
   <script src="/admin/software-updates.js?v=2"></script>
   <script src="/admin/snapshot-transfer-cards.js?v=1"></script>
-  <script src="/admin/snapshot-upload.js?v=4"></script>
-  <script src="/admin/admin.js?v=56"></script>
+  <script src="/admin/snapshot-upload.js?v=5"></script>
+  <script src="/admin/admin.js?v=57"></script>
 </body>
 </html>

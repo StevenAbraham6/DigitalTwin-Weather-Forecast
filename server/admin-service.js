@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const readline = require("node:readline");
-const { isDate, snapshotForDate } = require("../admin/snapshot-dates.js");
+const { executionDateAction, isDate } = require("../admin/snapshot-dates.js");
 const { deleteSnapshotFiles, listSnapshots, preparedPath, snapshotTime } = require("./snapshot-service.js");
 
 const EVENT_PREFIX = "@@PIPELINE_EVENT@@";
@@ -590,6 +590,7 @@ class AdminService {
           computeDevice: body.computeDevice,
           name: body.name,
           requestedDate: body.requestedDate,
+          requestedSnapshotId: body.requestedSnapshotId,
         };
         const run = body.queueOnly ? this.queueRun("manual", options) : this.startRun("manual", options);
         this._sendJson(response, 202, { run });
@@ -680,6 +681,7 @@ class AdminService {
     const input = validateSchedule(config);
     this.state.schedule = { ...input, id: crypto.randomUUID(), enabled: true, firstRunId: run.id,
       startedRuns: 0, nextRunAt: null, nodeId: run.nodeId || null, requestedDate: run.requestedDate,
+      ...(run.requestedSnapshotId && { requestedSnapshotId: run.requestedSnapshotId }),
       computeDevice: run.computeDevice, computeConfig: run.computeConfig, steps: run.steps, namePrefix: run.name };
     this.observeScheduledFirstRun(run);
     this._save();
@@ -707,7 +709,7 @@ class AdminService {
     this.scheduleStarting = true;
     try {
       const options = {
-        mode: "inference", requestedDate: schedule.requestedDate,
+        mode: "inference", requestedDate: schedule.requestedDate, requestedSnapshotId: schedule.requestedSnapshotId,
         computeDevice: schedule.computeDevice,
         computeConfig: schedule.computeConfig,
         nodeId: schedule.nodeId,
@@ -757,8 +759,12 @@ class AdminService {
     const steps = validateForecastSteps(options.steps);
     const now = new Date().toISOString();
     const requestedDate = options.requestedDate ?? null;
+    const requestedSnapshotId = options.requestedSnapshotId ?? null;
     if (requestedDate !== null && !isDate(requestedDate)) throw new Error("Choose a valid UTC date.");
-    if (requestedDate && !snapshotForDate(this.snapshotSelection?.() ?? this.savedSnapshots(), requestedDate)) {
+    if (requestedSnapshotId !== null && (!requestedDate || typeof requestedSnapshotId !== "string")) {
+      throw new Error("Choose a saved snapshot for the selected UTC date.");
+    }
+    if (requestedDate && !executionDateAction(this.snapshotSelection?.() ?? this.savedSnapshots(), requestedDate, requestedSnapshotId).snapshot) {
       throw Object.assign(new Error("No saved snapshot is available for this date. Add one from the Data page."), { code: "NO_BASE_DATA" });
     }
     const mode = requestedDate ? "full" : validateRunMode(options.mode);
@@ -780,6 +786,7 @@ class AdminService {
       stage: "starting",
       steps,
       requestedDate,
+      ...(requestedSnapshotId !== null && { requestedSnapshotId }),
       inputAction: null,
       queuedAt: now,
       startedAt: null,
@@ -847,7 +854,7 @@ class AdminService {
     }
     const steps = validateForecastSteps(run.steps);
     const selected = run.requestedDate
-      ? snapshotForDate(this.snapshotSelection?.() ?? this.savedSnapshots(), run.requestedDate)?.snapshot
+      ? executionDateAction(this.snapshotSelection?.() ?? this.savedSnapshots(), run.requestedDate, run.requestedSnapshotId).snapshot
       : null;
     if (run.requestedDate && !selected) {
       throw Object.assign(new Error("No saved snapshot is available for this date. Add one from the Data page."), { code: "NO_BASE_DATA" });

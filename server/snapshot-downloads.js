@@ -7,7 +7,7 @@ const { pipeline } = require("node:stream/promises");
 const { Transform } = require("node:stream");
 const { dateAction, isSnapshotTransferDate } = require("../admin/snapshot-dates.js");
 const { PREPARED, snapshotTime } = require("./snapshot-service.js");
-const { RAW_FILES, SnapshotFiles, sameFile, snapshotError, validateInventory } = require("./snapshot-sync.js");
+const { RAW_FILES, SnapshotFiles, sameFile, snapshotError, validateFavorite, validateInventory } = require("./snapshot-sync.js");
 
 const JOB_KEY = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const REQUIRED_FILES = [PREPARED, ...RAW_FILES];
@@ -79,7 +79,7 @@ class SnapshotDownloads {
     return [...this.list().filter(job => job.kind !== "upload"), ...recent];
   }
 
-  save(id, job, snapshot, result) {
+  save(id, job, snapshot, result, favorite) {
     const state = this.catalog.state;
     const downloads = { ...state.downloads };
     if (job) downloads[id] = job;
@@ -93,20 +93,22 @@ class SnapshotDownloads {
     }
     if (snapshot) {
       next.snapshots = { ...state.snapshots, [id]: snapshot };
+      if (favorite) next.favorites = { ...state.favorites, [id]: favorite };
       next.deleted = { ...state.deleted };
       delete next.deleted[id];
     }
     this.catalog.save(next);
   }
 
-  beginUpload(date) {
+  beginUpload(date, favorite) {
     if (this.sync.cluster.software?.maintenance() || this.sync.cluster.software?.localTask) throw snapshotError("Wait for the software update to finish before uploading.");
     if (!isSnapshotTransferDate(date)) throw snapshotError("Choose a valid date other than January 1.");
     const id = `${date.replaceAll("-", "")}T0000Z`;
     const state = this.catalog.state;
     const datePrefix = `${date.replaceAll("-", "")}T`;
     if ([state.snapshots, state.downloads, state.reservations].some(entries => Object.keys(entries).some(other => other.startsWith(datePrefix)))) throw snapshotError("This date is already saved or in use.", "SNAPSHOT_IN_USE");
-    const job = { key: randomUUID(), startedAt: new Date().toISOString(), kind: "upload", stage: "uploading", received: {}, updatedAt: new Date().toISOString() };
+    const job = { key: randomUUID(), startedAt: new Date().toISOString(), kind: "upload", stage: "uploading", received: {}, updatedAt: new Date().toISOString(),
+      ...(favorite != null && { favorite: validateFavorite(favorite) }) };
     fs.mkdirSync(this.masterStaging.files(job.key).workDir, { recursive: true });
     this.save(id, job);
     this.liveUploads.add(job.key);
@@ -223,12 +225,19 @@ class SnapshotDownloads {
     return this.uploadStatus(key);
   }
 
-  start(date, coverage) {
+  start(date, coverage, favorite) {
     if (!isSnapshotTransferDate(date)) throw snapshotError("Choose a valid date other than January 1.");
     const id = `${date.replaceAll("-", "")}T0000Z`;
     const state = this.catalog.state;
     const sameDate = other => other.startsWith(id.slice(0, 9));
-    if (state.downloads[id] && state.downloads[id].kind !== "upload") return publicDownload(id, state.downloads[id]);
+    const tag = favorite == null ? null : validateFavorite(favorite);
+    const queued = state.downloads[id];
+    if (queued && queued.kind !== "upload") {
+      if (tag && (tag.name !== queued.favorite?.name || tag.type !== queued.favorite?.type)) {
+        throw snapshotError("A download for this date is already in progress. Add the favorite from the Snapshot List once it is saved.", "SNAPSHOT_IN_USE");
+      }
+      return publicDownload(id, queued);
+    }
     if ([state.downloads, state.snapshots, state.reservations].some(entries => Object.keys(entries).some(sameDate))) {
       throw snapshotError("This date is already saved or in use.", "SNAPSHOT_IN_USE");
     }
@@ -236,7 +245,7 @@ class SnapshotDownloads {
     if (kind === "unknown") throw snapshotError("Could not check ERA5T availability. Try again in a moment.");
     if (kind !== "download") throw snapshotError("ERA5T data is unavailable for this date.");
 
-    const job = { key: randomUUID(), startedAt: new Date().toISOString(), stage: "queued" };
+    const job = { key: randomUUID(), startedAt: new Date().toISOString(), stage: "queued", ...(tag && { favorite: tag }) };
     this.save(id, job);
     this.startNext();
     return publicDownload(id, this.jobs()[id] || job);
@@ -299,7 +308,7 @@ class SnapshotDownloads {
   }
 
   fail(id, job, error) {
-    if (job.kind === "upload") this.recordUploadResult({ id, key: job.key, stage: "error", error: error.message });
+    if (job.kind === "upload") this.recordUploadResult({ id, key: job.key, stage: "error", error: error.message, favorite: job.favorite });
     const result = job.kind === "upload" ? undefined : { ...publicDownload(id, job), stage: "error", error: error.message };
     this.discard(id, job, result);
   }
@@ -362,7 +371,7 @@ class SnapshotDownloads {
       if (this.processes.has(job.key) || (job.kind === "upload" && this.liveUploads.has(job.key))) continue;
       if (job.stopping) this.discard(id, job);
       else if (job.kind === "upload") {
-        this.recordUploadResult({ id, key: job.key, stage: "error", error: job.stage === "error" && job.error ? job.error : "The server restarted before the upload finished. Select both files again to retry." });
+        this.recordUploadResult({ id, key: job.key, stage: "error", favorite: job.favorite, error: job.stage === "error" && job.error ? job.error : "The server restarted before the upload finished. Select both files again to retry." });
         this.discard(id, job);
       } else if (!job.files && !job.stage) this.fail(id, job, snapshotError("This download started before restart recovery was available. Start it again to download the snapshot."));
     }
@@ -407,7 +416,7 @@ class SnapshotDownloads {
         this.liveUploads.delete(job.key);
         const result = job.kind === "upload" ? undefined
           : { ...publicDownload(id, job), stage: "complete", completedAt: Date.now() };
-        this.save(id, null, job.files, result);
+        this.save(id, null, job.files, result, job.favorite);
         this.sync.inventories.get(profile.id)[id] = job.files;
         this.masterStaging.discard(job.key);
         published = true;

@@ -3,7 +3,7 @@
   const pressureVars = ['geopotential','specific_humidity','temperature','u_component_of_wind','v_component_of_wind','vertical_velocity'];
   const singleVars = ['10m_u_component_of_wind','10m_v_component_of_wind','2m_temperature','mean_sea_level_pressure','total_precipitation','geopotential','land_sea_mask'];
   const levels = ['50','100','150','200','250','300','400','500','600','700','850','925','1000'];
-  let selected = null, allowed = false, retryHandler = () => {};
+  let selected = null, allowed = false, retryHandler = () => {}, favoriteFields;
   const tasks = new Map();
   const cards = new Map();
   const cancelling = new Set();
@@ -109,7 +109,7 @@
     }
     if (task && !task.key && task.pendingCreate) return; // The create response will finish cancellation.
     cancelling.delete(cardKey); tasks.delete(item.key || item.localId); render();
-    if (retry) retryHandler(dateFromId(item.id));
+    if (retry) retryHandler(dateFromId(item.id), item.favorite);
   }
   function render() {
     const all = new Map(serverUploads.map(item => [item.key, item]));
@@ -164,13 +164,15 @@
   }
   q('#upload-submit').addEventListener('click', async () => {
     if (!allowed || !selected || !files.pressure.files[0] || !files.single.files[0]) return;
+    const favorite = favoriteFields ? favoriteFields.read() : null;
+    if (favorite === undefined) return;
     const date = selected;
     const pressure = files.pressure.files[0], single = files.single.files[0];
     const localId = `local-${Date.now()}-${Math.random()}`;
-    const task = { localId, id: `${date.replaceAll('-', '')}T0000Z`, stage: 'uploading', percent: null, cancelled: false, pendingCreate: true, createdAt: Date.now() };
+    const task = { localId, id: `${date.replaceAll('-', '')}T0000Z`, stage: 'uploading', percent: null, cancelled: false, pendingCreate: true, createdAt: Date.now(), favorite };
     tasks.set(localId, task); render(); q('#execution-dialog').close();
     try {
-      const { upload } = await json('/api/admin/snapshot-uploads', { method: 'POST', body: JSON.stringify({ date }) });
+      const { upload } = await json('/api/admin/snapshot-uploads', { method: 'POST', body: JSON.stringify({ date, ...(favorite && { favorite }) }) });
       task.pendingCreate = false; task.key = upload.key; tasks.delete(localId); tasks.set(task.key, task);
       if (cards.has(localId) && !cards.has(task.key)) { cards.set(task.key, cards.get(localId)); cards.delete(localId); }
       if (cancelling.delete(localId)) cancelling.add(task.key);
@@ -189,6 +191,22 @@
       render();
     }
   });
-  window.snapshotUpload = { updateDate, checkRequest, setRetryHandler(fn) { retryHandler = fn; }, reset() { selected = null; allowed = false; files.pressure.value = ''; files.single.value = ''; q('#upload-times').textContent = ''; q('#pressure-result').textContent = ''; q('#single-result').textContent = ''; updateSubmit(); } };
+  window.snapshotUpload = {
+    updateDate,
+    checkRequest,
+    setRetryHandler(fn) { retryHandler = fn; },
+    setFavoriteFields(fields) { favoriteFields = fields; },
+    reset(favorite) {
+      selected = null;
+      allowed = false;
+      files.pressure.value = '';
+      files.single.value = '';
+      q('#upload-times').textContent = '';
+      q('#pressure-result').textContent = '';
+      q('#single-result').textContent = '';
+      favoriteFields?.reset(favorite);
+      updateSubmit();
+    },
+  };
   pollUploads();
 })();

@@ -6,6 +6,7 @@ const { pipeline } = require("node:stream/promises");
 const { PREPARED, isSnapshotFile, snapshotTime } = require("./snapshot-service.js");
 
 const RAW_FILES = ["pressure.nc", "surface.nc", "precipitation-hourly.nc"];
+const STORM_TYPES = new Set(["hurricane", "typhoon", "cyclone"]);
 
 function sameFile(a, b) {
   return Boolean(a && b && a.bytes === b.bytes && a.sha256 === b.sha256);
@@ -13,6 +14,21 @@ function sameFile(a, b) {
 
 function snapshotError(message, code = "SNAPSHOT_SYNC") {
   return Object.assign(new Error(message), { code });
+}
+
+function validateFavorite(value) {
+  const name = typeof value?.name === "string" ? value.name.trim() : "";
+  if (!name || name.length > 70) throw snapshotError("Enter a storm name of 1 to 70 characters.");
+  if (!STORM_TYPES.has(value.type)) throw snapshotError("Choose Hurricane, Typhoon, or Cyclone.");
+  return { name, type: value.type };
+}
+
+function validateFavorites(value, snapshots) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw snapshotError("Invalid snapshot favorites.");
+  return Object.fromEntries(Object.entries(value).map(([id, favorite]) => {
+    if (!snapshotTime(id) || !snapshots[id]?.[PREPARED]) throw snapshotError("A favorite must reference a saved snapshot.");
+    return [id, validateFavorite(favorite)];
+  }));
 }
 
 function validFile(file) {
@@ -195,6 +211,7 @@ class SnapshotCatalog {
     this.state.reservations ??= {};
     this.state.readers ??= {};
     this.state.downloads ??= {};
+    this.state.favorites ??= {};
   }
 
   save(state) {
@@ -230,7 +247,8 @@ class SnapshotCatalog {
         && Object.entries(files).every(([name, expected]) => sameFile(local[name], expected));
       const bytes = Object.entries(local).reduce((sum, [, file]) => sum + file.bytes, 0);
       return { id, initializationTime: snapshotTime(id), ready, complete, conflict, bytes,
-        missingRaw: RAW_FILES.some((name) => !files[name]) };
+        missingRaw: RAW_FILES.some((name) => !files[name]),
+        ...(this.state.favorites[id] && { favorite: this.state.favorites[id] }) };
     });
   }
 
@@ -238,9 +256,10 @@ class SnapshotCatalog {
     const next = structuredClone(this.state);
     delete next.snapshots[id];
     delete next.reservations[id];
+    delete next.favorites[id];
     next.deleted[id] = new Date().toISOString();
     this.save(next);
   }
 }
 
-module.exports = { RAW_FILES, SnapshotCatalog, SnapshotFiles, sameFile, snapshotError, validFile, validateInventory };
+module.exports = { RAW_FILES, SnapshotCatalog, SnapshotFiles, sameFile, snapshotError, validFile, validateFavorite, validateFavorites, validateInventory };

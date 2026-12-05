@@ -12,11 +12,13 @@ const { SnapshotFiles } = require('../server/snapshot-sync.js');
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snapshot-upload-test-'));
   try {
-    const catalog = { state: { snapshots: {}, downloads: {}, reservations: {}, deleted: {} }, save(state) { this.state = state; } };
+    const catalog = { state: { snapshots: {}, downloads: {}, reservations: {}, deleted: {}, favorites: {} }, save(state) { this.state = state; } };
     const sync = { catalog, workerState: {}, files: new SnapshotFiles(root), cluster: { isMaster: () => true }, refresh() {} };
     const downloads = new SnapshotDownloads(sync);
     assert.throws(() => downloads.beginUpload('2027-01-01'), /January 1/);
-    const job = downloads.beginUpload('2026-10-30');
+    const favorite = { name: 'Beryl', type: 'hurricane' };
+    assert.throws(() => downloads.beginUpload('2026-10-30', { ...favorite, type: 'other' }), /Choose Hurricane, Typhoon, or Cyclone/);
+    const job = downloads.beginUpload('2026-10-30', favorite);
     assert.throws(() => downloads.beginUpload('2026-10-30'), /already saved or in use/);
     downloads.recover();
     assert.equal(downloads.uploadStatus(job.key).stage, 'uploading');
@@ -26,6 +28,7 @@ async function main() {
     assert.throws(() => downloads.processUpload(job.key), /both files/);
     await downloads.stop(job.key);
     assert.equal(downloads.uploadStatus(job.key), null);
+    assert.equal(catalog.state.favorites[job.id], undefined);
     assert.equal(fs.existsSync(path.join(root, '.snapshot-downloads', job.key)), false);
     const interrupted = downloads.beginUpload('2026-10-26');
     const short = Readable.from(Buffer.from('abc')); short.headers = { 'content-length': '9' };
@@ -35,7 +38,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, '.snapshot-downloads', interrupted.key, 'pressure.upload.part')), false);
     await downloads.stop(interrupted.key);
     const first = downloads.beginUpload('2026-10-27');
-    const second = downloads.beginUpload('2026-10-28');
+    const second = downloads.beginUpload('2026-10-28', favorite);
     assert.equal(downloads.listUploads().filter(item => item.stage === 'uploading').length, 2);
     const checker = { cluster: { profile: { name: 'Main' }, snapshots: { catalog }, registry: new Map(), adminService: {} }, jobReport() { return null; } };
     assert.match(ClusterUpdates.prototype.runningJob.call(checker), /snapshot upload/);
@@ -49,6 +52,7 @@ async function main() {
     const restarted = new SnapshotDownloads(sync);
     restarted.recover();
     assert.equal(restarted.uploadStatus(second.key).stage, 'error');
+    assert.deepEqual(restarted.uploadStatus(second.key).favorite, favorite);
     assert.match(restarted.uploadStatus(second.key).error, /restarted/);
     assert.equal(fs.existsSync(path.join(root, '.snapshot-downloads', second.key)), false);
     restarted.dismissUpload(second.key);
@@ -66,7 +70,7 @@ async function main() {
     downloads.processUpload = originalProcess;
     await downloads.stop(automatic.key);
 
-    const staged = downloads.beginUpload('2026-10-31');
+    const staged = downloads.beginUpload('2026-10-31', { ...favorite, name: '  Beryl  ' });
     const staging = downloads.masterStaging.files(staged.key);
     fs.mkdirSync(staging.directory(staged.id), { recursive: true });
     for (const name of ['pressure.nc', 'surface.nc', 'precipitation-hourly.nc', 'prepared-graphcast-small-1deg.nc']) fs.writeFileSync(staging.filePath(staged.id, name), name);
@@ -75,11 +79,13 @@ async function main() {
     sync.cluster = { profile, registry: new Map(), isMaster: () => true, nodeConnected() { return true; } };
     sync.inventories = new Map([['master', {}]]);
     downloads.save(staged.id, { ...downloads.jobs()[staged.id], stage: 'syncing', files: manifest });
+    assert.equal(catalog.state.favorites[staged.id], undefined);
     assert.equal(await downloads.reconcile(profile, []), true);
     assert.equal(downloads.uploadStatus(staged.key).stage, 'complete');
     assert.equal(downloads.listUploads().find(item => item.key === staged.key).stage, 'complete');
     assert.ok(Number.isFinite(downloads.uploadStatus(staged.key).completedAt));
     assert.deepEqual(catalog.state.snapshots[staged.id], manifest);
+    assert.deepEqual(catalog.state.favorites[staged.id], favorite);
     assert.equal(fs.existsSync(sync.files.filePath(staged.id, 'prepared-graphcast-small-1deg.nc')), true);
     catalog.state.snapshots['20261030T0000Z'] = {};
     assert.throws(() => downloads.beginUpload('2026-10-30'), /already saved or in use/);

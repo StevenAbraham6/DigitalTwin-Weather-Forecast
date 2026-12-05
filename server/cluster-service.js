@@ -192,8 +192,12 @@ class ClusterService {
       onRunUpdated: (run, finished) => this.handleRunUpdated(run, finished),
       onScheduleRun: (trigger, options) => this.startRun(trigger, options),
       onValidateSchedule: (schedule, body) => this.validateScheduledRun(schedule, body),
-      canSchedule: () => this.isConfigured() && !this.software?.maintenance() && !this.software?.mismatch
-        && this.snapshotReady(this.adminService.state?.schedule?.nodeId || this.profile.id),
+      canSchedule: () => {
+        const schedule = this.adminService.state?.schedule;
+        return this.isConfigured() && !this.software?.maintenance() && !this.software?.mismatch
+          && this.snapshotReady(schedule?.nodeId || this.profile.id,
+            schedule?.requestedSnapshotId ? schedule.requestedDate : undefined, schedule?.requestedSnapshotId);
+      },
       snapshotEnvironment: () => this.snapshotEnvironment(),
       snapshotSelection: () => this.snapshots?.rows(this.profile.id, false),
       runMetadata: () => this.profile ? this.nodeMetadata(this.profile) : {},
@@ -223,18 +227,18 @@ class ClusterService {
     return node?.versionMismatch ? `${node.name} is running a different software version.` : null;
   }
 
-  snapshotReady(nodeId, requestedDate) {
+  snapshotReady(nodeId, requestedDate, requestedSnapshotId) {
     if (!this.snapshots) return true;
     if (this.isSlave() && (!this.snapshots.workerCatalogReceived || Date.now() - this.masterSeenAt >= ONLINE_WINDOW_MS)) return false;
     if (this.isMaster() && nodeId !== this.profile.id) {
       const entry = this.registry.get(nodeId);
       if (entry?.pipeline?.snapshotSync !== true || !this.nodeConnected(entry)) return false;
     }
-    return this.snapshots.isReady(nodeId, requestedDate);
+    return this.snapshots.isReady(nodeId, requestedDate, requestedSnapshotId);
   }
 
-  requireSnapshotReady(nodeId, requestedDate) {
-    if (!this.snapshotReady(nodeId, requestedDate)) throw Object.assign(new Error("The selected node is still syncing prepared snapshots."), { code: "SNAPSHOT_SYNC" });
+  requireSnapshotReady(nodeId, requestedDate, requestedSnapshotId) {
+    if (!this.snapshotReady(nodeId, requestedDate, requestedSnapshotId)) throw Object.assign(new Error("The selected snapshot is unavailable or still syncing on the execution node."), { code: "SNAPSHOT_SYNC" });
   }
 
   snapshotEnvironment() {
@@ -364,7 +368,7 @@ class ClusterService {
     const activeRuns = status.runs
       .filter((run) => run.status === "running" || run.status === "queued")
       .map((run) => run.status === "queued" && run.requestedDate
-        ? { ...run, snapshotReady: this.snapshotReady(run.nodeId || this.profile.id, run.requestedDate) }
+        ? { ...run, snapshotReady: this.snapshotReady(run.nodeId || this.profile.id, run.requestedDate, run.requestedSnapshotId) }
         : this.runWithElapsed(run));
     const currentRun = activeRuns[0] || null;
     return {
@@ -568,7 +572,7 @@ class ClusterService {
     if (!node) throw new Error("Selected node was not found.");
     if (this.executionBlocked(node)) throw new Error(this.executionBlocked(node));
     if (!node.connected) throw new Error(`${node.name} is offline.`);
-    this.requireSnapshotReady(nodeId, options.requestedDate);
+    this.requireSnapshotReady(nodeId, options.requestedDate, options.requestedSnapshotId);
     if (options.requestedDate != null && !node.snapshotDates) throw new Error(`${node.name} needs the date picker update.`);
     if (node.active) {
       const error = new Error(`${node.name} is already running a pipeline execution.`);
@@ -647,6 +651,17 @@ class ClusterService {
     }
   }
 
+  async setSnapshotFavorite(nodeId, id, favorite) {
+    if (!this.profile || !this.snapshots) throw new Error("Configure this server before managing snapshot favorites.");
+    if (nodeId !== this.profile.id && (!this.isMaster() || !this.registry.has(nodeId))) throw new Error("Selected node was not found.");
+    if (this.isMaster()) return this.snapshots.setFavorite(id, favorite);
+    if (!this.masterToken) throw new Error("Connect to Main before changing snapshot favorites.");
+    return requestJson(`${this.profile.masterUrl}${SNAPSHOT_SYNC_ROUTE}/favorite?nodeId=${encodeURIComponent(this.profile.id)}`, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.masterToken}` },
+      body: JSON.stringify({ id, favorite }),
+    });
+  }
+
   async startQueuedRun(runId) {
     if (!this.profile) throw new Error("Configure this server as a master or slave node first.");
     this.software?.assertJobAllowed();
@@ -661,7 +676,7 @@ class ClusterService {
     const nodeId = run.nodeId || this.profile.id;
     const node = this.findNode(nodeId, status);
     if (this.executionBlocked(node)) throw new Error(this.executionBlocked(node));
-    this.requireSnapshotReady(nodeId, run.requestedDate);
+    this.requireSnapshotReady(nodeId, run.requestedDate, run.requestedSnapshotId);
     this.software?.assertJobAllowed();
     if (nodeId === this.profile.id) return this.startLocalJob(() => this.adminService.startQueuedRun(runId));
     if (!this.isMaster()) throw new Error("Only a master node can start another node's queued execution.");
@@ -987,13 +1002,14 @@ class ClusterService {
     try {
       const { searchParams } = new URL(request.url, "http://localhost");
       const nodeId = searchParams.get("nodeId");
-      if (this.isMaster() && ["/reserve", "/delete"].includes(suffix) && request.method === "POST") {
+      if (this.isMaster() && ["/reserve", "/delete", "/favorite"].includes(suffix) && request.method === "POST") {
         if (!(nodeId === this.profile.id && this.authorized(request, this.snapshots.localToken)) && !this.registryEntryForRequest(request, nodeId)) {
           sendJson(response, 401, { error: "Unauthorized snapshot coordination request." });
           return true;
         }
         const body = await collectJson(request);
-        sendJson(response, 200, suffix === "/delete" ? await this.snapshots.remove(body.id) : this.snapshots.reserve(nodeId, body));
+        if (suffix === "/favorite") sendJson(response, 200, this.snapshots.setFavorite(body.id, body.favorite));
+        else sendJson(response, 200, suffix === "/delete" ? await this.snapshots.remove(body.id) : this.snapshots.reserve(nodeId, body));
         return true;
       }
       if (!this.isSlave() || !this.authorized(request, this.masterToken)) {
@@ -1103,8 +1119,8 @@ class ClusterService {
           if (request.headers["content-type"] !== "application/octet-stream" || (request.headers.origin && new URL(request.headers.origin).host !== request.headers.host)) throw new Error("Invalid upload request.");
           sendJson(response, 200, { upload: await downloads.receiveUpload(key, action, request) });
         } else if (request.method === "POST" && !key) {
-          sameOrigin(request); const { date } = await collectJson(request);
-          sendJson(response, 201, { upload: downloads.beginUpload(date) });
+          sameOrigin(request); const { date, favorite } = await collectJson(request);
+          sendJson(response, 201, { upload: downloads.beginUpload(date, favorite) });
         } else if (request.method === "GET" && !key) {
           sendJson(response, 200, { uploads: downloads.listUploads() });
         } else if (request.method === "POST" && key && action === "interrupt") {
@@ -1132,11 +1148,25 @@ class ClusterService {
         if (downloadPath[1]) {
           sendJson(response, 200, { download: await downloads.stopDownload(downloadPath[1]) });
         } else {
-          const { date } = await collectJson(request);
-          sendJson(response, 202, { download: downloads.start(date, await this.calendarCoverage()) });
+          const { date, favorite } = await collectJson(request);
+          sendJson(response, 202, { download: downloads.start(date, await this.calendarCoverage(), favorite) });
         }
       } catch (error) {
         const status = error.code === "SNAPSHOT_NOT_FOUND" ? 404 : error.code === "SNAPSHOT_IN_USE" ? 409 : 400;
+        sendJson(response, status, { error: error.message, code: error.code });
+      }
+      return true;
+    }
+    const snapshotFavorite = /^\/api\/admin\/nodes\/([^/]+)\/snapshots\/([^/]+)\/favorite$/.exec(pathname);
+    if (snapshotFavorite && ["PUT", "DELETE"].includes(request.method)) {
+      try {
+        sameOrigin(request);
+        const [, nodeId, id] = snapshotFavorite;
+        const favorite = request.method === "DELETE" ? null : (await collectJson(request)).favorite;
+        if (request.method === "PUT" && !favorite) throw new Error("Enter a storm name and choose a storm type.");
+        sendJson(response, 200, await this.setSnapshotFavorite(decodeURIComponent(nodeId), decodeURIComponent(id), favorite));
+      } catch (error) {
+        const status = error.code === "SNAPSHOT_NOT_FOUND" ? 404 : 400;
         sendJson(response, status, { error: error.message, code: error.code });
       }
       return true;
@@ -1462,7 +1492,7 @@ class ClusterService {
         if (!this.isSlave() || !this.authorized(request, this.masterToken)) throw new Error("Unauthorized master start.");
         const id = decodeURIComponent(remoteStart[1]);
         const queued = this.adminService.state?.runs.find((run) => run.id === id);
-        this.requireSnapshotReady(this.profile.id, queued?.requestedDate);
+        this.requireSnapshotReady(this.profile.id, queued?.requestedDate, queued?.requestedSnapshotId);
         const run = await this.startLocalJob(() => this.adminService.startQueuedRun(id));
         sendJson(response, 202, { run, timing: this.localRunTiming(run) });
       } catch (error) {
