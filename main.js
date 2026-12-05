@@ -19,6 +19,7 @@ const timelineTicks = document.querySelector("#timeline-ticks");
 const forecastFrameDuration = 0.35;
 const timelineMotionDuration = 0.2;
 const timelineThumbRadius = 6;
+const timelineEdgeFeather = 1.4;
 const reducedTimelineMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 const timelineDayFormat = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
 const citySearch = document.querySelector("#city-search");
@@ -1243,14 +1244,33 @@ function renderTimeline(position) {
   const frameSpan = timelineWindowSize || 1;
   slider.style.setProperty("--timeline-progress", `${(position - timelineWindowStart) * 100 / frameSpan}%`);
   for (const { index, tick, dateLabel } of timelineMarks) {
-    const offset = (index - timelineWindowStart) * 100 / frameSpan;
-    const visible = offset >= 0 && offset <= 100;
+    const fromLeft = index - timelineWindowStart;
+    const fromRight = timelineWindowSize - fromLeft;
+    const withinFeather = fromLeft >= -timelineEdgeFeather && fromRight >= -timelineEdgeFeather;
+    const opacity = withinFeather ? Math.min(
+      timelineEdgeOpacity(fromLeft, timelineWindowStart),
+      timelineEdgeOpacity(fromRight, lastWindowStart - timelineWindowStart),
+    ) : 0;
+    const visible = opacity > 0;
     tick.hidden = !visible;
-    if (visible) tick.style.setProperty("--tick-position", `${offset}%`);
-    if (!dateLabel) continue;
-    dateLabel.hidden = !visible;
-    if (visible) dateLabel.style.setProperty("--tick-position", `${offset}%`);
+    if (dateLabel) dateLabel.hidden = !visible;
+    if (!visible) continue;
+    const offset = `${fromLeft * 100 / frameSpan}%`;
+    tick.style.setProperty("--tick-position", offset);
+    tick.style.setProperty("--mark-opacity", String(opacity));
+    if (dateLabel) {
+      dateLabel.style.setProperty("--tick-position", offset);
+      dateLabel.style.setProperty("--mark-opacity", String(opacity));
+    }
   }
+}
+
+function timelineEdgeOpacity(distanceFromEdge, scrollSpace) {
+  // Fade only the moving edges. Real start and end positions stay readable.
+  const strength = clamp(scrollSpace / timelineEdgeFeather, 0, 1);
+  const progress = clamp((distanceFromEdge + 0.65) / 2.1, 0, 1);
+  const easedProgress = progress * progress * (3 - 2 * progress);
+  return 1 - strength * (1 - easedProgress);
 }
 
 function setControlState(control, isActive, description) {

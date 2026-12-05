@@ -286,6 +286,27 @@ async function dateScrubbingAndPlayback() {
   slider.listeners.get("keydown")({ key: "Home", preventDefault: noOp });
   assert.equal(time.textContent, "04 Dec 2026 12:00");
   assert.equal(slider.value, "0");
+
+  const dec4 = dayMarks.find((day) => day.textContent === "Dec 4");
+  const dec8 = dayMarks.find((day) => day.textContent === "Dec 8");
+  const opacity = (mark) => mark.hidden ? 0 : Number(mark.style["--mark-opacity"]);
+  assert.equal(opacity(dec4), 1, "the endpoint label stays fully visible");
+  assert.equal(opacity(dec8), 0);
+  slider.listeners.get("pointerdown")({ pointerId: 1, button: 0, clientX: 26, preventDefault: noOp });
+  slider.listeners.get("pointermove")({ pointerId: 1, clientX: 96 });
+  assert.ok(opacity(dec4) > 0 && opacity(dec4) < 1, "the departing label fades while scrubbing");
+  slider.listeners.get("pointermove")({ pointerId: 1, clientX: 106 });
+  assert.equal(opacity(dec4), 0);
+  assert.ok(opacity(dec8) > 0 && opacity(dec8) < 1, "the arriving label is partly visible");
+  slider.listeners.get("pointermove")({ pointerId: 1, clientX: 96 });
+  assert.equal(opacity(dec8), 0, "reversing the scrub fades the label back out");
+  slider.listeners.get("lostpointercapture")({ pointerId: 1 });
+
+  globe.advanceTime();
+  globe.run("advanceForecast(0.2)");
+  assert.ok(opacity(dec8) > 0 && opacity(dec8) < 1, "the date also fades between playback frames");
+  globe.run("advanceForecast(0.16); advanceForecast(0.36); advanceForecast(0.36)");
+  assert.equal(opacity(dec8), 1);
 }
 
 async function emptyStartup() {

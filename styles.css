@@ -723,9 +723,19 @@ body {
 
 .forecast-ready {
   justify-self: start;
+  min-height: 28px;
   margin-top: 4px;
-  padding: 0 12px;
+  padding: 3px 8px;
+  border-color: var(--accent-border);
+  background: var(--primary);
+  color: var(--primary-text);
+  font-size: 11px;
+  line-height: 1.2;
   pointer-events: auto;
+}
+
+.forecast-ready:hover {
+  background: var(--primary-hover);
 }
 
 .forecast-startup {
@@ -1006,17 +1016,17 @@ button:hover {
 .timeline-tick {
   position: absolute;
   top: 1px;
-  left: var(--tick-position);
+  left: clamp(0%, var(--tick-position), 100%);
   width: 1px;
   height: 5px;
   transform: translateX(-50%);
   background: var(--muted);
-  opacity: .48;
+  opacity: calc(.48 * var(--mark-opacity, 1));
 }
 
 .timeline-tick.is-day {
   height: 7px;
-  opacity: .8;
+  opacity: calc(.8 * var(--mark-opacity, 1));
 }
 
 .timeline-day {
@@ -1026,6 +1036,7 @@ button:hover {
   width: var(--day-label-width);
   white-space: nowrap;
   text-align: center;
+  opacity: var(--mark-opacity, 1);
 }
 
 .timeline-day.is-first {
