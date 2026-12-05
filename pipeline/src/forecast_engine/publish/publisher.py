@@ -15,22 +15,15 @@ import numpy as np
 import xarray as xr
 
 from forecast_engine.config import MODEL_ID, PROVIDER
-from forecast_engine.publish.clouds import SURFACE_HEIGHT
-from forecast_engine.publish.layers import (
-    LayerSpec,
-    available_cloud_specs,
-    available_specs,
-    layer_field,
-    surface_values,
-)
+from forecast_engine.publish.layers import LayerSpec, available_specs, layer_field, ui_values
 from forecast_engine.schemas.contract import (
     Catalog,
     CatalogModel,
     ForecastFrame,
     ForecastManifest,
     Grid,
-    LatestManifestPointer,
     Layer,
+    LatestManifestPointer,
     Model,
     Provenance,
     UiSurfaceFile,
@@ -101,9 +94,6 @@ def publish(
         )
     leads = [0, *prediction_leads]
     first = canonical_global(layer_field(state_at_initialization, specs[0], 0))
-    cloud_specs = available_cloud_specs(ds, state_at_initialization)
-    terrain = state_at_initialization[SURFACE_HEIGHT].squeeze(drop=True) if cloud_specs else None
-    specs.extend(cloud_specs)
     lat = latitude_name(first.to_dataset(name="field"))
     lon = longitude_name(first.to_dataset(name="field"))
     run_id = run_id or f"{initialization_time.strftime('%Y-%m-%dT%H-%M-%SZ')}-graphcast-small"
@@ -126,13 +116,13 @@ def publish(
     }
     snapshot_files: list[UiSurfaceFile] = []
     snapshot_file, snapshot_ranges = _write_ui_surface(
-        root, state_at_initialization, specs, frames[0], width, height, terrain
+        root, state_at_initialization, specs, frames[0], width, height
     )
     snapshot_files.append(snapshot_file)
     _merge_ranges(run_ranges, snapshot_ranges)
     for frame in frames[1:]:
         snapshot_file, snapshot_ranges = _write_ui_surface(
-            root, ds, specs, frame, width, height, terrain
+            root, ds, specs, frame, width, height
         )
         snapshot_files.append(snapshot_file)
         _merge_ranges(run_ranges, snapshot_ranges)
@@ -222,7 +212,6 @@ def _write_ui_surface(
     frame: ForecastFrame,
     width: int,
     height: int,
-    terrain: xr.DataArray | None,
 ) -> tuple[UiSurfaceFile, dict[str, tuple[float, float] | None]]:
     lead = frame.leadHours
     ranges: dict[str, tuple[float, float] | None] = {}
@@ -236,7 +225,9 @@ def _write_ui_surface(
     temporary = Path(temporary_name)
     try:
         with os.fdopen(file_descriptor, "wb") as output:
-            for spec, values in surface_values(ds, specs, lead, terrain):
+            for spec in specs:
+                field = canonical_global(layer_field(ds, spec, lead))
+                values = ui_values(field, spec)
                 if values.shape != (height, width):
                     raise ValueError(
                         f"UI field {spec.ui_field} at T+{lead} has shape {values.shape}; "

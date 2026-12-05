@@ -89,7 +89,7 @@ function createGlobe(session = new Map()) {
     },
   });
   const run = (source) => vm.runInContext(source, context);
-  function publish(id, runId, initialTemperature = 0, clouds = false) {
+  function publish(id, runId, initialTemperature = 0) {
     const self = id === "main";
     const root = self ? "/forecasts/" : "/node-forecasts/" + id + "/";
     const dir = "models/google-graphcast-small/runs/" + runId + "/";
@@ -97,31 +97,18 @@ function createGlobe(session = new Map()) {
       id, name: id, self, role: self ? "master" : "slave", connected: true, forecastAvailable: true,
       forecastRunId: runId, forecastManifestPath: dir + "manifest.json",
     });
-    const units = { temperature: "C" };
-    if (clouds) {
-      for (const band of ["Low", "Middle", "High"]) {
-        units["cloud" + band] = "1";
-        units["cloud" + band + "U"] = "m s-1";
-        units["cloud" + band + "V"] = "m s-1";
-      }
-    }
-    const fields = Object.keys(units);
     const files = leads.map((leadHours) => {
       const framePath = "data/ui-surface/t+" + leadHours + ".bin";
-      const data = new Float32Array(4 * fields.length).fill(0.4);
-      data.fill(initialTemperature + leadHours, 0, 4);
-      routes.set(root + dir + framePath, data.buffer);
-      return { leadHours, path: framePath, byteLength: data.byteLength, sha256: "a".repeat(64) };
+      routes.set(root + dir + framePath, new Float32Array(4).fill(initialTemperature + leadHours).buffer);
+      return { leadHours, path: framePath, byteLength: 16, sha256: "a".repeat(64) };
     });
     routes.set(root + dir + "manifest.json", {
       runId, schemaVersion: "2.0", grid, initializationTime: "2026-11-20T00:00:00Z", leadTimesHours: leads,
-      layers: fields.map((dataField) => ({
-        dataField, dataTemplate: binary.PATH_TEMPLATE, encoding: "ui-grid-float32-le", units: units[dataField],
-      })),
+      layers: [{ dataField: "temperature", dataTemplate: binary.PATH_TEMPLATE, encoding: "ui-grid-float32-le", units: "C" }],
       uiSurface: {
         id: "ui-surface", encoding: binary.ENCODING, layout: binary.LAYOUT, gridOrder: binary.GRID_ORDER,
         pathTemplate: binary.PATH_TEMPLATE, bytesPerValue: 4, noData: "IEEE-754 NaN",
-        fields, units, files,
+        fields: ["temperature"], units: { temperature: "C" }, files,
       },
     });
     return files.map((file) => root + dir + file.path);
@@ -298,32 +285,10 @@ async function selectedNodePreemptsStandby() {
   assert.equal(globe.run("displayedForecast.node.id"), "main", "a late response cannot replace the latest selection");
 }
 
-async function estimatedCloudPlayback() {
-  const globe = createGlobe();
-  globe.publish("main", "with-clouds", 0, true);
-  globe.publish("legacy", "without-clouds");
-  globe.start();
-  await until(() => globe.run("readyForecasts.has('legacy')"));
-  assert.equal(globe.run("cloudLayers[0].visible"), false);
-  globe.run("setWeatherLayer('clouds', true); advanceForecast(0.4); updateCloudLayers()");
-  assert.equal(globe.run("activeFrame"), 0, "the cloud layer allows time for a transition");
-  assert.equal(globe.run("cloudLayers[0].material.uniforms.frameBlend.value"), 0.5);
-  globe.run("setPlaying(false); advanceForecast(1); updateCloudLayers()");
-  assert.equal(globe.run("cloudLayers[0].material.uniforms.frameBlend.value"), 0.5, "pause holds the cloud shape");
-  globe.run("scrubForecastTo(forecastFrames.length - 1); updateCloudLayers()");
-  assert.equal(globe.run("cloudLayers[0].material.uniforms.frameSeconds.value"), 0, "the loop boundary holds the final frame");
-  assert.equal(globe.run("cloudFrames.size"), 1);
-  globe.run("selectWeatherSource('legacy')");
-  assert.equal(globe.run("cloudLayers[0].visible"), false);
-  assert.equal(globe.run("cloudFrames.size"), 0);
-  assert.equal(globe.run("layerInputs.some((input) => input.dataset.layer === 'clouds')"), false);
-}
-
 (async () => {
   await startupAndReplacement();
   await fallbackAndLateFrames();
   await emptyStartup();
   await selectedNodePreemptsStandby();
-  await estimatedCloudPlayback();
-  console.log("Forecast startup, fallback, standby loading, replacement, scrub, frame synchronization, and cloud playback passed.");
+  console.log("Forecast startup, fallback, standby loading, replacement, scrub, and frame synchronization passed.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

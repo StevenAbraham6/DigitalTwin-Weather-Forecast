@@ -9,15 +9,9 @@ import numpy as np
 import xarray as xr
 
 from forecast_engine.config import MODEL_ID
-from forecast_engine.publish.clouds import SURFACE_HEIGHT
-from forecast_engine.publish.layers import (
-    CLOUD_SPECS,
-    LayerSpec,
-    available_cloud_specs,
-    available_specs,
-    surface_values,
-)
+from forecast_engine.publish.layers import LayerSpec, available_specs, layer_field, ui_values
 from forecast_engine.schemas.contract import ForecastManifest, UiSurfaceFile
+from forecast_engine.transform.grid import canonical_global
 
 
 def validate_run(run_dir: Path) -> ForecastManifest:
@@ -69,27 +63,9 @@ def validate_run(run_dir: Path) -> ForecastManifest:
         initialization_path
     ) as initialization:
         specs = available_specs(predictions)
+        expected_fields = [spec.ui_field for spec in specs]
         if not specs:
             raise ValueError("Native output contains no supported UI surface fields")
-        missing_initialization_fields = [
-            spec.variable for spec in specs if spec.variable not in initialization
-        ]
-        if missing_initialization_fields:
-            raise ValueError(
-                "Initialization state is missing UI surface fields: "
-                + ", ".join(missing_initialization_fields)
-            )
-        state = _state_at_initialization(initialization, manifest.initializationTime)
-        # Runs published before the cloud layer keep their original field layout.
-        cloud_fields = {spec.ui_field for spec in CLOUD_SPECS}
-        terrain = None
-        if cloud_fields.intersection(manifest.uiSurface.fields):
-            cloud_specs = available_cloud_specs(predictions, state)
-            if not cloud_specs:
-                raise ValueError("Native data is missing inputs for the published cloud estimates")
-            specs.extend(cloud_specs)
-            terrain = state[SURFACE_HEIGHT].squeeze(drop=True)
-        expected_fields = [spec.ui_field for spec in specs]
         if manifest.uiSurface.fields != expected_fields:
             raise ValueError(
                 "uiSurface.fields do not match all available native fields in deterministic order"
@@ -101,9 +77,18 @@ def validate_run(run_dir: Path) -> ForecastManifest:
         expected_units = {spec.ui_field: spec.ui_units for spec in specs}
         if manifest.uiSurface.units != expected_units:
             raise ValueError("UI surface units do not match unit-converted source fields")
+        missing_initialization_fields = [
+            spec.variable for spec in specs if spec.variable not in initialization
+        ]
+        if missing_initialization_fields:
+            raise ValueError(
+                "Initialization state is missing UI surface fields: "
+                + ", ".join(missing_initialization_fields)
+            )
         prediction_leads = _leads(predictions)
         if prediction_leads != manifest.leadTimesHours[1:]:
             raise ValueError("Manifest prediction leads do not match native NetCDF leads")
+        state = _state_at_initialization(initialization, manifest.initializationTime)
         files_by_lead = {file.leadHours: file for file in manifest.uiSurface.files}
         for lead in manifest.leadTimesHours:
             source = state if lead == 0 else predictions
@@ -114,7 +99,6 @@ def validate_run(run_dir: Path) -> ForecastManifest:
                 lead,
                 manifest.grid.width,
                 manifest.grid.height,
-                terrain,
             )
     return manifest
 
@@ -145,7 +129,6 @@ def _validate_snapshot_values(
     lead: int,
     width: int,
     height: int,
-    terrain: xr.DataArray | None,
 ) -> None:
     values_per_field = width * height
     decoded = np.memmap(data_path, dtype="<f4", mode="r")
@@ -155,7 +138,9 @@ def _validate_snapshot_values(
             f"Wrong Float32 value count in {data_path}: {decoded.size}; "
             f"expected {expected_value_count}"
         )
-    for field_index, (spec, expected_values) in enumerate(surface_values(source, specs, lead, terrain)):
+    for field_index, spec in enumerate(specs):
+        field = canonical_global(layer_field(source, spec, lead))
+        expected_values = ui_values(field, spec)
         if expected_values.shape != (height, width):
             raise ValueError(
                 f"Source field {spec.ui_field} at T+{lead} has shape {expected_values.shape}; "
