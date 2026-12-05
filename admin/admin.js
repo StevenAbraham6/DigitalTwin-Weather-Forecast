@@ -41,6 +41,8 @@ const elements = {
   confirmDownload: document.querySelector("#confirm-snapshot-download"),
   runMessage: document.querySelector("#run-message"),
   executionStatus: document.querySelector("#execution-status"),
+  toggleSchedule: document.querySelector("#toggle-schedule"),
+  executionSchedule: document.querySelector("#execution-schedule"),
   scheduleEnabled: document.querySelector("#schedule-enabled"),
   scheduleRuns: document.querySelector("#schedule-runs"),
   scheduleFrequency: document.querySelector("#schedule-frequency"),
@@ -551,11 +553,19 @@ function render(state) {
 
 function renderSchedulePolicy() {
   const schedule = latestState.schedule;
+  const enabled = schedule.enabled || elements.scheduleEnabled.checked;
+  elements.toggleSchedule.toggleAttribute("data-scheduled", enabled);
+  elements.toggleSchedule.setAttribute("aria-label", enabled ? "Schedule settings, schedule enabled" : "Schedule settings");
   elements.stopSchedule.hidden = !schedule.enabled;
   elements.scheduleHint.textContent = schedule.enabled
     ? `Schedule: ${schedule.startedRuns} of ${schedule.totalRuns} runs started${schedule.nextRunAt ? ` · next due ${formatDate(schedule.nextRunAt)}` : " · waiting for queued run to start"}${schedule.lastError ? ` · waiting: ${schedule.lastError}` : ""}.`
     : schedule.migratedLegacy ? "The previous recurring schedule was stopped. Create a new schedule to continue."
       : "Enable a schedule, then choose Run now or Queue to begin it.";
+}
+
+function setScheduleExpanded(expanded) {
+  elements.toggleSchedule.setAttribute("aria-expanded", String(expanded));
+  elements.executionSchedule.inert = !expanded;
 }
 
 function snapshotEndpoint(nodeId) {
@@ -635,10 +645,10 @@ function renderDatePreview() {
   else if (!action) parts.push("Choose a saved snapshot or a date in its inference window.");
   else if (action.kind === "unavailable") parts.push("No saved snapshot is available for this date.");
   else {
-    const stamp = action.snapshot.initializationTime;
-    parts.push(`${action.snapshot.ready === false ? "Syncing" : "Reuses"} ${formatUtc(stamp)}`);
-    const end = new Date(Date.parse(stamp) + Number(elements.forecastSteps.value) * 21_600_000);
-    parts.push(`Forecast ends ${formatUtc(end)}`);
+    const start = Date.parse(action.snapshot.initializationTime);
+    const end = start + Number(elements.forecastSteps.value) * 21_600_000;
+    parts.push(`Selected ${UTC_DAY_FORMAT.format(start)} to ${UTC_DAY_FORMAT.format(end)}`);
+    if (action.snapshot.ready === false) parts.push("Snapshot syncing");
   }
   elements.datePreview.textContent = parts.join(" · ");
   if (isUploadCalendar()) window.snapshotUpload.updateDate(selectedDate, downloadAction?.kind === "download");
@@ -2169,7 +2179,10 @@ elements.historyNext.addEventListener("click", () => {
 
 function openDatePicker(mode, uploadDate = null, favorite = null) {
   setMessage(elements.runMessage, "");
-  if (mode === "execution") elements.forecastSteps.value = "40";
+  if (mode === "execution") {
+    elements.forecastSteps.value = "40";
+    setScheduleExpanded(false);
+  }
   elements.executionDialog.dataset.mode = mode;
   elements.executionDialogTitle.textContent = mode === "download" ? "Download Snapshot" : mode === "upload" ? "Upload Snapshot" : "New Execution";
   document.querySelector("#upload-form").hidden = mode !== "upload";
@@ -2193,6 +2206,8 @@ elements.confirmDownload.addEventListener("click", () => startSnapshotDownload(s
 elements.datePrevious.addEventListener("click", () => changeCalendarMonth(-1));
 elements.dateNext.addEventListener("click", () => changeCalendarMonth(1));
 elements.forecastSteps.addEventListener("change", renderDatePreview);
+elements.toggleSchedule.addEventListener("click", () => setScheduleExpanded(elements.executionSchedule.inert));
+elements.scheduleEnabled.addEventListener("change", renderSchedulePolicy);
 elements.closeExecutionDialog.addEventListener("click", () => elements.executionDialog.close());
 elements.executionDialog.addEventListener("close", () => {
   renderSchedulePolicy();
