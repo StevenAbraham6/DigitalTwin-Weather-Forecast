@@ -657,15 +657,20 @@ function renderCalendar() {
   }
   elements.datePrevious.disabled = !calendarInventory || (!download && !months.some((month) => month < monthKey));
   elements.dateNext.disabled = !calendarInventory || (!download && !months.some((month) => month > monthKey));
-  const previewStart = download && selectedDate ? Date.parse(selectedDate) : NaN;
-  elements.dateMonth.textContent = MONTH_FORMAT.format(calendarMonth);
+  const previewStart = Date.parse(download ? selectedDate : selectedDateAction()?.snapshot?.initializationTime.slice(0, 10));
+  const monthLabel = MONTH_FORMAT.format(calendarMonth);
+  if (elements.dateMonth.textContent !== monthLabel) elements.dateMonth.textContent = monthLabel;
   elements.dateSource.textContent = "";
   const offset = calendarMonth.getUTCDay();
   const monthLength = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + 1, 0)).getUTCDate();
   const count = Math.ceil((offset + monthLength) / 7) * 7;
-  const focused = elements.dateDays.contains(document.activeElement) ? document.activeElement.dataset : {};
+  const firstDay = +calendarMonth - offset * DAY_MS;
+  const grid = elements.dateDays;
+  const sameGrid = grid.childElementCount === count
+    && grid.firstElementChild.firstElementChild.dataset.date === new Date(firstDay).toISOString().slice(0, 10);
+  const focused = grid.contains(document.activeElement) ? document.activeElement.dataset : {};
   const cells = Array.from({ length: count }, (_, index) => {
-    const day = new Date(+calendarMonth + (index - offset) * DAY_MS);
+    const day = new Date(firstDay + index * DAY_MS);
     const date = day.toISOString().slice(0, 10);
     const action = download ? downloadDateAction(date)
       : executionDateAction(snapshots, date, date === selectedDate ? selectedSnapshotId : null);
@@ -681,63 +686,55 @@ function renderCalendar() {
       unavailable: "no saved snapshot available",
     }[action.kind];
     if (download && date.slice(5) === "01-01") description = "Snapshot transfers are unavailable on January 1";
-    const cell = document.createElement("button");
-    cell.type = "button";
-    cell.className = "calendar-day";
-    cell.dataset.date = date;
+    const wrapper = sameGrid ? grid.children[index] : document.createElement("div");
+    const cell = sameGrid ? wrapper.firstElementChild : document.createElement("button");
+    if (!sameGrid) {
+      cell.type = "button";
+      cell.className = "calendar-day";
+      cell.dataset.date = date;
+      cell.textContent = day.getUTCDate();
+      cell.addEventListener("click", () => selectCalendarDate(date));
+      wrapper.className = "calendar-cell";
+      wrapper.append(cell);
+    }
+    wrapper.dataset.kind = action.kind;
     cell.dataset.kind = action.kind;
-    cell.textContent = day.getUTCDate();
     cell.disabled = !calendarInventory || (download
       ? action.kind !== "download"
       : !["saved", "reuse"].includes(action.kind));
     cell.setAttribute("aria-pressed", String(date === selectedDate));
-    if (selectedSnapshotId && action.snapshot?.id === selectedSnapshotId && date === selectedDate) {
-      cell.dataset.favoriteSelected = "";
-    }
+    cell.toggleAttribute("data-reuse", reuse?.age > 0);
     if (reuse?.age > 0) {
-      cell.dataset.reuse = "";
       cell.style.setProperty("--fade", `${100 - (reuse.age - 1) * 75 / (REUSE_DAYS - 1)}%`);
       if (download) description += `, New Execution can reuse ${formatUtc(reuse.snapshot.initializationTime)}`;
     }
     const previewDay = (+day - previewStart) / DAY_MS;
     if (previewDay >= 0 && previewDay <= REUSE_DAYS) {
-      cell.dataset.downloadPreview = previewDay === 0 ? "start" : "range";
+      cell.dataset.windowPreview = previewDay === 0 ? "start" : "range";
       cell.style.setProperty("--preview-fade", `${100 - previewDay * 7.5}%`);
       description += previewDay === 0 ? ", selected snapshot date" : ", in the selected snapshot’s inference window";
-    }
+    } else delete cell.dataset.windowPreview;
     cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);
-    cell.addEventListener("click", () => {
-      if (download && submittingDownload) return;
-      const switchFromFavorite = selectedSnapshotId && date !== selectedDate;
-      if (date !== selectedDate) selectedSnapshotId = null;
-      selectedDate = date;
-      if (download) {
-        downloadCalendarError = "";
-        renderCalendar();
-        return;
-      }
-      if (switchFromFavorite) {
-        renderCalendar();
-        return;
-      }
-      elements.dateDays.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
-      cell.setAttribute("aria-pressed", "true");
-      renderExecutionFavorites(snapshots);
-      renderDatePreview();
-    });
-    const wrapper = document.createElement("div");
-    wrapper.className = "calendar-cell";
-    wrapper.dataset.kind = action.kind;
-    wrapper.append(cell);
     return wrapper;
   });
-  elements.dateDays.replaceChildren(...cells);
+  if (!sameGrid) {
+    grid.replaceChildren(...cells);
+    calendarStorms.setRange(cells[0].firstElementChild.dataset.date, cells.at(-1).firstElementChild.dataset.date);
+    const focusTarget = focused.stormDate ? calendarStorms.marker(focused.stormDate)
+      : focused.date && grid.querySelector(`[data-date="${focused.date}"]`);
+    if (focusTarget && !focusTarget.disabled) focusTarget.focus();
+  }
   renderExecutionFavorites(download ? [] : snapshots);
-  calendarStorms.setRange(cells[0].firstElementChild.dataset.date, cells.at(-1).firstElementChild.dataset.date);
-  const focusTarget = focused.stormDate ? calendarStorms.marker(focused.stormDate)
-    : focused.date && elements.dateDays.querySelector(`[data-date="${focused.date}"]`);
-  if (focusTarget && !focusTarget.disabled) focusTarget.focus();
   renderDatePreview();
+}
+
+function selectCalendarDate(date) {
+  const transfer = isDownloadCalendar();
+  if (transfer && submittingDownload) return;
+  if (date !== selectedDate) selectedSnapshotId = null;
+  selectedDate = date;
+  if (transfer) downloadCalendarError = "";
+  renderCalendar();
 }
 
 function renderExecutionFavorites(snapshots) {

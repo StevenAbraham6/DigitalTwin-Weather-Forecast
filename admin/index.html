@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#131820" />
   <title>Weather Twin Admin</title>
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=59" />
+  <link rel="stylesheet" href="/admin/admin.css?v=60" />
   <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
@@ -345,11 +345,11 @@
         </label>
         <label for="forecast-steps">Forecast duration
           <select id="forecast-steps">
-            <option value="4">4 snapshots or 1 day</option>
-            <option value="8">8 snapshots or 2 days</option>
-            <option value="12">12 snapshots or 3 days</option>
-            <option value="20">20 snapshots or 5 days</option>
-            <option value="40" selected>40 snapshots or 10 days</option>
+            <option value="4">1 day</option>
+            <option value="8">2 days</option>
+            <option value="12">3 days</option>
+            <option value="20">5 days</option>
+            <option value="40" selected>10 days</option>
           </select>
         </label>
       </div>
@@ -363,14 +363,19 @@
           </div>
           <div class="calendar-weekdays" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
           <div id="date-days" class="calendar-days" role="group" aria-label="Choose a date" aria-describedby="date-source"></div>
+          <div class="calendar-legend calendar-legend-compact" data-execution-only>
+            <span><i class="calendar-mark saved" aria-hidden="true"></i> Saved snapshot</span>
+            <span><i class="calendar-mark reuse" aria-hidden="true"></i> 10-day inference window</span>
+            <span><i class="calendar-mark selected" aria-hidden="true"></i> Selected window</span>
+          </div>
           <div id="storm-details" class="calendar-storm-details" role="region" aria-label="Historical storms" hidden></div>
         </div>
         <div class="calendar-context">
-          <div class="calendar-legend">
+          <div class="calendar-legend" data-transfer-only>
             <span><i class="calendar-mark saved" aria-hidden="true"></i> Saved snapshot</span>
             <span><i class="calendar-mark reuse" aria-hidden="true"></i> 10-day inference window</span>
           </div>
-          <div class="calendar-legend storm-legend" aria-label="Historical storm symbols">
+          <div class="calendar-legend storm-legend" aria-label="Historical storm symbols" data-download-only>
             <span class="storm-legend-label">Historical storms</span>
             <span><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-hurricane" /></svg> Hurricane</span>
             <span><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-typhoon" /></svg> Typhoon</span>
@@ -514,6 +519,6 @@
   <script src="/admin/software-updates.js?v=2"></script>
   <script src="/admin/snapshot-transfer-cards.js?v=1"></script>
   <script src="/admin/snapshot-upload.js?v=5"></script>
-  <script src="/admin/admin.js?v=57"></script>
+  <script src="/admin/admin.js?v=58"></script>
 </body>
 </html>
