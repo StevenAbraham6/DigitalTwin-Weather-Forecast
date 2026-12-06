@@ -40,7 +40,7 @@ body {
   top: var(--globe-overlay-inset);
   left: var(--globe-overlay-inset);
   width: 44px;
-  z-index: 5;
+  z-index: 6;
   transition: width 240ms cubic-bezier(.2, .75, .25, 1);
 }
 
