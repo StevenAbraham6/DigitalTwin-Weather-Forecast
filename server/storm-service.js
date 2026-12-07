@@ -138,6 +138,10 @@ function archiveStorms(tracks, active) {
   return storms;
 }
 
+function stormArchiveUrl(subset) {
+  return `${source}ibtracs.${subset}.list.v04r01.csv`;
+}
+
 class StormService {
   constructor({ cachePath, fetchArchive = fetch, now = Date.now, warn = console.warn }) {
     this.cachePath = cachePath;
@@ -159,8 +163,12 @@ class StormService {
     this.abort?.abort();
   }
 
+  lastUpdatedAt() {
+    return this.cache?.updatedAt ?? null;
+  }
+
   async download(subset, options) {
-    const response = await this.fetchArchive(`${source}ibtracs.${subset}.list.v04r01.csv`, {
+    const response = await this.fetchArchive(stormArchiveUrl(subset), {
       signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(subset === "ALL" ? 300_000 : 45_000)]),
     });
     if (!response.ok || !response.body) throw new Error(`IBTrACS ${subset} returned HTTP ${response.status}.`);
@@ -267,4 +275,4 @@ class StormService {
   }
 }
 
-module.exports = { StormService };
+module.exports = { StormService, stormArchiveUrl };

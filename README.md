@@ -98,7 +98,9 @@ The controller is also available at `/controller/` on the master. If pairing fai
 
 Install the project and required pipeline environment on each worker. Start it, open its `/admin/` page, and select **Slave**. Give it a unique node name, hardware configuration, and chassis slot, and enter the master's reachable IP address or URL. Configure the master first. The master and workers must be able to reach each other's HTTP ports.
 
-The master can dispatch jobs to registered workers, and workers can also run or schedule jobs from their own admin pages. Every node keeps the cluster's retained run history, including logs and telemetry. Rename, pin, unpin, or delete a run from any connected node. The master retains the latest 100 unpinned finished runs plus all pinned runs under the existing retention policy. Check **Data → Cluster Sync Status → History** for replication progress. Offline workers catch up when they reconnect.
+The master can dispatch jobs to registered workers, and workers can also run or schedule jobs from their own admin pages. Every node keeps the cluster's retained run history, including logs and telemetry. Rename, pin, unpin, or delete a run from any connected node. The master retains the latest 100 unpinned finished runs plus all pinned runs under the existing retention policy. Check **Settings → System Health → Cluster Sync** for replication progress. Offline workers catch up when they reconnect.
+
+On Main, **Settings → System Health → Service Status** shows the latest checks for the NOAA storm feed, Open-Meteo, OpenStreetMap, and Copernicus CDS. Main checks once it starts and every 15 minutes. Select **Refresh** on the card to check immediately.
 
 Successful workers transfer the manifest and globe-ready snapshots to the master. Native NetCDF artifacts remain on the node that ran the forecast. For more details, see [OPEN_ME.md](OPEN_ME.md).
 

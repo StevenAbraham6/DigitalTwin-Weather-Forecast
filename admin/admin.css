@@ -294,6 +294,23 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .snapshot-sync-metric .chassis-sync-icon { width: 18px; height: 18px; border-color: var(--danger-border); background: var(--danger-tint); color: var(--danger); font-size: 11px; }
 .snapshot-sync-metric .snapshot-sync-info .chassis-sync-tooltip { top: calc(100% + 4px); right: 0; left: auto; max-width: min(17rem, 67vw); z-index: 4; }
 .snapshot-list-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; }
+.service-status-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+.service-status-heading .service-status-caption { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .8125rem; }
+.service-status-list { margin: 12px 0 0; padding: 0; list-style: none; font-size: .875rem; }
+.service-status-list > li { border-top: 1px solid var(--line); padding-block: 12px; }
+.service-status-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; }
+.service-status-row small { display: block; margin-top: 3px; color: var(--muted); font-size: .8125rem; line-height: 1.4; }
+.service-status-subchecks { display: grid; gap: 8px; margin: 8px 0 0; padding-inline-start: 12px; border-inline-start: 1px solid var(--line); }
+.service-status-indicator {
+  margin: 0;
+  color: var(--muted);
+  font-size: .8125rem;
+  font-weight: 700;
+  text-align: end;
+}
+.service-status-indicator[data-state="reachable"], .service-status-indicator[data-state="valid"] { color: var(--success); }
+.service-status-indicator[data-state="degraded"], .service-status-indicator[data-state="missing"] { color: var(--warning); }
+.service-status-indicator[data-state="unreachable"], .service-status-indicator[data-state="rejected"] { color: var(--danger); }
 .snapshot-node-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .snapshot-download-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-inline-start: auto; }
 .snapshot-node-controls label { font-size: .8125rem; }

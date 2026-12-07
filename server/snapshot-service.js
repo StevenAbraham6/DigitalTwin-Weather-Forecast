@@ -59,11 +59,11 @@ let expiresAt = 0;
 let coverage = null;
 let pendingCoverage;
 
-async function getCdsCoverage() {
-  if (Date.now() < expiresAt) return coverage;
+async function getCdsCoverage({ refresh = false, fetchCatalogue = fetch } = {}) {
+  if (!refresh && Date.now() < expiresAt) return coverage;
   if (pendingCoverage) return pendingCoverage;
   pendingCoverage = Promise.all(COLLECTIONS.map(async (name) => {
-    const response = await fetch(`${CATALOG}${name}`, { signal: AbortSignal.timeout(5000) });
+    const response = await fetchCatalogue(`${CATALOG}${name}`, { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error(`CDS catalogue returned ${response.status}.`);
     const payload = await response.json();
     const [start, end] = payload.extent.temporal.interval[0].map(Date.parse);

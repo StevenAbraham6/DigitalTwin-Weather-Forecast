@@ -7,7 +7,7 @@
   <title>Weather Twin Admin</title>
   <link rel="icon" type="image/png" sizes="64x64" href="/assets/weather-twin-admin-favicon.png" />
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=66" />
+  <link rel="stylesheet" href="/admin/admin.css?v=67" />
   <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
@@ -228,8 +228,8 @@
             <span><strong>Software Updates</strong><small>Check for updates and view cluster software versions.</small></span>
             <span class="settings-menu-chevron" aria-hidden="true">›</span>
           </button>
-          <button class="settings-menu-link" type="button" data-settings-page="cluster-sync">
-            <span><strong>Cluster Sync Status</strong><small>View sync progress and status across cluster nodes.</small></span>
+          <button class="settings-menu-link" type="button" data-settings-page="system-health">
+            <span><strong>System Health</strong><small>View cluster sync and external service availability.</small></span>
             <span class="settings-menu-chevron" aria-hidden="true">›</span>
           </button>
         </div>
@@ -270,11 +270,11 @@
         </section>
       </section>
 
-      <section id="settings-cluster-sync-view" class="settings-subview dashboard-panels" aria-labelledby="cluster-sync-heading" hidden>
-        <p class="settings-breadcrumb"><button class="settings-back-link" type="button" data-settings-page="home">‹ Settings</button><span aria-hidden="true">/</span><span>Cluster Sync Status</span></p>
+      <section id="settings-system-health-view" class="settings-subview dashboard-panels" aria-labelledby="system-health-heading" hidden>
+        <p class="settings-breadcrumb"><button class="settings-back-link" type="button" data-settings-page="home">‹ Settings</button><span aria-hidden="true">/</span><span id="system-health-heading">System Health</span></p>
         <section class="panel snapshot-panel" aria-labelledby="cluster-sync-heading">
           <div class="snapshot-list-heading">
-            <h2 id="cluster-sync-heading">Cluster Sync Status</h2>
+            <h2 id="cluster-sync-heading">Cluster Sync</h2>
             <button id="refresh-cluster-sync" class="quiet-button" type="button">Refresh</button>
           </div>
           <div class="table-wrap">
@@ -283,6 +283,52 @@
               <tbody id="snapshot-sync-nodes"></tbody>
             </table>
           </div>
+        </section>
+        <section class="panel snapshot-panel" aria-labelledby="service-status-heading">
+          <div class="snapshot-list-heading service-status-heading">
+            <h2 id="service-status-heading">Service Status</h2>
+            <button id="refresh-service-status" class="quiet-button" type="button">Refresh</button>
+            <p id="service-status-summary" class="service-status-caption" role="status">Waiting for the first check</p>
+          </div>
+          <p id="service-status-error" class="form-message error" role="status" hidden></p>
+          <ul class="service-status-list">
+            <li class="service-status-row">
+              <div>
+                <strong>Historical Storm Tracking</strong>
+                <small>NOAA</small>
+                <small id="storm-archive-status" hidden></small>
+              </div>
+              <span class="service-status-indicator" data-service-check="stormTracking">Not checked</span>
+            </li>
+            <li class="service-status-row">
+              <div>
+                <strong>City and Timezone Lookup</strong>
+                <small>Open-Meteo</small>
+                <small id="city-timezone-status" hidden></small>
+              </div>
+              <span class="service-status-indicator" data-service-check="cityAndTimeZone">Not checked</span>
+            </li>
+            <li class="service-status-row">
+              <div>
+                <strong>Globe Place Lookup</strong>
+                <small>OpenStreetMap</small>
+              </div>
+              <span class="service-status-indicator" data-service-check="globePlace">Not checked</span>
+            </li>
+            <li>
+              <strong>Copernicus Climate Data Store</strong>
+              <dl class="service-status-subchecks">
+                <div class="service-status-row">
+                  <dt>Personal access token<small id="cds-token-status" hidden></small></dt>
+                  <dd class="service-status-indicator" data-service-check="cdsToken">Not checked</dd>
+                </div>
+                <div class="service-status-row">
+                  <dt>Service availability</dt>
+                  <dd class="service-status-indicator" data-service-check="cdsAvailability">Not checked</dd>
+                </div>
+              </dl>
+            </li>
+          </ul>
         </section>
       </section>
     </section>
@@ -555,6 +601,6 @@
   <script src="/admin/software-updates.js?v=2"></script>
   <script src="/admin/snapshot-transfer-cards.js?v=1"></script>
   <script src="/admin/snapshot-upload.js?v=6"></script>
-  <script src="/admin/admin.js?v=65"></script>
+  <script src="/admin/admin.js?v=66"></script>
 </body>
 </html>

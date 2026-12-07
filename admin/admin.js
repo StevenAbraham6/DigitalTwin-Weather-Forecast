@@ -79,8 +79,14 @@ const elements = {
   settingsView: document.querySelector("#settings-view"),
   settingsHome: document.querySelector("#settings-home"),
   settingsSoftwareView: document.querySelector("#settings-software-view"),
-  settingsClusterSyncView: document.querySelector("#settings-cluster-sync-view"),
+  settingsSystemHealthView: document.querySelector("#settings-system-health-view"),
   refreshClusterSync: document.querySelector("#refresh-cluster-sync"),
+  refreshServiceStatus: document.querySelector("#refresh-service-status"),
+  serviceStatusSummary: document.querySelector("#service-status-summary"),
+  serviceStatusError: document.querySelector("#service-status-error"),
+  stormArchiveStatus: document.querySelector("#storm-archive-status"),
+  cityTimezoneStatus: document.querySelector("#city-timezone-status"),
+  cdsTokenStatus: document.querySelector("#cds-token-status"),
   dataNode: document.querySelector("#data-node"),
   dataMessage: document.querySelector("#data-message"),
   snapshotDownloadControls: document.querySelector("#snapshot-download-controls"),
@@ -393,17 +399,66 @@ async function api(path, options = {}) {
 const softwarePanel = new window.SoftwarePanel(api);
 let activeSettingsPage = "home";
 let requestedSettings = new URLSearchParams(location.search).get("view") === "settings";
+let refreshingServices = false;
+const serviceIndicators = [...document.querySelectorAll("[data-service-check]")];
+const serviceStatusLabels = {
+  reachable: "Reachable", unreachable: "Unreachable", degraded: "Degraded",
+  valid: "Valid", missing: "Missing", rejected: "Rejected", unverified: "Unverified",
+  checking: "Checking…", unchecked: "Not checked",
+};
 
 function selectSettingsPage(page) {
   const pages = {
     home: elements.settingsHome,
     software: elements.settingsSoftwareView,
-    "cluster-sync": elements.settingsClusterSyncView,
+    "system-health": elements.settingsSystemHealthView,
   };
   if (!pages[page]) return;
   activeSettingsPage = page;
   for (const [key, element] of Object.entries(pages)) element.hidden = key !== page;
   softwarePanel.setVisible(!elements.settingsView.hidden && page === "software");
+}
+
+function renderServiceStatus(status) {
+  const checking = refreshingServices || Boolean(status?.checking);
+  const summary = status?.checkedAt
+    ? `Last checked ${formatDate(status.checkedAt)} · Every ${status.intervalMinutes} minutes`
+    : checking ? "Checking services…" : "Waiting for the first check";
+  if (elements.serviceStatusSummary.textContent !== summary) elements.serviceStatusSummary.textContent = summary;
+  elements.refreshServiceStatus.disabled = checking;
+  elements.refreshServiceStatus.textContent = checking ? "Checking…" : "Refresh";
+  for (const indicator of serviceIndicators) {
+    const state = status?.checks?.[indicator.dataset.serviceCheck]?.state ?? (checking ? "checking" : "unchecked");
+    indicator.dataset.state = state;
+    indicator.textContent = serviceStatusLabels[state];
+  }
+  const details = [
+    [elements.stormArchiveStatus, status?.stormArchiveUpdatedAt && `Archive refreshed ${formatDate(status.stormArchiveUpdatedAt)}`],
+    [elements.cityTimezoneStatus, status?.checks?.cityAndTimeZone?.detail],
+    [elements.cdsTokenStatus, status?.checks?.cdsToken?.detail],
+  ];
+  for (const [element, detail] of details) {
+    element.textContent = detail || "";
+    element.hidden = !detail;
+  }
+}
+
+async function refreshServiceStatus() {
+  if (refreshingServices) return;
+  refreshingServices = true;
+  elements.serviceStatusError.hidden = true;
+  renderServiceStatus(latestState?.serviceStatus);
+  try {
+    const status = await api("/api/admin/service-status/refresh", { method: "POST", body: "{}" });
+    latestState.serviceStatus = status;
+    void refresh();
+  } catch (error) {
+    elements.serviceStatusError.textContent = `Could not refresh service status. ${error.message}`;
+    elements.serviceStatusError.hidden = false;
+  } finally {
+    refreshingServices = false;
+    renderServiceStatus(latestState?.serviceStatus);
+  }
 }
 
 async function refresh() {
@@ -556,6 +611,7 @@ function render(state) {
     : !state.pipeline.ready ? "Install the ERA5T pipeline on Main to download snapshots." : "";
   snapshotDownloads = state.snapshotDownloads || [];
   displayDownloadCards();
+  if (state.node.role === "master") renderServiceStatus(state.serviceStatus);
   const dataNodeChanged = renderDataNodeOptions(state.nodes);
   if (!elements.dataView.hidden) loadData({ background: !dataNodeChanged });
   updateRunAvailability();
@@ -2332,6 +2388,7 @@ document.querySelectorAll("[data-settings-page]").forEach((button) => {
   button.addEventListener("click", () => selectSettingsPage(button.dataset.settingsPage));
 });
 elements.refreshClusterSync.addEventListener("click", refresh);
+elements.refreshServiceStatus.addEventListener("click", refreshServiceStatus);
 elements.dataNode.addEventListener("change", loadData);
 elements.dataRefresh.addEventListener("click", loadData);
 elements.snapshotFavoriteAction.addEventListener("click", () => {

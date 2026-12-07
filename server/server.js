@@ -8,6 +8,7 @@ const { WebSocketServer, WebSocket } = require("ws");
 const { VERSION, ROLES } = require("../shared/protocol.js");
 const { AdminService } = require("./admin-service.js");
 const { ClusterService } = require("./cluster-service.js");
+const { ServiceStatus } = require("./service-status.js");
 const { StormService } = require("./storm-service.js");
 
 const projectRoot = path.resolve(__dirname, "..");
@@ -76,6 +77,10 @@ clusterService = new ClusterService({
   localUrl: () => `http://${loopbackHost}:${port}`,
   dataRoot: process.env.CLUSTER_DATA_ROOT || null,
   enableSoftwareUpdates: true,
+  serviceStatus: new ServiceStatus({
+    checkCdsToken: (signal) => adminService.checkCdsToken(signal),
+    getStormArchiveUpdatedAt: () => stormService.lastUpdatedAt(),
+  }),
 });
 
 function makePairCode() {

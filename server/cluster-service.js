@@ -157,10 +157,11 @@ async function requestJson(url, options = {}) {
 }
 
 class ClusterService {
-  constructor({ projectRoot, publishRoot, adminService, publicUrl, localUrl = publicUrl, dataRoot = null, telemetryService = null, enableSoftwareUpdates = false }) {
+  constructor({ projectRoot, publishRoot, adminService, publicUrl, localUrl = publicUrl, dataRoot = null, telemetryService = null, enableSoftwareUpdates = false, serviceStatus = null }) {
     this.projectRoot = projectRoot;
     this.publishRoot = publishRoot;
     this.adminService = adminService;
+    this.serviceStatus = serviceStatus;
     this.publicUrl = publicUrl;
     this.localUrl = localUrl;
     this.dataRoot = dataRoot || path.join(projectRoot, "pipeline", "admin-data");
@@ -206,6 +207,7 @@ class ClusterService {
 
   close() {
     this.software?.close();
+    this.serviceStatus?.stop();
     if (this.registrationTimer) clearInterval(this.registrationTimer);
     if (this.snapshotTimer) clearInterval(this.snapshotTimer);
     for (const timer of this.reportTimers.values()) clearTimeout(timer);
@@ -280,12 +282,14 @@ class ClusterService {
       }
     }
     if (this.isSlave()) {
+      this.serviceStatus?.stop();
       const credentials = this.snapshots && readJson(this.masterCredentialsPath, null);
       if (credentials?.masterUrl === profile.masterUrl) this.masterToken = credentials.token;
       this.registerWithMaster();
       this.registrationTimer = setInterval(() => this.registerWithMaster(), 5_000);
       this.registrationTimer.unref();
     }
+    if (this.isMaster()) this.serviceStatus?.start();
     return profile;
   }
 
@@ -385,6 +389,7 @@ class ClusterService {
       chassisRegistrationError: this.chassisRegistrationError,
       softwareMismatch: this.software?.mismatch || null,
       softwareMaintenance: Boolean(this.software?.maintenance()),
+      serviceStatus: this.isMaster() ? this.serviceStatus?.status() : undefined,
       pipeline: { ...status.pipeline, active: nodes.some((node) => node.active) },
     };
   }
@@ -1107,6 +1112,20 @@ class ClusterService {
     }
     if (pathname === "/api/admin/status" && request.method === "GET") {
       sendJson(response, 200, await this.status());
+      return true;
+    }
+    if (pathname === "/api/admin/service-status/refresh" && request.method === "POST") {
+      if (!this.isMaster() || !this.serviceStatus) {
+        sendJson(response, 403, { error: "Check service status from Main’s admin page." });
+        return true;
+      }
+      try { sameOrigin(request); }
+      catch (error) {
+        sendJson(response, 400, { error: error.message });
+        return true;
+      }
+      await this.serviceStatus.refresh();
+      sendJson(response, 200, this.serviceStatus.status());
       return true;
     }
     const uploadPath = /^\/api\/admin\/snapshot-uploads(?:\/([^/]+))?(?:\/(pressure|single|process|interrupt))?$/.exec(pathname);

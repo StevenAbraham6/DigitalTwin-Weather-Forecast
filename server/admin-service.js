@@ -1,7 +1,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 const readline = require("node:readline");
 const { executionDateAction, isDate } = require("../admin/snapshot-dates.js");
 const { deleteSnapshotFiles, listSnapshots, preparedPath, snapshotTime } = require("./snapshot-service.js");
@@ -572,6 +572,21 @@ class AdminService {
     ], {
       cwd: this.pipelineRoot,
       stdio: ["ignore", "pipe", "pipe"],
+    });
+  }
+
+  checkCdsToken(signal) {
+    const python = this._pythonCommand();
+    if (!fs.existsSync(python)) {
+      return { state: "unverified", detail: "Install the Python pipeline on Main to verify the token." };
+    }
+    return new Promise((resolve) => {
+      execFile(python, [path.join(this.pipelineRoot, "scripts", "check_cds_token.py")], {
+        cwd: this.pipelineRoot, signal, timeout: 8_000, maxBuffer: 4096,
+      }, (error, stdout) => {
+        const state = error ? "unverified" : stdout.trim();
+        resolve({ state: ["valid", "missing", "rejected"].includes(state) ? state : "unverified" });
+      });
     });
   }
 
