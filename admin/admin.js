@@ -665,18 +665,20 @@ function renderCalendar() {
   if (!calendarMonth) return;
   const { snapshots = [] } = calendarInventory || {};
   const download = isDownloadCalendar();
-  const months = download ? [] : executionMonths(snapshots);
-  let monthKey = calendarMonth.toISOString().slice(0, 7);
-  if (!download && months.length && !months.includes(monthKey)) {
-    monthKey = months.filter((month) => month <= monthKey).at(-1) || months[0];
-    calendarMonth = new Date(`${monthKey}-01T00:00:00Z`);
+  const snapshotMonths = download ? null : executionMonths(snapshots, { includeReuse: false });
+  if (snapshotMonths?.length === 0 && (calendarInventory || calendarError)) calendarView = "day";
+  const showDays = calendarView === "day";
+  const showYears = calendarView === "year";
+  const months = download ? [] : showDays ? executionMonths(snapshots) : snapshotMonths;
+  const monthKey = calendarMonth.toISOString().slice(0, 7);
+  if (!download && showDays && months.length && !months.includes(monthKey)) {
+    const nearest = months.filter((month) => month <= monthKey).at(-1) || months[0];
+    calendarMonth = new Date(`${nearest}-01T00:00:00Z`);
   }
   const year = calendarMonth.getUTCFullYear();
   const month = calendarMonth.getUTCMonth();
   const decade = Math.floor(year / 10) * 10;
-  const showDays = calendarView === "day";
-  const showYears = calendarView === "year";
-  const canZoomOut = download && !showYears;
+  const canZoomOut = !showYears && (download || !showDays || snapshotMonths.length > 0);
   const heading = showDays ? MONTH_FORMAT.format(calendarMonth) : showYears ? `${Math.max(1, decade)}–${decade + 9}` : String(year);
   const label = canZoomOut ? elements.dateHeading : elements.dateMonth;
   elements.dateHeading.hidden = !canZoomOut;
@@ -689,27 +691,28 @@ function renderCalendar() {
   elements.dateNext.setAttribute("aria-label", `Next ${step}`);
   elements.datePrevious.disabled = download
     ? (showYears ? decade === 0 : year === 1 && (!showDays || month === 0))
-    : !calendarInventory || !months.some((month) => month < monthKey);
+    : !adjacentExecutionMonth(months, -1);
   elements.dateNext.disabled = download
     ? (showYears ? decade === 9990 : year === 9999 && (!showDays || month === 11))
-    : !calendarInventory || !months.some((month) => month > monthKey);
+    : !adjacentExecutionMonth(months, 1);
 
   elements.dateDayView.inert = !showDays;
   elements.datePeriods.hidden = showDays;
   calendarStorms.status.hidden = !showDays;
   elements.dateSource.textContent = "";
   if (showDays) renderCalendarDays(snapshots, download);
-  else renderCalendarPeriods(year, month, decade);
+  else renderCalendarPeriods(year, month, decade, snapshotMonths);
   renderExecutionFavorites(download ? [] : snapshots);
   renderDatePreview();
 }
 
-function renderCalendarPeriods(year, month, decade) {
+function renderCalendarPeriods(year, month, decade, snapshotMonths) {
   const grid = elements.datePeriods;
   const showYears = calendarView === "year";
   const current = showYears ? year : month;
-  const key = showYears ? String(year) : `${year}-${month}`;
-  if (grid.dataset.view === calendarView && grid.dataset.key === key) return;
+  const key = JSON.stringify([calendarView, year, month, snapshotMonths]);
+  if (grid.dataset.key === key) return;
+  const focused = grid.contains(document.activeElement) ? document.activeElement.dataset.period : null;
   grid.dataset.view = calendarView;
   grid.dataset.key = key;
   grid.setAttribute("aria-label", showYears ? "Choose a year" : "Choose a month");
@@ -717,21 +720,26 @@ function renderCalendarPeriods(year, month, decade) {
   const count = showYears ? decade + 10 - first : 12;
   const buttons = Array.from({ length: count }, (_, index) => {
     const value = first + index;
+    const date = calendarMonthFor(showYears ? value : year, showYears ? month : value);
+    const requested = date.toISOString().slice(0, 7);
+    const available = snapshotMonths?.includes(requested) ? requested
+      : showYears ? snapshotMonths?.find((key) => key.startsWith(requested.slice(0, 5))) : null;
     const button = document.createElement("button");
     button.type = "button";
+    button.dataset.period = value;
+    button.disabled = snapshotMonths !== null && !available;
     if (showYears) button.textContent = value;
     else {
-      const date = calendarMonthFor(year, value);
       button.textContent = SHORT_MONTH_FORMAT.format(date);
       button.setAttribute("aria-label", MONTH_FORMAT.format(date));
     }
-    if (value === current) button.setAttribute("aria-current", "true");
+    if (value === current && !button.disabled) button.setAttribute("aria-current", "true");
     button.addEventListener("click", () => {
-      calendarMonth = calendarMonthFor(showYears ? value : year, showYears ? month : value);
+      calendarMonth = new Date(`${available || requested}-01T00:00:00Z`);
       calendarView = showYears ? "month" : "day";
       renderCalendar();
       animateCalendar("scale(.965)");
-      if (showYears) grid.querySelector('[aria-current="true"]').focus();
+      if (showYears) focusCalendarPeriod();
       else {
         const enabledDays = `[data-date^="${calendarMonth.toISOString().slice(0, 7)}-"]:not(:disabled)`;
         const target = elements.dateDays.querySelector(`${enabledDays}[aria-pressed="true"]`)
@@ -742,6 +750,15 @@ function renderCalendarPeriods(year, month, decade) {
     return button;
   });
   grid.replaceChildren(...buttons);
+  if (focused != null) focusCalendarPeriod(focused);
+}
+
+function focusCalendarPeriod(preferred) {
+  const grid = elements.datePeriods;
+  const target = (preferred != null && grid.querySelector(`[data-period="${preferred}"]:not(:disabled)`))
+    || grid.querySelector('[aria-current="true"]') || grid.querySelector("button:not(:disabled)")
+    || (elements.dateHeading.hidden ? elements.dateMonth : elements.dateHeading);
+  target.focus({ preventScroll: true });
 }
 
 function calendarMonthFor(year, month) {
@@ -764,7 +781,7 @@ function expandCalendarView() {
   calendarStorms.hideDetails();
   renderCalendar();
   animateCalendar("scale(1.035)");
-  if (calendarView === "year") elements.datePeriods.querySelector('[aria-current="true"]').focus();
+  if (calendarView === "year") focusCalendarPeriod();
 }
 
 function renderCalendarDays(snapshots, download) {
@@ -859,28 +876,37 @@ function renderExecutionFavorites(snapshots) {
       selectedSnapshotId = snapshot.id;
       selectedDate = snapshot.initializationTime.slice(0, 10);
       calendarMonth = new Date(`${selectedDate.slice(0, 7)}-01T00:00:00Z`);
+      const zoomedOut = calendarView !== "day";
+      calendarView = "day";
       renderCalendar();
+      if (zoomedOut) animateCalendar("scale(.965)");
       elements.dateDays.querySelector(`[data-date="${selectedDate}"]`)?.focus();
     });
     return pill;
   }));
 }
 
+function adjacentExecutionMonth(months, direction) {
+  // YYYY-MM, YYYY, or the first three year digits for a decade.
+  const length = calendarView === "day" ? 7 : calendarView === "month" ? 4 : 3;
+  const current = calendarMonth.toISOString().slice(0, length);
+  return direction < 0 ? months.filter((month) => month.slice(0, length) < current).at(-1)
+    : months.find((month) => month.slice(0, length) > current);
+}
+
 function changeCalendarPeriod(direction) {
-  const transfer = isDownloadCalendar();
-  if (transfer) {
+  if (isDownloadCalendar()) {
     if (calendarView === "day") calendarMonth.setUTCMonth(calendarMonth.getUTCMonth() + direction);
     else calendarMonth.setUTCFullYear(calendarMonth.getUTCFullYear() + direction * (calendarView === "year" ? 10 : 1));
     if (calendarMonth.getUTCFullYear() < 1) calendarMonth.setUTCFullYear(1);
   } else {
-    const key = calendarMonth.toISOString().slice(0, 7);
-    const months = executionMonths(calendarInventory?.snapshots || []);
-    const next = direction < 0 ? months.filter((month) => month < key).at(-1) : months.find((month) => month > key);
+    const months = executionMonths(calendarInventory?.snapshots || [], { includeReuse: calendarView === "day" });
+    const next = adjacentExecutionMonth(months, direction);
     if (!next) return;
     calendarMonth = new Date(`${next}-01T00:00:00Z`);
   }
   renderCalendar();
-  if (transfer) animateCalendar(`translateX(${direction * 14}px)`);
+  animateCalendar(`translateX(${direction * 14}px)`);
 }
 
 function setSnapshotStatus(cell, label, tone) {

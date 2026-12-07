@@ -111,7 +111,9 @@ async function main() {
     assert.equal(executionDateAction(inventory.snapshots, '2026-09-15').kind, 'saved');
     assert.equal(executionDateAction(inventory.snapshots, '2026-09-25').kind, 'reuse');
     assert.equal(executionDateAction(inventory.snapshots, '2026-09-26').kind, 'unavailable');
-    assert.deepEqual(executionMonths([{ initializationTime: '2026-11-25T00:00:00Z' }, { initializationTime: '2027-03-01T00:00:00Z' }]), ['2026-11', '2026-12', '2027-03']);
+    const savedSnapshots = [{ initializationTime: '2026-11-25T00:00:00Z' }, { initializationTime: '2027-03-01T00:00:00Z' }];
+    assert.deepEqual(executionMonths(savedSnapshots), ['2026-11', '2026-12', '2027-03']);
+    assert.deepEqual(executionMonths(savedSnapshots, { includeReuse: false }), ['2026-11', '2027-03']);
 
     const nodes = new Map();
     const node = selector => { if (!nodes.has(selector)) nodes.set(selector, { addEventListener() {}, files: [], value: '', textContent: '', hidden: false }); return nodes.get(selector); };

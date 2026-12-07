@@ -49,12 +49,13 @@
     return match ? { ...match, kind: match.age === 0 ? "saved" : "reuse" } : { kind: "unavailable" };
   }
 
-  function executionMonths(snapshots) {
+  function executionMonths(snapshots, { includeReuse = true } = {}) {
     const months = new Set();
+    const maxAge = includeReuse ? REUSE_DAYS : 0;
     for (const snapshot of snapshots) {
       const start = Date.parse(snapshot.initializationTime.slice(0, 10));
       if (!Number.isFinite(start)) continue;
-      for (let age = 0; age <= REUSE_DAYS; age++) months.add(new Date(start + age * DAY_MS).toISOString().slice(0, 7));
+      for (let age = 0; age <= maxAge; age++) months.add(new Date(start + age * DAY_MS).toISOString().slice(0, 7));
     }
     return [...months].sort();
   }
