@@ -422,7 +422,7 @@ function selectSettingsPage(page) {
 function renderServiceStatus(status) {
   const checking = refreshingServices || Boolean(status?.checking);
   const summary = status?.checkedAt
-    ? `Last checked ${formatDate(status.checkedAt)} · Every ${status.intervalMinutes} minutes`
+    ? `Last checked ${formatDate(status.checkedAt)}`
     : checking ? "Checking services…" : "Waiting for the first check";
   if (elements.serviceStatusSummary.textContent !== summary) elements.serviceStatusSummary.textContent = summary;
   elements.refreshServiceStatus.disabled = checking;

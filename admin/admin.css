@@ -296,10 +296,11 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .snapshot-list-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; }
 .service-status-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
 .service-status-heading .service-status-caption { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .8125rem; }
-.service-status-list { margin: 12px 0 0; padding: 0; list-style: none; font-size: .875rem; }
+.service-status-list { margin: 12px 0 0; padding: 0; list-style: none; font-size: .8125rem; }
 .service-status-list > li { border-top: 1px solid var(--line); padding-block: 12px; }
+.service-status-list strong { font-weight: 400; }
 .service-status-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; }
-.service-status-row small { display: block; margin-top: 3px; color: var(--muted); font-size: .8125rem; line-height: 1.4; }
+.service-status-row small { display: block; margin-top: 3px; color: var(--muted); font-size: .75rem; line-height: 1.4; }
 .service-status-subchecks { display: grid; gap: 8px; margin: 8px 0 0; padding-inline-start: 12px; border-inline-start: 1px solid var(--line); }
 .service-status-indicator {
   margin: 0;
