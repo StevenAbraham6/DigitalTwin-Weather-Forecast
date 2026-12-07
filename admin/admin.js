@@ -925,7 +925,14 @@ function fillSnapshotCount(cell, count, total, tone, label, details) {
     circle.textContent = total.toLocaleString();
     circle.setAttribute("aria-label", `${label}: ${total} synced`);
   } else {
-    circle.textContent = `${complete.toLocaleString()}/${total.toLocaleString()}`;
+    const fraction = document.createElement("span");
+    fraction.className = "snapshot-sync-fraction";
+    const synced = document.createElement("span");
+    synced.textContent = complete.toLocaleString();
+    const expected = document.createElement("span");
+    expected.textContent = total.toLocaleString();
+    fraction.append(synced, expected);
+    circle.append(fraction);
     circle.setAttribute("aria-label", `${label}: ${complete} of ${total}`);
   }
   metric.append(circle);
