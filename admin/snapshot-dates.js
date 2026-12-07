@@ -1,6 +1,13 @@
 (function (root) {
   const DAY_MS = 86_400_000;
   const REUSE_DAYS = 10;
+  const FAVORITE_EVENTS = Object.freeze({
+    landfall: "Landfall",
+    "peak-winds": "Peak winds",
+    "closest-approach": "Closest approach",
+    "heavy-rainfall": "Heavy rainfall",
+    other: "Other",
+  });
 
   function isDate(value) {
     if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -10,6 +17,13 @@
 
   function isSnapshotTransferDate(date) {
     return isDate(date) && date.slice(5) !== "01-01";
+  }
+
+  function snapshotWindowDates(date) {
+    if (!isDate(date)) return [];
+    const start = Date.parse(date);
+    const count = Math.min(REUSE_DAYS, (Date.parse("9999-12-31") - start) / DAY_MS) + 1;
+    return Array.from({ length: count }, (_, day) => new Date(start + day * DAY_MS).toISOString().slice(0, 10));
   }
 
   function snapshotForDate(snapshots, date, maxAge = REUSE_DAYS) {
@@ -51,11 +65,10 @@
 
   function executionMonths(snapshots, { includeReuse = true } = {}) {
     const months = new Set();
-    const maxAge = includeReuse ? REUSE_DAYS : 0;
     for (const snapshot of snapshots) {
-      const start = Date.parse(snapshot.initializationTime.slice(0, 10));
-      if (!Number.isFinite(start)) continue;
-      for (let age = 0; age <= maxAge; age++) months.add(new Date(start + age * DAY_MS).toISOString().slice(0, 7));
+      const start = snapshot.initializationTime.slice(0, 10);
+      const dates = includeReuse ? snapshotWindowDates(start) : isDate(start) ? [start] : [];
+      for (const date of dates) months.add(date.slice(0, 7));
     }
     return [...months].sort();
   }
@@ -72,7 +85,7 @@
     return { kind: "download" };
   }
 
-  const dates = { DAY_MS, REUSE_DAYS, isDate, isSnapshotTransferDate, snapshotForDate, dateAction, executionDateAction, executionMonths, transferDateAction };
+  const dates = { DAY_MS, REUSE_DAYS, FAVORITE_EVENTS, isDate, isSnapshotTransferDate, snapshotWindowDates, snapshotForDate, dateAction, executionDateAction, executionMonths, transferDateAction };
   if (typeof module !== "undefined") module.exports = dates;
   else root.snapshotDates = dates;
 })(globalThis);

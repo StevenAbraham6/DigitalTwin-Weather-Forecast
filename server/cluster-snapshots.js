@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
+const { isDeepStrictEqual } = require("node:util");
 const { executionDateAction } = require("../admin/snapshot-dates.js");
 const { PREPARED, snapshotTime } = require("./snapshot-service.js");
 const { SnapshotDownloads } = require("./snapshot-downloads.js");
@@ -285,12 +286,12 @@ class ClusterSnapshots {
   }
 
   setFavorite(id, value) {
-    if (typeof id !== "string" || !snapshotTime(id)) throw snapshotError("Invalid snapshot identifier.");
+    const time = typeof id === "string" && snapshotTime(id);
+    if (!time) throw snapshotError("Invalid snapshot identifier.");
     const state = this.catalog.state;
     if (!state.snapshots[id]?.[PREPARED]) throw snapshotError("The saved snapshot was not found.", "SNAPSHOT_NOT_FOUND");
-    const favorite = value === null ? null : validateFavorite(value);
-    const previous = state.favorites[id];
-    if (favorite ? previous?.name !== favorite.name || previous?.type !== favorite.type : previous) {
+    const favorite = value === null ? null : validateFavorite(value, time.slice(0, 10));
+    if (!isDeepStrictEqual(state.favorites[id] ?? null, favorite)) {
       const favorites = { ...state.favorites };
       if (favorite) favorites[id] = favorite;
       else delete favorites[id];

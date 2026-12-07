@@ -4,10 +4,10 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { Readable } = require('node:stream');
-const { transferDateAction, executionDateAction, executionMonths } = require('../admin/snapshot-dates.js');
+const { transferDateAction, executionDateAction, executionMonths, snapshotWindowDates } = require('../admin/snapshot-dates.js');
 const { ClusterUpdates } = require('../server/cluster-updates.js');
 const { SnapshotDownloads } = require('../server/snapshot-downloads.js');
-const { SnapshotFiles } = require('../server/snapshot-sync.js');
+const { SnapshotFiles, validateFavorite } = require('../server/snapshot-sync.js');
 
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snapshot-upload-test-'));
@@ -18,6 +18,15 @@ async function main() {
     assert.throws(() => downloads.beginUpload('2027-01-01'), /January 1/);
     const favorite = { name: 'Beryl', type: 'hurricane' };
     assert.throws(() => downloads.beginUpload('2026-10-30', { ...favorite, type: 'other' }), /Choose Hurricane, Typhoon, or Cyclone/);
+    assert.throws(() => downloads.beginUpload('2026-10-30', { ...favorite, highlightDate: '2026-10-29' }), /within the snapshot window/);
+    assert.throws(() => validateFavorite({ ...favorite, event: 'landfall' }, '2026-10-30'), /highlight date for the storm event/);
+    assert.throws(() => validateFavorite({ ...favorite, highlightDate: '2026-11-01', event: 'other', eventLabel: ' ' }, '2026-10-30'), /custom event/);
+    assert.deepEqual(validateFavorite({ ...favorite, location: '  Windward Islands  ' }, '2026-10-30'), { ...favorite, location: 'Windward Islands' });
+    assert.deepEqual(validateFavorite({ ...favorite, highlightDate: '2026-11-01' }, '2026-10-30'), { ...favorite, highlightDate: '2026-11-01' });
+    const windowDates = snapshotWindowDates('2026-10-30');
+    assert.equal(windowDates.length, 11);
+    assert.equal(windowDates[0], '2026-10-30');
+    assert.equal(windowDates.at(-1), '2026-11-09');
     const job = downloads.beginUpload('2026-10-30', favorite);
     assert.throws(() => downloads.beginUpload('2026-10-30'), /already saved or in use/);
     downloads.recover();
@@ -38,7 +47,8 @@ async function main() {
     assert.equal(fs.existsSync(path.join(root, '.snapshot-downloads', interrupted.key, 'pressure.upload.part')), false);
     await downloads.stop(interrupted.key);
     const first = downloads.beginUpload('2026-10-27');
-    const second = downloads.beginUpload('2026-10-28', favorite);
+    const uploadFavorite = { ...favorite, location: 'Windward Islands', highlightDate: '2026-11-02', event: 'other', eventLabel: 'Crossing the islands' };
+    const second = downloads.beginUpload('2026-10-28', uploadFavorite);
     assert.equal(downloads.listUploads().filter(item => item.stage === 'uploading').length, 2);
     const checker = { cluster: { profile: { name: 'Main' }, snapshots: { catalog }, registry: new Map(), adminService: {} }, jobReport() { return null; } };
     assert.match(ClusterUpdates.prototype.runningJob.call(checker), /snapshot upload/);
@@ -52,7 +62,7 @@ async function main() {
     const restarted = new SnapshotDownloads(sync);
     restarted.recover();
     assert.equal(restarted.uploadStatus(second.key).stage, 'error');
-    assert.deepEqual(restarted.uploadStatus(second.key).favorite, favorite);
+    assert.deepEqual(restarted.uploadStatus(second.key).favorite, uploadFavorite);
     assert.match(restarted.uploadStatus(second.key).error, /restarted/);
     assert.equal(fs.existsSync(path.join(root, '.snapshot-downloads', second.key)), false);
     restarted.dismissUpload(second.key);
@@ -70,7 +80,7 @@ async function main() {
     downloads.processUpload = originalProcess;
     await downloads.stop(automatic.key);
 
-    const staged = downloads.beginUpload('2026-10-31', { ...favorite, name: '  Beryl  ' });
+    const staged = downloads.beginUpload('2026-10-31', { ...uploadFavorite, name: '  Beryl  ' });
     const staging = downloads.masterStaging.files(staged.key);
     fs.mkdirSync(staging.directory(staged.id), { recursive: true });
     for (const name of ['pressure.nc', 'surface.nc', 'precipitation-hourly.nc', 'prepared-graphcast-small-1deg.nc']) fs.writeFileSync(staging.filePath(staged.id, name), name);
@@ -85,7 +95,7 @@ async function main() {
     assert.equal(downloads.listUploads().find(item => item.key === staged.key).stage, 'complete');
     assert.ok(Number.isFinite(downloads.uploadStatus(staged.key).completedAt));
     assert.deepEqual(catalog.state.snapshots[staged.id], manifest);
-    assert.deepEqual(catalog.state.favorites[staged.id], favorite);
+    assert.deepEqual(catalog.state.favorites[staged.id], uploadFavorite);
     assert.equal(fs.existsSync(sync.files.filePath(staged.id, 'prepared-graphcast-small-1deg.nc')), true);
     catalog.state.snapshots['20261030T0000Z'] = {};
     assert.throws(() => downloads.beginUpload('2026-10-30'), /already saved or in use/);

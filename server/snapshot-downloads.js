@@ -5,6 +5,7 @@ const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 const { pipeline } = require("node:stream/promises");
 const { Transform } = require("node:stream");
+const { isDeepStrictEqual } = require("node:util");
 const { dateAction, isSnapshotTransferDate } = require("../admin/snapshot-dates.js");
 const { PREPARED, snapshotTime } = require("./snapshot-service.js");
 const { RAW_FILES, SnapshotFiles, sameFile, snapshotError, validateFavorite, validateInventory } = require("./snapshot-sync.js");
@@ -108,7 +109,7 @@ class SnapshotDownloads {
     const datePrefix = `${date.replaceAll("-", "")}T`;
     if ([state.snapshots, state.downloads, state.reservations].some(entries => Object.keys(entries).some(other => other.startsWith(datePrefix)))) throw snapshotError("This date is already saved or in use.", "SNAPSHOT_IN_USE");
     const job = { key: randomUUID(), startedAt: new Date().toISOString(), kind: "upload", stage: "uploading", received: {}, updatedAt: new Date().toISOString(),
-      ...(favorite != null && { favorite: validateFavorite(favorite) }) };
+      ...(favorite != null && { favorite: validateFavorite(favorite, date) }) };
     fs.mkdirSync(this.masterStaging.files(job.key).workDir, { recursive: true });
     this.save(id, job);
     this.liveUploads.add(job.key);
@@ -230,10 +231,10 @@ class SnapshotDownloads {
     const id = `${date.replaceAll("-", "")}T0000Z`;
     const state = this.catalog.state;
     const sameDate = other => other.startsWith(id.slice(0, 9));
-    const tag = favorite == null ? null : validateFavorite(favorite);
+    const tag = favorite == null ? null : validateFavorite(favorite, date);
     const queued = state.downloads[id];
     if (queued && queued.kind !== "upload") {
-      if (tag && (tag.name !== queued.favorite?.name || tag.type !== queued.favorite?.type)) {
+      if (tag && !isDeepStrictEqual(tag, queued.favorite)) {
         throw snapshotError("A download for this date is already in progress. Add the favorite from the Snapshot List once it is saved.", "SNAPSHOT_IN_USE");
       }
       return publicDownload(id, queued);

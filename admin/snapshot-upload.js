@@ -196,7 +196,7 @@
     checkRequest,
     setRetryHandler(fn) { retryHandler = fn; },
     setFavoriteFields(fields) { favoriteFields = fields; },
-    reset(favorite) {
+    reset(favorite, date) {
       selected = null;
       allowed = false;
       files.pressure.value = '';
@@ -204,7 +204,7 @@
       q('#upload-times').textContent = '';
       q('#pressure-result').textContent = '';
       q('#single-result').textContent = '';
-      favoriteFields?.reset(favorite);
+      favoriteFields?.reset(favorite, date);
       updateSubmit();
     },
   };

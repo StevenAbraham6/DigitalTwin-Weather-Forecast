@@ -172,6 +172,19 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   box-shadow: inset 0 0 0 1px var(--snapshot-preview-outline);
 }
 .execution-dialog[data-mode="execution"] .calendar-cell:has(.calendar-day[data-window-preview]) .calendar-storm { color: var(--text); }
+.calendar-day[data-favorite-highlight]::after {
+  position: absolute;
+  inset: auto 5px 5px auto;
+  content: "";
+  pointer-events: none;
+}
+.calendar-day[data-favorite-highlight]::after, .execution-favorite-highlight::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  background: var(--warning);
+  transform: rotate(45deg);
+}
 @starting-style {
   .execution-dialog[data-mode="execution"] .calendar-day[data-window-preview] {
     background-color: var(--day-background);
@@ -289,7 +302,13 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .snapshot-delete { margin-inline-start: calc(-1px - var(--quiet-button-inline-padding)); border-color: transparent; color: var(--danger); text-align: start; }
 .snapshot-delete:disabled { color: var(--muted); }
 .snapshot-delete:not(:disabled):hover { color: var(--danger); background: var(--danger-tint); }
-.snapshot-row-date { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 28px; }
+.snapshot-row-date {
+  display: grid;
+  grid-template-columns: minmax(0, 11.25rem) minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  gap: 6px clamp(8px, 2vw, 28px);
+}
 .snapshot-row-actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
@@ -323,6 +342,20 @@ button.snapshot-favorite-pill:focus-visible { outline-color: var(--accent); }
 .execution-favorites { margin-top: 8px; }
 .execution-favorites h3 { margin: 0 0 7px; font-size: .9rem; }
 .execution-favorite-pills { display: flex; flex-wrap: wrap; gap: 9px; max-height: 124px; overflow-y: auto; padding: 4px; }
+.execution-favorite-context {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+.execution-favorite-context p { margin: 0; }
+#execution-favorite-location { font-weight: 700; }
+.execution-favorite-highlight { display: grid; grid-template-columns: 7px minmax(0, 1fr); align-items: baseline; gap: 8px; }
+.execution-favorite-highlight::before { content: ""; }
 .snapshot-favorite-dialog { width: min(480px, calc(100% - 32px)); }
 .snapshot-favorite-dialog h2 { margin: 0; }
 .snapshot-favorite-dialog .hint { margin: 5px 0 12px; }
@@ -330,10 +363,13 @@ button.snapshot-favorite-pill:focus-visible { outline-color: var(--accent); }
 .transfer-favorite { margin-top: 12px; }
 .favorite-opt-in { display: flex; align-items: center; gap: 7px; cursor: pointer; }
 .favorite-opt-in small { color: var(--muted); }
-.favorite-details, .favorite-types { display: grid; min-width: 0; gap: 8px; padding: 0; margin: 0; border: 0; }
+.favorite-details, .favorite-types, .favorite-context-fields { display: grid; min-width: 0; gap: 8px; padding: 0; margin: 0; border: 0; }
 .favorite-opt-in:not([hidden]) + .favorite-details { margin-top: 10px; }
-.favorite-name { display: grid; gap: 4px; }
-.favorite-types legend { padding: 0; margin-bottom: 5px; }
+.favorite-name, .favorite-context-fields label { display: grid; gap: 4px; }
+.favorite-types legend, .favorite-context-fields legend { padding: 0; margin-bottom: 5px; }
+.favorite-context-fields { margin-block-start: 4px; }
+.favorite-context-fields small { color: var(--muted); }
+.favorite-context-fields :is(input, select) { width: 100%; min-width: 0; }
 .favorite-type-options { display: flex; flex-wrap: wrap; gap: 6px; }
 .favorite-type-options label {
   position: relative;
@@ -648,7 +684,7 @@ dialog::backdrop { background: rgba(7, 9, 18, .7); backdrop-filter: blur(4px); }
   .snapshot-panel .table-wrap { margin-inline: -6px; }
   #snapshot-list th:first-child { width: 47%; }
   #snapshot-list th:nth-child(2) { width: 18%; }
-  .snapshot-row-date { column-gap: 18px; }
+  .snapshot-row-date { grid-template-columns: minmax(0, 1fr); }
   .snapshot-row-actions { gap: 6px; }
   .snapshot-table :is(th, td) { padding-inline: 6px; }
   .role-picker, .setup-fields { grid-template-columns: 1fr; }

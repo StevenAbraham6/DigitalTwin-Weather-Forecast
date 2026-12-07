@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
+const { FAVORITE_EVENTS, snapshotWindowDates } = require("../admin/snapshot-dates.js");
 const { PREPARED, isSnapshotFile, snapshotTime } = require("./snapshot-service.js");
 
 const RAW_FILES = ["pressure.nc", "surface.nc", "precipitation-hourly.nc"];
@@ -16,18 +17,42 @@ function snapshotError(message, code = "SNAPSHOT_SYNC") {
   return Object.assign(new Error(message), { code });
 }
 
-function validateFavorite(value) {
+function validateFavorite(value, snapshotDate) {
   const name = typeof value?.name === "string" ? value.name.trim() : "";
   if (!name || name.length > 70) throw snapshotError("Enter a storm name of 1 to 70 characters.");
   if (!STORM_TYPES.has(value.type)) throw snapshotError("Choose Hurricane, Typhoon, or Cyclone.");
-  return { name, type: value.type };
+  const { highlightDate, event } = value;
+  const location = typeof value.location === "string" ? value.location.trim() : "";
+  if ((value.location != null && typeof value.location !== "string") || location.length > 100) {
+    throw snapshotError("Enter a location of up to 100 characters.");
+  }
+  if (highlightDate != null && !snapshotWindowDates(snapshotDate).includes(highlightDate)) {
+    throw snapshotError("Choose a highlight date within the snapshot window.");
+  }
+  if (event != null && (typeof event !== "string" || !Object.hasOwn(FAVORITE_EVENTS, event))) {
+    throw snapshotError("Choose a storm event from the list.");
+  }
+  if (event && !highlightDate) throw snapshotError("Choose a highlight date for the storm event.");
+  const eventLabel = event === "other" && typeof value.eventLabel === "string" ? value.eventLabel.trim() : "";
+  if (event === "other" && (!eventLabel || eventLabel.length > 60)) {
+    throw snapshotError("Enter a custom event of 1 to 60 characters.");
+  }
+  return {
+    name,
+    type: value.type,
+    ...(location && { location }),
+    ...(highlightDate && { highlightDate }),
+    ...(event && { event }),
+    ...(eventLabel && { eventLabel }),
+  };
 }
 
 function validateFavorites(value, snapshots) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw snapshotError("Invalid snapshot favorites.");
   return Object.fromEntries(Object.entries(value).map(([id, favorite]) => {
-    if (!snapshotTime(id) || !snapshots[id]?.[PREPARED]) throw snapshotError("A favorite must reference a saved snapshot.");
-    return [id, validateFavorite(favorite)];
+    const time = snapshotTime(id);
+    if (!time || !snapshots[id]?.[PREPARED]) throw snapshotError("A favorite must reference a saved snapshot.");
+    return [id, validateFavorite(favorite, time.slice(0, 10))];
   }));
 }
 

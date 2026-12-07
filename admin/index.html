@@ -7,7 +7,7 @@
   <title>Weather Twin Admin</title>
   <link rel="icon" type="image/png" sizes="64x64" href="/assets/weather-twin-admin-favicon.png" />
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=65" />
+  <link rel="stylesheet" href="/admin/admin.css?v=66" />
   <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
@@ -213,6 +213,7 @@
         </div>
         <div id="snapshot-options" class="row-options" hidden>
           <button id="snapshot-favorite-action" type="button"></button>
+          <button id="remove-snapshot-favorite" type="button" hidden>Remove favorite</button>
         </div>
       </section>
     </section>
@@ -312,6 +313,17 @@
           <label><input type="radio" value="cyclone" /><svg class="storm-icon" aria-hidden="true"><use href="#storm-icon-cyclone" /></svg> Cyclone</label>
         </div>
       </fieldset>
+      <fieldset class="favorite-context-fields">
+        <legend>Storm context <small>(optional)</small></legend>
+        <label>Where to look <input class="favorite-location" type="text" maxlength="100" autocomplete="off" /></label>
+        <label>Date to highlight (UTC)
+          <select class="favorite-highlight-date" disabled><option value="">Choose a day</option></select>
+        </label>
+        <label>What happened
+          <select class="favorite-event"><option value="">Choose an event</option></select>
+        </label>
+        <label hidden>Event label <input class="favorite-event-label" type="text" maxlength="60" autocomplete="off" disabled /></label>
+      </fieldset>
     </fieldset>
   </template>
 
@@ -395,6 +407,11 @@
             <h3 id="execution-favorites-heading">Favorites</h3>
             <div id="execution-favorite-pills" class="execution-favorite-pills"></div>
           </section>
+          <div id="execution-favorite-context" class="execution-favorite-context" data-execution-only role="status" hidden>
+            <p id="execution-favorite-location"></p>
+            <p id="execution-favorite-highlight" class="execution-favorite-highlight"></p>
+            <p id="execution-favorite-timing" class="hint"></p>
+          </div>
           <p id="date-source" class="hint" aria-live="polite"></p>
           <div id="date-preview" class="date-preview" role="status"></div>
           <div id="download-favorite-fields" class="transfer-favorite" data-download-only></div>
@@ -533,11 +550,11 @@
 
   <script src="/admin/chassis-layout.js"></script>
   <script src="/admin/chassis.js?v=10"></script>
-  <script src="/admin/snapshot-dates.js?v=11"></script>
+  <script src="/admin/snapshot-dates.js?v=12"></script>
   <script src="/admin/calendar-storms.js?v=2"></script>
   <script src="/admin/software-updates.js?v=2"></script>
   <script src="/admin/snapshot-transfer-cards.js?v=1"></script>
-  <script src="/admin/snapshot-upload.js?v=5"></script>
-  <script src="/admin/admin.js?v=64"></script>
+  <script src="/admin/snapshot-upload.js?v=6"></script>
+  <script src="/admin/admin.js?v=65"></script>
 </body>
 </html>

@@ -41,6 +41,10 @@ const elements = {
   datePreview: document.querySelector("#date-preview"),
   executionFavorites: document.querySelector("#execution-favorites"),
   executionFavoritePills: document.querySelector("#execution-favorite-pills"),
+  executionFavoriteContext: document.querySelector("#execution-favorite-context"),
+  executionFavoriteLocation: document.querySelector("#execution-favorite-location"),
+  executionFavoriteHighlight: document.querySelector("#execution-favorite-highlight"),
+  executionFavoriteTiming: document.querySelector("#execution-favorite-timing"),
   confirmDownload: document.querySelector("#confirm-snapshot-download"),
   runMessage: document.querySelector("#run-message"),
   executionStatus: document.querySelector("#execution-status"),
@@ -86,7 +90,9 @@ const elements = {
   dataRows: document.querySelector("#saved-snapshots"),
   snapshotOptions: document.querySelector("#snapshot-options"),
   snapshotFavoriteAction: document.querySelector("#snapshot-favorite-action"),
+  removeSnapshotFavorite: document.querySelector("#remove-snapshot-favorite"),
   snapshotFavoriteDialog: document.querySelector("#snapshot-favorite-dialog"),
+  snapshotFavoriteTitle: document.querySelector("#snapshot-favorite-title"),
   snapshotFavoriteForm: document.querySelector("#snapshot-favorite-form"),
   snapshotFavoriteTime: document.querySelector("#snapshot-favorite-time"),
   snapshotFavoriteMessage: document.querySelector("#snapshot-favorite-message"),
@@ -126,9 +132,10 @@ const elements = {
 };
 
 const stages = ["download", "preparation", "inference", "publish"];
-const { DAY_MS, REUSE_DAYS, snapshotForDate, executionDateAction, executionMonths, transferDateAction } = window.snapshotDates || {};
+const { DAY_MS, REUSE_DAYS, FAVORITE_EVENTS, snapshotWindowDates, snapshotForDate, executionDateAction, executionMonths, transferDateAction } = window.snapshotDates || {};
 const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC", calendar: "gregory" });
 const SHORT_MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "short", timeZone: "UTC", calendar: "gregory" });
+const SHORT_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC", calendar: "gregory" });
 const UTC_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const UTC_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
 const calendarStorms = new CalendarStorms({
@@ -635,6 +642,7 @@ function renderDatePreview() {
   const downloadAction = transferDateAction && download && selectedDate && calendarInventory ? downloadDateAction(selectedDate) : null;
   elements.confirmDownload.disabled = submittingDownload || downloadAction?.kind !== "download";
   const parts = [];
+  let end;
   if (!transferDateAction) parts.push("Could not load the calendar. Reload this page to try again.");
   else if (!calendarInventory) parts.push(calendarError || "Checking saved snapshots…");
   else if (download) {
@@ -652,13 +660,37 @@ function renderDatePreview() {
   else if (action.kind === "unavailable") parts.push("No saved snapshot is available for this date.");
   else {
     const start = Date.parse(action.snapshot.initializationTime);
-    const end = start + Number(elements.forecastSteps.value) * 21_600_000;
+    end = start + Number(elements.forecastSteps.value) * 21_600_000;
     parts.push(`Selected ${UTC_DAY_FORMAT.format(start)} to ${UTC_DAY_FORMAT.format(end)}`);
     if (action.snapshot.ready === false) parts.push("Snapshot syncing");
   }
   elements.datePreview.textContent = parts.join(" · ");
-  if (isUploadCalendar()) window.snapshotUpload.updateDate(selectedDate, downloadAction?.kind === "download");
+  renderExecutionFavoriteContext(action?.snapshot?.favorite, end);
+  if (isUploadCalendar()) {
+    uploadFavoriteFields.setSnapshotDate(selectedDate);
+    window.snapshotUpload.updateDate(selectedDate, downloadAction?.kind === "download");
+  } else if (download) downloadFavoriteFields.setSnapshotDate(selectedDate);
   updateRunAvailability();
+}
+
+function favoriteEventLabel(favorite) {
+  return (favorite.event === "other" ? favorite.eventLabel : FAVORITE_EVENTS?.[favorite.event]) || "Highlight";
+}
+
+function renderExecutionFavoriteContext(favorite, end) {
+  const location = favorite?.location || "";
+  const date = favorite?.highlightDate;
+  const highlight = date ? `${favoriteEventLabel(favorite)} · ${SHORT_DAY_FORMAT.format(new Date(date))}` : "";
+  const timing = date && Date.parse(date) > end ? "The highlight falls after this run ends." : "";
+  elements.executionFavoriteContext.hidden = !location && !date;
+  for (const [element, value] of [
+    [elements.executionFavoriteLocation, location],
+    [elements.executionFavoriteHighlight, highlight],
+    [elements.executionFavoriteTiming, timing],
+  ]) {
+    element.hidden = !value;
+    if (element.textContent !== value) element.textContent = value;
+  }
 }
 
 function renderCalendar() {
@@ -785,7 +817,9 @@ function expandCalendarView() {
 }
 
 function renderCalendarDays(snapshots, download) {
-  const previewStart = Date.parse(download ? selectedDate : selectedDateAction()?.snapshot?.initializationTime.slice(0, 10));
+  const snapshot = download ? null : selectedDateAction()?.snapshot;
+  const favorite = snapshot?.favorite;
+  const previewStart = Date.parse(download ? selectedDate : snapshot?.initializationTime.slice(0, 10));
   const offset = calendarMonth.getUTCDay();
   const nextMonth = calendarMonthFor(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + 1);
   const monthLength = (nextMonth - calendarMonth) / DAY_MS;
@@ -840,6 +874,13 @@ function renderCalendarDays(snapshots, download) {
       cell.style.setProperty("--preview-fade", `${100 - previewDay * 7.5}%`);
       description += previewDay === 0 ? ", selected snapshot date" : ", in the selected snapshot’s inference window";
     } else delete cell.dataset.windowPreview;
+    const highlighted = date === favorite?.highlightDate;
+    cell.toggleAttribute("data-favorite-highlight", highlighted);
+    if (highlighted) {
+      const event = favoriteEventLabel(favorite);
+      description += `, ${event}`;
+      cell.title = event;
+    } else cell.removeAttribute("title");
     cell.setAttribute("aria-label", `${UTC_DAY_FORMAT.format(day)}, ${description}`);
     return wrapper;
   });
@@ -1138,28 +1179,69 @@ function createFavoriteFields(id, optional = false) {
   root.append(document.querySelector("#snapshot-favorite-template").content.cloneNode(true));
   const toggle = root.querySelector('input[type="checkbox"]');
   const details = root.querySelector(".favorite-details");
-  const name = root.querySelector('input[type="text"]');
+  const name = root.querySelector(".favorite-name input");
   const types = [...root.querySelectorAll('input[type="radio"]')];
+  const location = root.querySelector(".favorite-location");
+  const highlight = root.querySelector(".favorite-highlight-date");
+  const event = root.querySelector(".favorite-event");
+  const eventLabel = root.querySelector(".favorite-event-label");
+  event.append(...Object.entries(FAVORITE_EVENTS || {}).map(([value, label]) => new Option(label, value)));
+  let snapshotDate = null;
   types.forEach((input) => { input.name = `${id}-type`; });
   toggle.parentElement.hidden = !optional;
   function update() { details.hidden = details.disabled = optional && !toggle.checked; }
+  function updateEvent() {
+    const custom = event.value === "other";
+    eventLabel.parentElement.hidden = eventLabel.disabled = !custom;
+    highlight.required = Boolean(event.value);
+  }
+  function setSnapshotDate(date) {
+    if (date === snapshotDate) return;
+    snapshotDate = date;
+    const selected = highlight.value;
+    const dates = snapshotWindowDates?.(date) || [];
+    highlight.replaceChildren(new Option("Choose a day", ""),
+      ...dates.map((day) => new Option(SHORT_DAY_FORMAT.format(new Date(day)), day)));
+    highlight.disabled = !dates.length;
+    if (dates.includes(selected)) highlight.value = selected;
+  }
   toggle.addEventListener("change", update);
+  event.addEventListener("change", updateEvent);
   name.addEventListener("input", () => name.setCustomValidity(""));
+  eventLabel.addEventListener("input", () => eventLabel.setCustomValidity(""));
   update();
   return {
+    setSnapshotDate,
     focus: () => name.focus(),
     read() {
       if (details.disabled) return null;
       const value = name.value.trim();
+      const place = location.value.trim();
+      const custom = eventLabel.disabled ? "" : eventLabel.value.trim();
       name.setCustomValidity(value ? "" : "Enter a storm name.");
-      if (!name.reportValidity() || !types[0].reportValidity()) return undefined;
-      return { name: value, type: types.find((input) => input.checked).value };
+      eventLabel.setCustomValidity(eventLabel.disabled || custom ? "" : "Enter a custom event.");
+      if (!name.reportValidity() || !types[0].reportValidity() || !highlight.reportValidity() || !eventLabel.reportValidity()) return undefined;
+      return {
+        name: value,
+        type: types.find((input) => input.checked).value,
+        ...(place && { location: place }),
+        ...(highlight.value && { highlightDate: highlight.value }),
+        ...(event.value && { event: event.value }),
+        ...(custom && { eventLabel: custom }),
+      };
     },
-    reset(favorite) {
+    reset(favorite, date = null) {
+      setSnapshotDate(date);
       toggle.checked = Boolean(favorite);
       name.value = favorite?.name || "";
       name.setCustomValidity("");
       types.forEach((input) => { input.checked = favorite?.type === input.value; });
+      location.value = favorite?.location || "";
+      highlight.value = favorite?.highlightDate || "";
+      event.value = favorite?.event || "";
+      eventLabel.value = favorite?.eventLabel || "";
+      eventLabel.setCustomValidity("");
+      updateEvent();
       update();
     },
   };
@@ -1181,7 +1263,8 @@ function toggleSnapshotOptions(node, snapshot, button) {
   }
   closeSnapshotOptions();
   openSnapshotOptions = { node, snapshot, button };
-  elements.snapshotFavoriteAction.textContent = snapshot.favorite ? "Remove favorite" : "Mark as favorite";
+  elements.snapshotFavoriteAction.textContent = snapshot.favorite ? "Edit favorite" : "Mark as favorite";
+  elements.removeSnapshotFavorite.hidden = !snapshot.favorite;
   positionRowOptions(elements.snapshotOptions, button);
   elements.snapshotFavoriteAction.focus({ preventScroll: true });
 }
@@ -2251,19 +2334,22 @@ document.querySelectorAll("[data-settings-page]").forEach((button) => {
 elements.refreshClusterSync.addEventListener("click", refresh);
 elements.dataNode.addEventListener("change", loadData);
 elements.dataRefresh.addEventListener("click", loadData);
-elements.snapshotFavoriteAction.addEventListener("click", async () => {
+elements.snapshotFavoriteAction.addEventListener("click", () => {
+  if (!openSnapshotOptions) return;
+  favoriteTarget = openSnapshotOptions;
+  closeSnapshotOptions(true);
+  const { snapshot } = favoriteTarget;
+  favoriteFields.reset(snapshot.favorite, snapshot.initializationTime.slice(0, 10));
+  elements.snapshotFavoriteTitle.textContent = snapshot.favorite ? "Edit favorite" : "Mark as favorite";
+  elements.snapshotFavoriteTime.textContent = formatUtc(snapshot.initializationTime);
+  elements.snapshotFavoriteMessage.textContent = "";
+  elements.snapshotFavoriteDialog.showModal();
+  favoriteFields.focus();
+});
+elements.removeSnapshotFavorite.addEventListener("click", async () => {
   if (!openSnapshotOptions) return;
   const target = openSnapshotOptions;
   closeSnapshotOptions(true);
-  if (!target.snapshot.favorite) {
-    favoriteTarget = target;
-    favoriteFields.reset();
-    elements.snapshotFavoriteTime.textContent = formatUtc(target.snapshot.initializationTime);
-    elements.snapshotFavoriteMessage.textContent = "";
-    elements.snapshotFavoriteDialog.showModal();
-    favoriteFields.focus();
-    return;
-  }
   target.button.disabled = true;
   try {
     await changeSnapshotFavorite(target, null);
@@ -2338,7 +2424,7 @@ function openDatePicker(mode, uploadDate = null, favorite = null) {
   elements.executionDialog.dataset.mode = mode;
   elements.executionDialogTitle.textContent = mode === "download" ? "Download Snapshot" : mode === "upload" ? "Upload Snapshot" : "New Execution";
   document.querySelector("#upload-form").hidden = mode !== "upload";
-  if (mode === "upload") window.snapshotUpload.reset(favorite);
+  if (mode === "upload") window.snapshotUpload.reset(favorite, uploadDate);
   if (mode === "download") downloadFavoriteFields.reset();
   downloadCalendarError = "";
   const now = new Date(latestState?.serverTime || Date.now());
