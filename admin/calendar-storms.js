@@ -160,10 +160,11 @@ class CalendarStorms {
 
   positionDetails() {
     const marker = this.marker(this.activeDate);
-    if (!marker || this.panel.hidden) return;
+    const container = this.panel.offsetParent;
+    if (!marker || this.panel.hidden || !container) return;
     const anchor = marker.getBoundingClientRect();
     const frame = this.dialog.getBoundingClientRect();
-    const calendar = this.grid.parentElement.getBoundingClientRect();
+    const calendar = container.getBoundingClientRect();
     const { offsetWidth: width, offsetHeight: height } = this.panel;
     const gap = 6;
     const leftEdge = Math.max(8, frame.left + 8);

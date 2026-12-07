@@ -33,7 +33,10 @@ const elements = {
   datePrevious: document.querySelector("#date-previous"),
   dateNext: document.querySelector("#date-next"),
   dateMonth: document.querySelector("#date-month"),
+  dateHeading: document.querySelector("#date-heading"),
+  dateDayView: document.querySelector("#date-day-view"),
   dateDays: document.querySelector("#date-days"),
+  datePeriods: document.querySelector("#date-periods"),
   dateSource: document.querySelector("#date-source"),
   datePreview: document.querySelector("#date-preview"),
   executionFavorites: document.querySelector("#execution-favorites"),
@@ -124,7 +127,8 @@ const elements = {
 
 const stages = ["download", "preparation", "inference", "publish"];
 const { DAY_MS, REUSE_DAYS, snapshotForDate, executionDateAction, executionMonths, transferDateAction } = window.snapshotDates || {};
-const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+const MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC", calendar: "gregory" });
+const SHORT_MONTH_FORMAT = new Intl.DateTimeFormat(undefined, { month: "short", timeZone: "UTC", calendar: "gregory" });
 const UTC_DAY_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const UTC_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
 const calendarStorms = new CalendarStorms({
@@ -161,6 +165,8 @@ let selectedDate = null;
 let selectedSnapshotId = null;
 let executionFavoritesSignature = "";
 let calendarMonth = null;
+let calendarView = "day";
+let calendarAnimation = null;
 let calendarInventory = null;
 let calendarRequest = 0;
 let calendarRefreshAt = 0;
@@ -665,14 +671,107 @@ function renderCalendar() {
     monthKey = months.filter((month) => month <= monthKey).at(-1) || months[0];
     calendarMonth = new Date(`${monthKey}-01T00:00:00Z`);
   }
-  elements.datePrevious.disabled = !calendarInventory || (!download && !months.some((month) => month < monthKey));
-  elements.dateNext.disabled = !calendarInventory || (!download && !months.some((month) => month > monthKey));
-  const previewStart = Date.parse(download ? selectedDate : selectedDateAction()?.snapshot?.initializationTime.slice(0, 10));
-  const monthLabel = MONTH_FORMAT.format(calendarMonth);
-  if (elements.dateMonth.textContent !== monthLabel) elements.dateMonth.textContent = monthLabel;
+  const year = calendarMonth.getUTCFullYear();
+  const month = calendarMonth.getUTCMonth();
+  const decade = Math.floor(year / 10) * 10;
+  const showDays = calendarView === "day";
+  const showYears = calendarView === "year";
+  const canZoomOut = download && !showYears;
+  const heading = showDays ? MONTH_FORMAT.format(calendarMonth) : showYears ? `${Math.max(1, decade)}–${decade + 9}` : String(year);
+  const label = canZoomOut ? elements.dateHeading : elements.dateMonth;
+  elements.dateHeading.hidden = !canZoomOut;
+  elements.dateMonth.hidden = canZoomOut;
+  if (label.textContent !== heading) label.textContent = heading;
+  if (canZoomOut) label.setAttribute("aria-label", `${heading}, choose a ${showDays ? "month" : "year"}`);
+
+  const step = showDays ? "month" : showYears ? "decade" : "year";
+  elements.datePrevious.setAttribute("aria-label", `Previous ${step}`);
+  elements.dateNext.setAttribute("aria-label", `Next ${step}`);
+  elements.datePrevious.disabled = download
+    ? (showYears ? decade === 0 : year === 1 && (!showDays || month === 0))
+    : !calendarInventory || !months.some((month) => month < monthKey);
+  elements.dateNext.disabled = download
+    ? (showYears ? decade === 9990 : year === 9999 && (!showDays || month === 11))
+    : !calendarInventory || !months.some((month) => month > monthKey);
+
+  elements.dateDayView.inert = !showDays;
+  elements.datePeriods.hidden = showDays;
+  calendarStorms.status.hidden = !showDays;
   elements.dateSource.textContent = "";
+  if (showDays) renderCalendarDays(snapshots, download);
+  else renderCalendarPeriods(year, month, decade);
+  renderExecutionFavorites(download ? [] : snapshots);
+  renderDatePreview();
+}
+
+function renderCalendarPeriods(year, month, decade) {
+  const grid = elements.datePeriods;
+  const showYears = calendarView === "year";
+  const current = showYears ? year : month;
+  const key = showYears ? String(year) : `${year}-${month}`;
+  if (grid.dataset.view === calendarView && grid.dataset.key === key) return;
+  grid.dataset.view = calendarView;
+  grid.dataset.key = key;
+  grid.setAttribute("aria-label", showYears ? "Choose a year" : "Choose a month");
+  const first = showYears ? Math.max(1, decade) : 0;
+  const count = showYears ? decade + 10 - first : 12;
+  const buttons = Array.from({ length: count }, (_, index) => {
+    const value = first + index;
+    const button = document.createElement("button");
+    button.type = "button";
+    if (showYears) button.textContent = value;
+    else {
+      const date = calendarMonthFor(year, value);
+      button.textContent = SHORT_MONTH_FORMAT.format(date);
+      button.setAttribute("aria-label", MONTH_FORMAT.format(date));
+    }
+    if (value === current) button.setAttribute("aria-current", "true");
+    button.addEventListener("click", () => {
+      calendarMonth = calendarMonthFor(showYears ? value : year, showYears ? month : value);
+      calendarView = showYears ? "month" : "day";
+      renderCalendar();
+      animateCalendar("scale(.965)");
+      if (showYears) grid.querySelector('[aria-current="true"]').focus();
+      else {
+        const enabledDays = `[data-date^="${calendarMonth.toISOString().slice(0, 7)}-"]:not(:disabled)`;
+        const target = elements.dateDays.querySelector(`${enabledDays}[aria-pressed="true"]`)
+          || elements.dateDays.querySelector(enabledDays) || elements.dateHeading;
+        target.focus({ preventScroll: true });
+      }
+    });
+    return button;
+  });
+  grid.replaceChildren(...buttons);
+}
+
+function calendarMonthFor(year, month) {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, 1);
+  return date;
+}
+
+function animateCalendar(transform) {
+  calendarAnimation?.cancel();
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const view = calendarView === "day" ? elements.dateDayView : elements.datePeriods;
+  calendarAnimation = view.animate([{ opacity: .35, transform }, { opacity: 1, transform: "none" }], {
+    duration: 210, easing: "cubic-bezier(.2, .7, .2, 1)",
+  });
+}
+
+function expandCalendarView() {
+  calendarView = calendarView === "day" ? "month" : "year";
+  calendarStorms.hideDetails();
+  renderCalendar();
+  animateCalendar("scale(1.035)");
+  if (calendarView === "year") elements.datePeriods.querySelector('[aria-current="true"]').focus();
+}
+
+function renderCalendarDays(snapshots, download) {
+  const previewStart = Date.parse(download ? selectedDate : selectedDateAction()?.snapshot?.initializationTime.slice(0, 10));
   const offset = calendarMonth.getUTCDay();
-  const monthLength = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + 1, 0)).getUTCDate();
+  const nextMonth = calendarMonthFor(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + 1);
+  const monthLength = (nextMonth - calendarMonth) / DAY_MS;
   const count = Math.ceil((offset + monthLength) / 7) * 7;
   const firstDay = +calendarMonth - offset * DAY_MS;
   const grid = elements.dateDays;
@@ -681,7 +780,7 @@ function renderCalendar() {
   const focused = grid.contains(document.activeElement) ? document.activeElement.dataset : {};
   const cells = Array.from({ length: count }, (_, index) => {
     const day = new Date(firstDay + index * DAY_MS);
-    const date = day.toISOString().slice(0, 10);
+    const date = day.toISOString().split("T")[0];
     const action = download ? downloadDateAction(date)
       : executionDateAction(snapshots, date, date === selectedDate ? selectedSnapshotId : null);
     const reuse = download ? snapshotForDate(snapshots, date) : action;
@@ -729,13 +828,13 @@ function renderCalendar() {
   });
   if (!sameGrid) {
     grid.replaceChildren(...cells);
-    calendarStorms.setRange(cells[0].firstElementChild.dataset.date, cells.at(-1).firstElementChild.dataset.date);
+    const firstDate = new Date(Math.max(firstDay, Date.parse("0001-01-01")));
+    const lastDate = new Date(Math.min(firstDay + (count - 1) * DAY_MS, Date.parse("9999-12-31")));
+    calendarStorms.setRange(firstDate.toISOString().slice(0, 10), lastDate.toISOString().slice(0, 10));
     const focusTarget = focused.stormDate ? calendarStorms.marker(focused.stormDate)
       : focused.date && grid.querySelector(`[data-date="${focused.date}"]`);
     if (focusTarget && !focusTarget.disabled) focusTarget.focus();
   }
-  renderExecutionFavorites(download ? [] : snapshots);
-  renderDatePreview();
 }
 
 function selectCalendarDate(date) {
@@ -767,9 +866,13 @@ function renderExecutionFavorites(snapshots) {
   }));
 }
 
-function changeCalendarMonth(direction) {
-  if (isDownloadCalendar()) calendarMonth = new Date(Date.UTC(calendarMonth.getUTCFullYear(), calendarMonth.getUTCMonth() + direction, 1));
-  else {
+function changeCalendarPeriod(direction) {
+  const transfer = isDownloadCalendar();
+  if (transfer) {
+    if (calendarView === "day") calendarMonth.setUTCMonth(calendarMonth.getUTCMonth() + direction);
+    else calendarMonth.setUTCFullYear(calendarMonth.getUTCFullYear() + direction * (calendarView === "year" ? 10 : 1));
+    if (calendarMonth.getUTCFullYear() < 1) calendarMonth.setUTCFullYear(1);
+  } else {
     const key = calendarMonth.toISOString().slice(0, 7);
     const months = executionMonths(calendarInventory?.snapshots || []);
     const next = direction < 0 ? months.filter((month) => month < key).at(-1) : months.find((month) => month > key);
@@ -777,6 +880,7 @@ function changeCalendarMonth(direction) {
     calendarMonth = new Date(`${next}-01T00:00:00Z`);
   }
   renderCalendar();
+  if (transfer) animateCalendar(`translateX(${direction * 14}px)`);
 }
 
 function setSnapshotStatus(cell, label, tone) {
@@ -2208,7 +2312,9 @@ function openDatePicker(mode, uploadDate = null, favorite = null) {
   selectedDate = mode === "upload" ? uploadDate : null;
   selectedSnapshotId = null;
   const calendarStart = selectedDate ? new Date(`${selectedDate}T00:00:00Z`) : now;
-  calendarMonth = new Date(Date.UTC(calendarStart.getUTCFullYear(), calendarStart.getUTCMonth(), 1));
+  calendarMonth = calendarMonthFor(calendarStart.getUTCFullYear(), calendarStart.getUTCMonth());
+  calendarView = "day";
+  calendarAnimation?.cancel();
   elements.executionDialog.showModal();
   refreshCalendar(true);
 }
@@ -2218,8 +2324,9 @@ elements.startUpload.addEventListener("click", () => openDatePicker("upload"));
 window.snapshotUpload.setFavoriteFields(uploadFavoriteFields);
 window.snapshotUpload.setRetryHandler((date, favorite) => openDatePicker("upload", date, favorite));
 elements.confirmDownload.addEventListener("click", () => startSnapshotDownload(selectedDate));
-elements.datePrevious.addEventListener("click", () => changeCalendarMonth(-1));
-elements.dateNext.addEventListener("click", () => changeCalendarMonth(1));
+elements.dateHeading.addEventListener("click", expandCalendarView);
+elements.datePrevious.addEventListener("click", () => changeCalendarPeriod(-1));
+elements.dateNext.addEventListener("click", () => changeCalendarPeriod(1));
 elements.forecastSteps.addEventListener("change", renderDatePreview);
 elements.toggleSchedule.addEventListener("click", () => setScheduleExpanded(elements.executionSchedule.inert));
 elements.scheduleEnabled.addEventListener("change", renderSchedulePolicy);

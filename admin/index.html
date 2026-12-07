@@ -7,7 +7,7 @@
   <title>Weather Twin Admin</title>
   <link rel="icon" type="image/png" sizes="64x64" href="/assets/weather-twin-admin-favicon.png" />
   <link rel="stylesheet" href="/admin/theme/control.css?v=3" />
-  <link rel="stylesheet" href="/admin/admin.css?v=63" />
+  <link rel="stylesheet" href="/admin/admin.css?v=64" />
   <link rel="stylesheet" href="/admin/chassis.css?v=11" />
 </head>
 <body>
@@ -359,11 +359,19 @@
           <h3 id="execution-date-label">Date</h3>
           <div class="calendar-month-bar">
             <button id="date-previous" class="quiet-button" type="button" aria-label="Previous month">‹</button>
-            <span id="date-month" aria-live="polite"></span>
+            <div class="calendar-heading" aria-live="polite">
+              <span id="date-month"></span>
+              <button id="date-heading" class="quiet-button" type="button" hidden></button>
+            </div>
             <button id="date-next" class="quiet-button" type="button" aria-label="Next month">›</button>
           </div>
-          <div class="calendar-weekdays" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
-          <div id="date-days" class="calendar-days" role="group" aria-label="Choose a date" aria-describedby="date-source"></div>
+          <div class="calendar-views">
+            <div id="date-day-view">
+              <div class="calendar-weekdays" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+              <div id="date-days" class="calendar-days" role="group" aria-label="Choose a date" aria-describedby="date-source"></div>
+            </div>
+            <div id="date-periods" class="calendar-periods" role="group" hidden></div>
+          </div>
           <div class="calendar-legend calendar-legend-compact" data-execution-only>
             <span><i class="calendar-mark saved" aria-hidden="true"></i> Saved snapshot</span>
             <span><i class="calendar-mark reuse" aria-hidden="true"></i> 10-day inference window</span>
@@ -526,10 +534,10 @@
   <script src="/admin/chassis-layout.js"></script>
   <script src="/admin/chassis.js?v=10"></script>
   <script src="/admin/snapshot-dates.js?v=10"></script>
-  <script src="/admin/calendar-storms.js?v=1"></script>
+  <script src="/admin/calendar-storms.js?v=2"></script>
   <script src="/admin/software-updates.js?v=2"></script>
   <script src="/admin/snapshot-transfer-cards.js?v=1"></script>
   <script src="/admin/snapshot-upload.js?v=5"></script>
-  <script src="/admin/admin.js?v=61"></script>
+  <script src="/admin/admin.js?v=62"></script>
 </body>
 </html>
