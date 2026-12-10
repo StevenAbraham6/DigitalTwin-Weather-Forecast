@@ -191,6 +191,22 @@
 
 .chassis-node-elapsed[data-stale] { color: var(--warning); }
 
+.chassis-completion-check {
+  display: inline-block;
+  margin-inline-start: .35em;
+  color: var(--success);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chassis-completion-check { animation: chassis-completion-in 280ms ease-out both; }
+
+  @keyframes chassis-completion-in {
+    from { opacity: 0; transform: scale(.55); }
+    65% { opacity: 1; transform: scale(1.15); }
+    to { transform: scale(1); }
+  }
+}
+
 .chassis-action {
   position: absolute;
   z-index: 2;

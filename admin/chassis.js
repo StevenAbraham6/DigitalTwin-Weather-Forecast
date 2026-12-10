@@ -1,3 +1,5 @@
+const CHASSIS_COMPLETION_MS = 60_000;
+
 function slotLabel(slots) {
   return slots.map((slot) => slot.number).join("–");
 }
@@ -121,7 +123,7 @@ class ChassisView {
     this.bays = new Map();
   }
 
-  render(nodes, activeRuns, selectedNodeId) {
+  render(nodes, activeRuns, selectedNodeId, runs, serverTime) {
     const placements = new Map();
     for (const node of nodes) {
       const slots = chassisLayout.occupiedSlots(node.serverModel, node.slot);
@@ -129,6 +131,16 @@ class ChassisView {
       for (const { number } of slots) placements.set(number, { node, slots });
     }
 
+    const localNodeId = nodes.find((node) => node.self)?.id;
+    const latestByNode = new Map();
+    for (const run of runs) {
+      const nodeId = run.nodeId || localNodeId;
+      const startedAt = Date.parse(run.startedAt);
+      if (Number.isFinite(startedAt) && startedAt > (latestByNode.get(nodeId)?.startedAt ?? -Infinity)) {
+        latestByNode.set(nodeId, { run, startedAt });
+      }
+    }
+    const serverNow = Date.parse(serverTime);
     const retained = new Set();
     for (const slot of [...chassisLayout.slots].reverse()) {
       const placement = placements.get(slot.number);
@@ -147,11 +159,14 @@ class ChassisView {
       if (node) {
         const run = activeRuns.find((run) => run.id === node.activeRunId)
           || activeRuns.find((run) => run.nodeId === node.id || (!run.nodeId && node.self));
-        this.updateBay(bay, node, run, node.id === selectedNodeId);
+        const latest = latestByNode.get(node.id)?.run;
+        const completion = run?.status !== "running" && latest?.status === "complete" ? latest : null;
+        this.updateBay(bay, node, run, node.id === selectedNodeId, completion, serverNow);
       }
     }
     for (const [key, bay] of this.bays) {
       if (retained.has(key)) continue;
+      clearTimeout(bay.completion?.timer);
       bay.face.remove();
       bay.callout?.remove();
       this.bays.delete(key);
@@ -167,6 +182,41 @@ class ChassisView {
       const description = stale ? "Stale elapsed run time " : "Elapsed run time ";
       if (bay.elapsedDescription.textContent !== description) bay.elapsedDescription.textContent = description;
     }
+  }
+
+  updateBayCompletion(bay, run, serverNow) {
+    if (bay.completion?.id === run?.id) return;
+    clearTimeout(bay.completion?.timer);
+    bay.completion?.check?.remove();
+    bay.completion = null;
+    if (!run) return;
+
+    const remaining = Date.parse(run.endedAt) - serverNow + CHASSIS_COMPLETION_MS;
+    if (!(remaining > 0) || !Number.isFinite(run.durationMs) || run.durationMs < 0) return;
+    const check = chassisElement("span", "chassis-completion-check", "✓");
+    check.setAttribute("aria-hidden", "true");
+    bay.elapsed.append(check);
+    const timer = setTimeout(() => {
+      check.remove();
+      // Keep the run ID so a later render cannot restart the display.
+      bay.completion = { id: run.id };
+      this.updateBayElapsed(bay);
+    }, Math.min(remaining, CHASSIS_COMPLETION_MS));
+    bay.completion = { id: run.id, durationMs: run.durationMs, check, timer };
+  }
+
+  updateBayElapsed(bay) {
+    const { select, details, elapsed, elapsedValue, elapsedDescription, completion, queued, runningId } = bay;
+    const completed = Boolean(completion?.check);
+    elapsed.hidden = !completed && !queued && !runningId;
+    if (completed || elapsed.hidden) elapsed.removeAttribute("role");
+    else elapsed.setAttribute("role", "timer");
+    if (!runningId) {
+      elapsedValue.textContent = completed ? formatRunElapsed(completion.durationMs) : queued ? "0s" : "";
+      elapsedDescription.textContent = completed ? "Completed in " : "Elapsed run time ";
+      elapsed.removeAttribute("data-stale");
+    }
+    select.setAttribute("aria-describedby", elapsed.hidden ? details.id : `${details.id} ${elapsed.id}`);
   }
 
   createBay(node, slots) {
@@ -205,7 +255,6 @@ class ChassisView {
     const stateLabel = chassisElement("span", "chassis-node-state");
     const elapsed = chassisElement("span", "chassis-node-elapsed");
     elapsed.id = `chassis-elapsed-${lower.number}`;
-    elapsed.setAttribute("role", "timer");
     const elapsedDescription = chassisElement("span", "sr-only", "Elapsed run time ");
     const elapsedValue = chassisElement("span");
     elapsed.append(elapsedDescription, elapsedValue);
@@ -236,8 +285,8 @@ class ChassisView {
     return { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label, sync, syncIcon, syncTip };
   }
 
-  updateBay(bay, node, run, selected) {
-    const { face, callout, select, name, stateLabel, elapsed, elapsedValue, elapsedDescription, details, action, label, sync, syncIcon, syncTip } = bay;
+  updateBay(bay, node, run, selected, completion, serverNow) {
+    const { face, callout, select, name, stateLabel, details, action, label, sync, syncIcon, syncTip } = bay;
     const mismatch = node.versionMismatch;
     const connected = node.connected && !mismatch;
     const state = mismatch ? "mismatch" : run?.status || (node.active ? "running" : !connected ? "offline" : node.snapshotReady === false ? "syncing" : "idle");
@@ -259,13 +308,9 @@ class ChassisView {
       : `Syncing raw ERA5T files. ${node.snapshotSync.complete} of ${node.snapshotSync.total} snapshots fully synced.`;
 
     bay.runningId = running ? run.id : null;
-    elapsed.hidden = !queued && !running;
-    if (queued) {
-      elapsedValue.textContent = "0s";
-      elapsedDescription.textContent = "Elapsed run time ";
-      elapsed.removeAttribute("data-stale");
-    }
-    select.setAttribute("aria-describedby", elapsed.hidden ? details.id : `${details.id} ${elapsed.id}`);
+    bay.queued = queued;
+    this.updateBayCompletion(bay, completion, serverNow);
+    this.updateBayElapsed(bay);
 
     action.hidden = !run;
     if (run) {

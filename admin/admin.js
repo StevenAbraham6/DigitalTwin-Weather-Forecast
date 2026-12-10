@@ -615,7 +615,7 @@ function render(state) {
   const dataNodeChanged = renderDataNodeOptions(state.nodes);
   if (!elements.dataView.hidden) loadData({ background: !dataNodeChanged });
   updateRunAvailability();
-  chassis.render(state.nodes, activeRuns, elements.executionNode.value);
+  chassis.render(state.nodes, activeRuns, elements.executionNode.value, runs, state.serverTime);
   renderActive(activeRuns.filter((run) => run.status === "running"));
   if (!openHistoryOptions && !elements.history.contains(document.activeElement)) renderHistory(runs);
 }
