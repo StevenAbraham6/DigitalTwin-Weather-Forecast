@@ -204,6 +204,7 @@ const failedForecasts = new Map();
 const forecastNodeKey = "digital-twin-earth.node-source";
 const forecastStartupKey = "digital-twin-earth.forecast-startup";
 const forecastPollMs = 15_000;
+const forecastFrameTimeoutMs = 60_000;
 const forecastFrameConcurrency = 3;
 const startupBufferFrames = 4;
 let forecastNodes = [];
@@ -1047,16 +1048,16 @@ async function fetchForecastFrame({ manifest, manifestUrl, binary }, index, sign
   const leadHours = manifest.leadTimesHours[index];
   if (binary) {
     const url = new URL(binary.filesByLead.get(leadHours).path, manifestUrl);
-    const buffer = await fetchForecastAsset(url, "arrayBuffer", signal, "no-store");
+    const buffer = await fetchForecastAsset(url, "arrayBuffer", signal, "no-store", forecastFrameTimeoutMs);
     return forecastBinary.parseSnapshot(manifest, leadHours, buffer);
   }
   const path = manifest.uiSurface.pathTemplate.replaceAll("{leadHours}", String(leadHours));
-  const surface = await fetchForecastAsset(new URL(path, manifestUrl), "json", signal, "no-store");
+  const surface = await fetchForecastAsset(new URL(path, manifestUrl), "json", signal, "no-store", forecastFrameTimeoutMs);
   return validateLegacyJsonSurface(surface, manifest, leadHours);
 }
 
-async function fetchForecastAsset(url, type, signal, cache) {
-  const timeout = AbortSignal.timeout(forecastPollMs);
+async function fetchForecastAsset(url, type, signal, cache, timeoutMs = forecastPollMs) {
+  const timeout = AbortSignal.timeout(timeoutMs);
   const response = await fetch(url, {
     cache,
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
